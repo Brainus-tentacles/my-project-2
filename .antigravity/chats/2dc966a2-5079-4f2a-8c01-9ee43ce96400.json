@@ -556,6 +556,18 @@
       "created_at": "2026-12-21T21:55:17.768Z",
       "sender": "ios",
       "is_cancelled": false
+    },
+    {
+      "id": "e7a8cfd7-9b8c-4f8d-ad24-b32c1380a752",
+      "role": "agent",
+      "content": "I've simplified Terminus and set your image as his icon:\n\n- **Added Terminus icon**: Saved the image to [terminus-icon.jpg](https://github.com/Brainus-tentacles/my-project-2/blob/main/assets/terminus-icon.jpg), precached it in [sw.js](https://github.com/Brainus-tentacles/my-project-2/blob/main/sw.js) (bumped cache to `jsi-fieldops-v14`), and displayed it across:\n  - the bottom-right floating **Terminus** button in [index.html](https://github.com/Brainus-tentacles/my-project-2/blob/main/index.html)\n  - the Terminus header, empty chat state (full artwork framed cleanly), and each assistant message in [terminus.js](https://github.com/Brainus-tentacles/my-project-2/blob/main/src/dashboard/views/terminus.js)\n  - avatar/framing styles in [dashboard.css](https://github.com/Brainus-tentacles/my-project-2/blob/main/styles/dashboard.css)\n- **Simplified the Terminus view** ([terminus.js](https://github.com/Brainus-tentacles/my-project-2/blob/main/src/dashboard/views/terminus.js)):\n  - Removed the `100% OFFLINE • TERMINUS` badge, the long offline explanation, and the Quick Tips callout box.\n  - Removed the extra toolbar buttons (`Copy Project Data`, `Export CAD…`, and `Expand`), leaving just the header, project tag, **Inverse** picker, **Clear Chat**, help-function chips, chat stream, and composer (`Send`).\n  - Replaced `\"offline\"` wording in the header subtitle ([main.js](https://github.com/Brainus-tentacles/my-project-2/blob/main/src/dashboard/main.js)), placeholder, Field Notes crew attribution, and help/metes-and-bounds text ([surveyHelper.js](https://github.com/Brainus-tentacles/my-project-2/blob/main/src/dashboard/surveyHelper.js)).\n\nAll 40 tests pass (`npm test`).\n\nYou can preview the updated site here: https://antigravity.luch.dev/site/f7661516-3350-4c18-a296-739209d96769/d43034b2c447ab84ac26f9ab/",
+      "status": "completed",
+      "model": "gemini-helium-high",
+      "client_type": "gemini-bridge",
+      "parent_message_id": "6eb12f57-f0a8-4625-8866-05050c9ebe7d",
+      "created_at": "2026-12-21T21:56:57.764Z",
+      "sender": "macOS",
+      "is_cancelled": false
     }
   ]
 }
