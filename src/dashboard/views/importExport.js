@@ -70,7 +70,7 @@ function safeSlug(name) {
     .replace(/^-+|-+$/g, '') || 'project';
 }
 
-export function renderImportExport(container, { store, openViewer, toast, initialTab = 'general' }) {
+export function renderImportExport(container, { store, openViewer, toast, autoSync = null, initialTab = 'general' }) {
   let activeTab =
     initialTab === 'magnet' || initialTab === 'civil3d' || initialTab === 'onedrive'
       ? initialTab
@@ -91,7 +91,7 @@ export function renderImportExport(container, { store, openViewer, toast, initia
   let odLoading = false;
   let odError = '';
   let odBusyText = '';
-  let odLocalDirHandle = null;
+  let odLocalDirHandle = autoSync?.getLocalDirHandle?.() || null;
   let odLocalFiles = [];
   let odLocalSubfolder = '';
   let odShowSetup = !isOneDriveConnected();
@@ -1380,6 +1380,25 @@ export function renderImportExport(container, { store, openViewer, toast, initia
             </div>
           </div>
 
+          <div class="od-autosync-bar">
+            <label class="ditfa-check-pill od-autosync-toggle">
+              <input type="checkbox" id="od-autosync-enabled" ${cfg.autoSyncEnabled !== false ? 'checked' : ''} />
+              <span><strong>Auto Sync</strong> (push on edits &amp; pull newer backups)</span>
+            </label>
+            <div class="od-autosync-controls">
+              <label class="ditfa-inline-field">
+                <span>Every</span>
+                <select class="input od-interval-select" id="od-autosync-interval" aria-label="Auto sync interval">
+                  <option value="30" ${Number(cfg.autoSyncIntervalSec) === 30 ? 'selected' : ''}>30 sec</option>
+                  <option value="60" ${Number(cfg.autoSyncIntervalSec) === 60 ? 'selected' : ''}>1 min</option>
+                  <option value="180" ${Number(cfg.autoSyncIntervalSec) === 180 ? 'selected' : ''}>3 min</option>
+                  <option value="300" ${Number(cfg.autoSyncIntervalSec) === 300 ? 'selected' : ''}>5 min</option>
+                </select>
+              </label>
+              <button type="button" class="btn btn-sm btn-primary" id="od-sync-now-btn" ${!connected && !odLocalDirHandle ? 'disabled' : ''}>Sync Now</button>
+            </div>
+          </div>
+
           ${cfg.lastSyncAt ? `
             <div class="od-sync-strip">
               <span>Last sync: <strong>${escapeHtml(formatRelativeTime(cfg.lastSyncAt))}</strong></span>
@@ -1656,6 +1675,45 @@ export function renderImportExport(container, { store, openViewer, toast, initia
       }
     });
 
+    host.querySelector('#od-autosync-enabled')?.addEventListener('change', (e) => {
+      store.updateOneDriveConfig({ autoSyncEnabled: e.target.checked });
+      autoSync?.refreshStatus?.();
+      toast(e.target.checked ? 'Auto Sync enabled' : 'Auto Sync paused');
+      if (e.target.checked && (connected || odLocalDirHandle)) {
+        autoSync?.syncNow?.({ reason: 'toggle' });
+      }
+      draw();
+    });
+
+    host.querySelector('#od-autosync-interval')?.addEventListener('change', (e) => {
+      store.updateOneDriveConfig({ autoSyncIntervalSec: Number(e.target.value) || 60 });
+      autoSync?.refreshStatus?.();
+      toast(`Auto Sync interval set to ${e.target.value}s`);
+    });
+
+    host.querySelector('#od-sync-now-btn')?.addEventListener('click', async () => {
+      if (!autoSync) return;
+      odBusyText = 'Running two-way sync…';
+      draw();
+      try {
+        const res = await autoSync.syncNow({ reason: 'manual', force: true });
+        if (res.ok) {
+          toast(`Sync complete: ${res.summary}`);
+          if (connected) await loadOneDriveListing(odCurrentPath);
+          if (odLocalDirHandle) {
+            odLocalFiles = await listLocalFolderFiles({ dirHandle: odLocalDirHandle, subfolder: odLocalSubfolder });
+          }
+        } else if (res.offline) {
+          toast('Offline — changes queued for auto sync when back online');
+        } else if (res.error) {
+          toast(res.error);
+        }
+      } finally {
+        odBusyText = '';
+        draw();
+      }
+    });
+
     host.querySelector('#od-disconnect-btn')?.addEventListener('click', () => {
       disconnectOneDrive();
       store.updateOneDriveConfig({ accountName: '', accountEmail: '' });
@@ -1663,6 +1721,7 @@ export function renderImportExport(container, { store, openViewer, toast, initia
       odLoaded = false;
       odError = '';
       odShowSetup = true;
+      autoSync?.refreshStatus?.();
       toast('Disconnected from Microsoft OneDrive');
       draw();
     });
@@ -1815,8 +1874,9 @@ export function renderImportExport(container, { store, openViewer, toast, initia
       try {
         odLocalDirHandle = await window.showDirectoryPicker({ mode: 'readwrite' });
         odLocalSubfolder = '';
+        autoSync?.setLocalDirHandle?.(odLocalDirHandle);
         odLocalFiles = await listLocalFolderFiles({ dirHandle: odLocalDirHandle });
-        toast(`Connected local folder: ${odLocalDirHandle.name}`);
+        toast(`Connected local folder: ${odLocalDirHandle.name} (Auto Sync active)`);
         draw();
       } catch (err) {
         if (err?.name !== 'AbortError') {

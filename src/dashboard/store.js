@@ -268,14 +268,19 @@ function createDefaultOneDriveState() {
     folderPath: '/JSI-FieldOps',
     accountName: '',
     accountEmail: '',
+    autoSyncEnabled: true,
+    autoSyncIntervalSec: 60,
     lastSyncAt: null,
-    lastSyncStatus: ''
+    lastSyncStatus: '',
+    lastSyncDirection: ''
   };
 }
 
 function mergeOneDriveState(existing) {
   const def = createDefaultOneDriveState();
   if (!existing || typeof existing !== 'object') return def;
+  const intervalRaw = Number(existing.autoSyncIntervalSec);
+  const autoSyncIntervalSec = [30, 60, 180, 300].includes(intervalRaw) ? intervalRaw : def.autoSyncIntervalSec;
   return {
     clientId: typeof existing.clientId === 'string' ? existing.clientId.trim() : '',
     tenant: typeof existing.tenant === 'string' && existing.tenant.trim() ? existing.tenant.trim() : 'common',
@@ -285,8 +290,11 @@ function mergeOneDriveState(existing) {
       : def.folderPath,
     accountName: typeof existing.accountName === 'string' ? existing.accountName : '',
     accountEmail: typeof existing.accountEmail === 'string' ? existing.accountEmail : '',
+    autoSyncEnabled: existing.autoSyncEnabled !== false,
+    autoSyncIntervalSec,
     lastSyncAt: Number.isFinite(Number(existing.lastSyncAt)) ? Number(existing.lastSyncAt) : null,
-    lastSyncStatus: typeof existing.lastSyncStatus === 'string' ? existing.lastSyncStatus : ''
+    lastSyncStatus: typeof existing.lastSyncStatus === 'string' ? existing.lastSyncStatus : '',
+    lastSyncDirection: typeof existing.lastSyncDirection === 'string' ? existing.lastSyncDirection : ''
   };
 }
 
@@ -1530,6 +1538,50 @@ export function createStore(storageAdapter = null) {
     notify();
   }
 
+  function upsertSyncedProject(incoming) {
+    if (!incoming || typeof incoming !== 'object' || !incoming.id) {
+      return { action: 'skipped', project: null };
+    }
+    const normalized = {
+      id: String(incoming.id),
+      name: String(incoming.name || 'Synced Project').trim(),
+      jobNumber: String(incoming.jobNumber || '').trim(),
+      client: String(incoming.client || '').trim(),
+      status: PROJECT_STATUSES.includes(incoming.status) ? incoming.status : 'Active',
+      location: String(incoming.location || '').trim(),
+      datum: String(incoming.datum || 'NAD83 / State Plane (US ft)').trim(),
+      crew: String(incoming.crew || '').trim(),
+      updatedAt: Number.isFinite(Number(incoming.updatedAt)) ? Number(incoming.updatedAt) : Date.now(),
+      points: Array.isArray(incoming.points) ? incoming.points : [],
+      linework: Array.isArray(incoming.linework) ? incoming.linework : [],
+      cadLayers: Array.isArray(incoming.cadLayers) ? incoming.cadLayers : [],
+      cadEntities: Array.isArray(incoming.cadEntities) ? incoming.cadEntities : [],
+      cadOverlays: Array.isArray(incoming.cadOverlays) ? incoming.cadOverlays : [],
+      notes: Array.isArray(incoming.notes) ? incoming.notes : [],
+      fieldBook: mergeFieldBook(incoming.fieldBook, incoming)
+    };
+
+    const idx = state.projects.findIndex((p) => p.id === normalized.id);
+    if (idx === -1) {
+      state.projects = [...state.projects, normalized];
+      save();
+      notify();
+      return { action: 'added', project: normalized };
+    }
+
+    const existing = state.projects[idx];
+    if ((Number(normalized.updatedAt) || 0) <= (Number(existing.updatedAt) || 0)) {
+      return { action: 'unchanged', project: existing };
+    }
+
+    const next = [...state.projects];
+    next[idx] = normalized;
+    state.projects = next;
+    save();
+    notify();
+    return { action: 'updated', project: normalized };
+  }
+
   // --- Microsoft OneDrive Config (non-secret; OAuth tokens stored separately) ---
   function getOneDriveConfig() {
     state.onedrive = mergeOneDriveState(state.onedrive);
@@ -1588,6 +1640,7 @@ export function createStore(storageAdapter = null) {
     clearHelperMessages,
     getOneDriveConfig,
     updateOneDriveConfig,
+    upsertSyncedProject,
     exportProjectBundle,
     importProjectBundle,
     resetDemoData
