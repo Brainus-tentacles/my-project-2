@@ -4,6 +4,12 @@
   "webDir": "www",
   "bundledWebRuntime": false,
   "backgroundColor": "#FFFFFF",
+  "server": {
+    "allowNavigation": [
+      "ditfa.com",
+      "*.ditfa.com"
+    ]
+  },
   "ios": {
     "contentInset": "automatic",
     "backgroundColor": "#FFFFFF",
