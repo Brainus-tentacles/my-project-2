@@ -268,6 +268,7 @@ function createDefaultOneDriveState() {
     folderPath: '/JSI-FieldOps',
     accountName: '',
     accountEmail: '',
+    syncEndpointUrl: '',
     autoSyncEnabled: true,
     autoSyncIntervalSec: 60,
     lastSyncAt: null,
@@ -290,6 +291,7 @@ function mergeOneDriveState(existing) {
       : def.folderPath,
     accountName: typeof existing.accountName === 'string' ? existing.accountName : '',
     accountEmail: typeof existing.accountEmail === 'string' ? existing.accountEmail : '',
+    syncEndpointUrl: typeof existing.syncEndpointUrl === 'string' ? existing.syncEndpointUrl.trim() : '',
     autoSyncEnabled: existing.autoSyncEnabled !== false,
     autoSyncIntervalSec,
     lastSyncAt: Number.isFinite(Number(existing.lastSyncAt)) ? Number(existing.lastSyncAt) : null,
@@ -328,6 +330,7 @@ export function createSeedState() {
     senderIdentity: CREW_IDENTITIES[0],
     ditfa: createDefaultDitfaState(),
     onedrive: createDefaultOneDriveState(),
+    syncedDevices: [],
     projects: [
       {
         id: projOakridgeId,
@@ -736,6 +739,7 @@ export function createStore(storageAdapter = null) {
           }));
           parsed.ditfa = mergeDitfaState(parsed.ditfa);
           parsed.onedrive = mergeOneDriveState(parsed.onedrive);
+          parsed.syncedDevices = Array.isArray(parsed.syncedDevices) ? parsed.syncedDevices : [];
           return parsed;
         }
       }
@@ -1582,6 +1586,152 @@ export function createStore(storageAdapter = null) {
     return { action: 'updated', project: normalized };
   }
 
+  // --- Cross-Platform Sync Fleet & Unified Snapshot (Desktop / Android / iOS / Web) ---
+  function getSyncedDevices() {
+    return Array.isArray(state.syncedDevices)
+      ? [...state.syncedDevices].sort((a, b) => (Number(b.lastSeenAt) || 0) - (Number(a.lastSeenAt) || 0))
+      : [];
+  }
+
+  function upsertSyncedDevice(device) {
+    if (!device || !device.deviceId) return null;
+    const rec = {
+      deviceId: String(device.deviceId),
+      deviceLabel: String(device.deviceLabel || device.platform || 'Device').trim(),
+      platform: String(device.platform || 'web'),
+      appId: String(device.appId || ''),
+      version: String(device.version || '1.0.0'),
+      lastSeenAt: Number.isFinite(Number(device.lastSeenAt)) ? Number(device.lastSeenAt) : Date.now()
+    };
+    const list = Array.isArray(state.syncedDevices) ? state.syncedDevices : [];
+    const idx = list.findIndex((d) => d.deviceId === rec.deviceId);
+    if (idx === -1) {
+      state.syncedDevices = [...list, rec];
+    } else if (rec.lastSeenAt >= (Number(list[idx].lastSeenAt) || 0)) {
+      const next = [...list];
+      next[idx] = { ...list[idx], ...rec };
+      state.syncedDevices = next;
+    } else {
+      return list[idx];
+    }
+    save();
+    notify();
+    return rec;
+  }
+
+  function mergeSyncedMessenger({ channels = [], messages = [] } = {}) {
+    let addedChannels = 0;
+    let addedMessages = 0;
+
+    const chList = Array.isArray(state.channels) ? [...state.channels] : [];
+    const chIds = new Set(chList.map((c) => c.id));
+    for (const incomingCh of Array.isArray(channels) ? channels : []) {
+      if (!incomingCh || !incomingCh.id || chIds.has(incomingCh.id)) continue;
+      chList.push({
+        id: String(incomingCh.id),
+        name: String(incomingCh.name || '#team'),
+        topic: String(incomingCh.topic || 'Synced channel'),
+        unread: 0
+      });
+      chIds.add(incomingCh.id);
+      addedChannels += 1;
+    }
+
+    const msgList = Array.isArray(state.messages) ? [...state.messages] : [];
+    const msgIds = new Set(msgList.map((m) => m.id));
+    for (const incomingMsg of Array.isArray(messages) ? messages : []) {
+      if (!incomingMsg || !incomingMsg.id || msgIds.has(incomingMsg.id)) continue;
+      msgList.push({
+        id: String(incomingMsg.id),
+        channelId: String(incomingMsg.channelId || state.activeChannelId || 'ch_field_crew'),
+        sender: String(incomingMsg.sender || 'Crew'),
+        text: String(incomingMsg.text || ''),
+        pointRef:
+          incomingMsg.pointRef !== null && incomingMsg.pointRef !== undefined && incomingMsg.pointRef !== ''
+            ? Number(incomingMsg.pointRef)
+            : null,
+        createdAt: Number(incomingMsg.createdAt) || Date.now()
+      });
+      msgIds.add(incomingMsg.id);
+      addedMessages += 1;
+    }
+
+    if (addedChannels > 0 || addedMessages > 0) {
+      state.channels = chList;
+      state.messages = msgList.sort((a, b) => (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0));
+      save();
+      notify();
+    }
+    return { addedChannels, addedMessages };
+  }
+
+  function exportSyncEnvelope(deviceInfo = null) {
+    return {
+      format: 'fieldops-sync-envelope',
+      protocolVersion: 2,
+      syncGroupId: deviceInfo?.syncGroupId || 'jsi-fieldops-sync-v1',
+      exportedAt: new Date().toISOString(),
+      sourceDevice: deviceInfo
+        ? {
+            deviceId: deviceInfo.deviceId,
+            deviceLabel: deviceInfo.deviceLabel,
+            platform: deviceInfo.platform,
+            appId: deviceInfo.appId,
+            version: deviceInfo.version,
+            lastSeenAt: Date.now()
+          }
+        : null,
+      devices: getSyncedDevices(),
+      channels: JSON.parse(JSON.stringify(state.channels || [])),
+      messages: JSON.parse(JSON.stringify(state.messages || [])),
+      projects: JSON.parse(JSON.stringify(state.projects || []))
+    };
+  }
+
+  function applySyncEnvelope(envelope) {
+    if (!envelope || typeof envelope !== 'object') {
+      return { projectsChanged: 0, addedChannels: 0, addedMessages: 0, devicesMerged: 0 };
+    }
+
+    let projectsChanged = 0;
+    if (envelope.format === 'fieldops-project-bundle' && envelope.project) {
+      const res = upsertSyncedProject(envelope.project);
+      if (res.action === 'added' || res.action === 'updated') projectsChanged += 1;
+      return { projectsChanged, addedChannels: 0, addedMessages: 0, devicesMerged: 0 };
+    }
+
+    if (Array.isArray(envelope.projects)) {
+      for (const proj of envelope.projects) {
+        const res = upsertSyncedProject(proj);
+        if (res.action === 'added' || res.action === 'updated') projectsChanged += 1;
+      }
+    }
+
+    const msgRes = mergeSyncedMessenger({
+      channels: envelope.channels,
+      messages: envelope.messages
+    });
+
+    let devicesMerged = 0;
+    const allDevices = [
+      ...(envelope.sourceDevice ? [envelope.sourceDevice] : []),
+      ...(Array.isArray(envelope.devices) ? envelope.devices : [])
+    ];
+    for (const dev of allDevices) {
+      if (dev?.deviceId) {
+        upsertSyncedDevice(dev);
+        devicesMerged += 1;
+      }
+    }
+
+    return {
+      projectsChanged,
+      addedChannels: msgRes.addedChannels,
+      addedMessages: msgRes.addedMessages,
+      devicesMerged
+    };
+  }
+
   // --- Microsoft OneDrive Config (non-secret; OAuth tokens stored separately) ---
   function getOneDriveConfig() {
     state.onedrive = mergeOneDriveState(state.onedrive);
@@ -1641,6 +1791,11 @@ export function createStore(storageAdapter = null) {
     getOneDriveConfig,
     updateOneDriveConfig,
     upsertSyncedProject,
+    getSyncedDevices,
+    upsertSyncedDevice,
+    mergeSyncedMessenger,
+    exportSyncEnvelope,
+    applySyncEnvelope,
     exportProjectBundle,
     importProjectBundle,
     resetDemoData
