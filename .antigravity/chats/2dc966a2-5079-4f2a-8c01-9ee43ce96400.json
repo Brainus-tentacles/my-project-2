@@ -64,6 +64,18 @@
       "created_at": "2026-12-21T16:42:24.447Z",
       "sender": "macOS",
       "is_cancelled": false
+    },
+    {
+      "id": "ec30fd46-c196-423e-8543-f2ddd4f555db",
+      "role": "user",
+      "content": "I attached images: .antigravity/uploads/photo-1797880262-eeb8534b.jpg, .antigravity/uploads/photo-1797880262-77be16f0.jpg, .antigravity/uploads/photo-1797880262-df6ea8a5.jpg.\n\nUse the following for the field notes aspect. allow for field note sketch to be able to click and draw lines to eventually create a bldg. Then enter the dimensions of each wall. Allow for the notes themselves to be filled in for each category or section.",
+      "status": "pending",
+      "model": "gemini-helium-high",
+      "client_type": "gemini-bridge",
+      "parent_message_id": null,
+      "created_at": "2026-12-21T19:13:51.297Z",
+      "sender": "ios",
+      "is_cancelled": false
     }
   ]
 }
