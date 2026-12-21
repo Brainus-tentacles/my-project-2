@@ -128,11 +128,19 @@ test('store: CRUD for projects, notes, points, linework, messenger & backup', ()
   const storage = makeMemoryStorage();
   const store = createStore(storage);
 
-  // Seed verification
+  // Clean empty initial state (no preloaded demo projects or crew)
   const seed = store.getState();
-  assert.equal(seed.projects.length, 2);
-  const active = store.getActiveProject();
-  assert.ok(active.points.length >= 10);
+  assert.equal(seed.projects.length, 0);
+  assert.equal(seed.crewMembers.length, 0);
+  assert.equal(seed.messages.length, 0);
+  assert.equal(store.getActiveProject(), null);
+
+  // Manual crew roster CRUD
+  const m1 = store.addCrewMember('J. Smith', 'Crew Chief');
+  assert.equal(store.getCrewMembers().length, 1);
+  assert.equal(m1.name, 'J. Smith');
+  store.deleteCrewMember(m1.id);
+  assert.equal(store.getCrewMembers().length, 0);
 
   // Project CRUD
   const p = store.addProject({ name: 'Test Site', jobNumber: '#2026-999', setActive: true });
@@ -180,7 +188,8 @@ test('store: CRUD for projects, notes, points, linework, messenger & backup', ()
   const msg = store.sendMessage({ channelId: ch.id, text: 'Verify Pt 50', pointRef: 50 });
   assert.equal(msg.pointRef, 50);
 
-  // Reset demo data
+  // Reset clears local data back to empty manual-entry state
   store.resetDemoData();
-  assert.equal(store.getState().projects.length, 2);
+  assert.equal(store.getState().projects.length, 0);
+  assert.equal(store.getState().messages.length, 0);
 });

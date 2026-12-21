@@ -267,7 +267,7 @@ test('store: Ditfa AI config defaults are unrestricted and persist locally witho
   assert.equal(cfg.includeAllModels, true);
   assert.equal(cfg.systemPromptMode, 'custom');
 
-  const proj = store.getActiveProject();
+  const proj = store.addProject({ name: 'Test AI Job', jobNumber: '#2026-101', setActive: true });
   store.appendDitfaMessage({ role: 'user', content: 'Check parcel area' }, proj.id);
   store.appendDitfaMessage({ role: 'assistant', content: 'Area is 0.659 acres', model: 'openai/gpt-6.1-terra' }, proj.id);
   assert.equal(store.getDitfaMessages(proj.id).length, 2);

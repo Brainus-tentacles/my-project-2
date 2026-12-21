@@ -159,10 +159,11 @@ test('sketchMath: computeLevelingRows and formatFieldBookAscii', () => {
 test('store: fieldBook CRUD persists header, sections & sketch walls', () => {
   const storage = makeMemoryStorage();
   const store = createStore(storage);
+  store.addProject({ name: 'Manual Field Book Job', jobNumber: '#2026-201', setActive: true });
 
   const fb = store.getFieldBook();
   assert.ok(fb);
-  assert.equal(fb.sketch.walls.length, 4); // Oakridge starter building
+  assert.equal(fb.sketch.walls.length, 0); // Starts blank for manual entry
 
   store.updateFieldBook({
     template: 'standard',
@@ -170,8 +171,7 @@ test('store: fieldBook CRUD persists header, sections & sketch walls', () => {
   });
   store.updateFieldBookSketch({
     walls: [
-      ...fb.sketch.walls,
-      { id: 'w_new', a: 'v_oak_1', b: 'v_oak_3', dimension: '50.5', label: 'Diag', note: 'Check' }
+      { id: 'w_new', a: 'v_1', b: 'v_2', dimension: '50.5', label: 'N Wall', note: 'Check' }
     ]
   });
 
@@ -180,6 +180,6 @@ test('store: fieldBook CRUD persists header, sections & sketch walls', () => {
   const loaded = store2.getFieldBook();
   assert.equal(loaded.template, 'standard');
   assert.equal(loaded.header.weather, '72°F Sunny');
-  assert.equal(loaded.sketch.walls.length, 5);
-  assert.equal(loaded.sketch.walls[4].dimension, '50.5');
+  assert.equal(loaded.sketch.walls.length, 1);
+  assert.equal(loaded.sketch.walls[0].dimension, '50.5');
 });

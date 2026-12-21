@@ -268,6 +268,7 @@ test('store: OneDrive config persists locally and never leaks into project expor
   assert.equal(reloaded.getOneDriveConfig().clientId, 'my-azure-app-id');
   assert.equal(reloaded.getOneDriveConfig().folderPath, '/Surveys/2026');
 
-  const bundle = reloaded.exportProjectBundle(reloaded.getActiveProject().id);
+  const proj = store.addProject({ name: 'Sync Test Job', jobNumber: '#2026-102', setActive: true });
+  const bundle = reloaded.exportProjectBundle(proj.id);
   assert.ok(!JSON.stringify(bundle).includes('my-azure-app-id'));
 });

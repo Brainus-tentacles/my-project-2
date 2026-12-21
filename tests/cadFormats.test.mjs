@@ -456,6 +456,7 @@ test('cadFormats: LibreDWG database normalizer maps entities & layers', () => {
 
 test('store: CAD layers, overlays, toggle & clear operations', () => {
   const store = createStore(makeMemoryStorage());
+  store.addProject({ name: 'CAD Test Site', jobNumber: '#2026-200', setActive: true });
   const parsed = parseDxf(SAMPLE_DXF);
   const res = store.bulkImportData({
     points: parsed.points,

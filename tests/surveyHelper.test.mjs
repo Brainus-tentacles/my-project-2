@@ -135,7 +135,7 @@ test('store: Offline Survey Helper defaults as active mode with persisted per-pr
   const store = createStore(storage);
 
   assert.equal(store.getDitfaConfig().mode, 'helper');
-  const proj = store.getActiveProject();
+  const proj = store.addProject({ name: 'Helper Job', jobNumber: '#2026-103', setActive: true });
   store.appendHelperMessage({ role: 'user', content: 'area' }, proj.id);
   store.appendHelperMessage({ role: 'assistant', content: 'Area is 1.0000 acres' }, proj.id);
   assert.equal(store.getHelperMessages(proj.id).length, 2);

@@ -95,7 +95,7 @@ function makeFakeDirHandle(initialFiles = {}) {
 test('store: upsertSyncedProject merges newer remote projects and ignores stale ones', () => {
   const storage = makeMemoryStorage();
   const store = createStore(storage);
-  const existing = store.getActiveProject();
+  const existing = store.addProject({ name: 'Local Base Job', jobNumber: '#2026-100', setActive: true });
 
   // Stale remote update should be ignored
   const staleRes = store.upsertSyncedProject({
@@ -123,7 +123,7 @@ test('store: upsertSyncedProject merges newer remote projects and ignores stale 
     updatedAt: Date.now()
   });
   assert.equal(addRes.action, 'added');
-  assert.equal(store.getState().projects.length, 3);
+  assert.equal(store.getState().projects.length, 2);
 });
 
 test('autoSync: local OneDrive folder syncs bidirectionally & auto-pushes after edits', async () => {
@@ -133,7 +133,7 @@ test('autoSync: local OneDrive folder syncs bidirectionally & auto-pushes after 
 
   const rootDir = makeFakeDirHandle();
   const backupsDir = await rootDir.getDirectoryHandle('Backups', { create: true });
-  const activeProj = store.getActiveProject();
+  const activeProj = store.addProject({ name: 'Field Lot A', jobNumber: '#2026-101', setActive: true });
   const remoteBundle = {
     format: 'fieldops-project-bundle',
     version: 1,
@@ -170,15 +170,15 @@ test('autoSync: local OneDrive folder syncs bidirectionally & auto-pushes after 
     assert.ok(store.getState().projects.some((p) => p.id === 'proj_from_tablet'));
     // Pushed existing local project
     const written = Object.keys(backupsDir._dumpFiles());
-    assert.ok(written.some((name) => name.includes('oakridge')));
+    assert.ok(written.some((name) => name.includes('field-lot-a')));
 
     // Edit local project -> triggers debounced auto-push
-    store.updateProject(activeProj.id, { name: 'Oakridge Edited' });
+    store.updateProject(activeProj.id, { name: 'Field Lot A Edited' });
     await new Promise((r) => setTimeout(r, 120));
 
-    const latestRaw = Object.entries(backupsDir._dumpFiles()).find(([k]) => k.includes('oakridge-edited'));
+    const latestRaw = Object.entries(backupsDir._dumpFiles()).find(([k]) => k.includes('field-lot-a-edited'));
     assert.ok(latestRaw);
-    assert.ok(latestRaw[1].includes('Oakridge Edited'));
+    assert.ok(latestRaw[1].includes('Field Lot A Edited'));
     assert.ok(statuses.some((s) => s.state === 'synced'));
   } finally {
     controller.destroy();
