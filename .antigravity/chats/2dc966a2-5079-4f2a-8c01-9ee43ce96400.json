@@ -292,6 +292,18 @@
       "created_at": "2026-12-21T20:46:24.988Z",
       "sender": "ios",
       "is_cancelled": false
+    },
+    {
+      "id": "5fc0a74a-b8a5-4b1f-8839-6b43a1643880",
+      "role": "agent",
+      "content": "I added a built-in **Offline Survey Helper** that works **100% locally with no sign-in, no account, no API key, and no internet connection**. It is now the **default tab** when you open the bottom-right **✦ DITFA AI** button (and the *Ditfa Workspace* and *Ditfa AI Chat (API)* tabs remain right beside it).\n\n### What It Can Do Offline\n- **2-Tap Inverse Calculator** (`From Pt` → `To Pt` → **Compute**) or type `inverse 101 to 102`: exact 2D horizontal distance, 3D slope distance, ΔN/ΔE/ΔZ, azimuth (DMS), bearing, and slope % / ratio.\n- **Metes & Bounds Draft**: generates a formal legal description draft from your active project’s closed boundary with bearings, distances, monument codes, Point of Beginning, and area in sq ft and acres.\n- **Traverse & Closure QA**: bearing/distance/ΔN/ΔE course tables, loop misclosure check, duplicate point detection, missing vertex checks, and elevation relief.\n- **Area & Perimeter**: sq ft, acres, m², hectares, perimeter, bounding envelope, and vertex centroid.\n- **Setbacks & Staking**: supports custom values (e.g., `setbacks front 30 side 15 rear 25`), estimates buildable envelope, and provides a field staking checklist.\n- **Field Book & Crew Handoff Memo**: summarizes job header, point counts by layer, notes, and sign-off status.\n- **Elevations & Grade**, **Point Lookups** (`pt 104`), **Layer Listings** (`control points`), **Unit Conversions** (`convert 250 ft to m`, `convert 1.5 acres to sqft`), and **MAGNET / Civil 3D Workflow Guides**.\n- **1-Click Actions** on every result: **Copy**, **Save to Field Notes**, and **Share to Messenger**.\n- Conversation history is saved separately per project in localStorage.\n\n### Key Files\n- [src/dashboard/surveyHelper.js](https://github.com/Brainus-tentacles/my-project-2/blob/main/src/dashboard/surveyHelper.js) — Deterministic offline surveying engine & natural-language command router.\n- [src/dashboard/views/ditfaAi.js](https://github.com/Brainus-tentacles/my-project-2/blob/main/src/dashboard/views/ditfaAi.js) — Default **Offline Survey Helper** tab, quick action chips, inverse picker bar, and persisted chat stream.\n- [src/dashboard/store.js](https://github.com/Brainus-tentacles/my-project-2/blob/main/src/dashboard/store.js), [src/dashboard/main.js](https://github.com/Brainus-tentacles/my-project-2/blob/main/src/dashboard/main.js), [styles/dashboard.css](https://github.com/Brainus-tentacles/my-project-2/blob/main/styles/dashboard.css), [sw.js](https://github.com/Brainus-tentacles/my-project-2/blob/main/sw.js) — Default `helper` mode, per-project offline helper chat persistence, styling, and offline cache bump (`jsi-fieldops-v6`).\n- [tests/surveyHelper.test.mjs](https://github.com/Brainus-tentacles/my-project-2/blob/main/tests/surveyHelper.test.mjs) — Unit tests covering all calculations and persistence (`npm test`: **42/42 passing**, `npm run build:web` succeeded).\n\nPreview the updated app here: https://antigravity.luch.dev/site/f7661516-3350-4c18-a296-739209d96769/d43034b2c447ab84ac26f9ab/",
+      "status": "completed",
+      "model": "gemini-helium-high",
+      "client_type": "gemini-bridge",
+      "parent_message_id": "8023387e-1797-4c2e-bd45-0208bfef1c27",
+      "created_at": "2026-12-21T20:48:12.282Z",
+      "sender": "macOS",
+      "is_cancelled": false
     }
   ]
 }
