@@ -150,10 +150,21 @@ export function createAutoSyncController({
     if (!parsed || typeof parsed !== 'object') return { projectsChanged: 0, addedMessages: 0 };
     applyingRemote = true;
     try {
+      const incomingProjects =
+        parsed.format === 'fieldops-project-bundle' && parsed.project
+          ? [parsed.project]
+          : Array.isArray(parsed.projects)
+            ? parsed.projects
+            : [];
       const res = store.applySyncEnvelope(parsed);
       if (res.projectsChanged > 0) {
-        for (const p of store.getState().projects || []) {
-          lastPushedVersions.set(p.id, Number(p.updatedAt) || 0);
+        for (const p of incomingProjects) {
+          if (p?.id) {
+            const local = (store.getState().projects || []).find((lp) => lp.id === p.id);
+            if (local) {
+              lastPushedVersions.set(local.id, Number(local.updatedAt) || 0);
+            }
+          }
         }
       }
       return res;

@@ -161,26 +161,28 @@ test('autoSync: local OneDrive folder syncs bidirectionally & auto-pushes after 
     isOnlineFn: () => true
   });
 
-  // Attaching local folder triggers immediate bidirectional sync
-  controller.setLocalDirHandle(rootDir);
-  await new Promise((r) => setTimeout(r, 80));
+  try {
+    // Attaching local folder triggers immediate bidirectional sync
+    controller.setLocalDirHandle(rootDir);
+    await new Promise((r) => setTimeout(r, 80));
 
-  // Pulled remote project
-  assert.ok(store.getState().projects.some((p) => p.id === 'proj_from_tablet'));
-  // Pushed existing local project
-  const written = Object.keys(backupsDir._dumpFiles());
-  assert.ok(written.some((name) => name.includes('oakridge')));
+    // Pulled remote project
+    assert.ok(store.getState().projects.some((p) => p.id === 'proj_from_tablet'));
+    // Pushed existing local project
+    const written = Object.keys(backupsDir._dumpFiles());
+    assert.ok(written.some((name) => name.includes('oakridge')));
 
-  // Edit local project -> triggers debounced auto-push
-  store.updateProject(activeProj.id, { name: 'Oakridge Edited' });
-  await new Promise((r) => setTimeout(r, 120));
+    // Edit local project -> triggers debounced auto-push
+    store.updateProject(activeProj.id, { name: 'Oakridge Edited' });
+    await new Promise((r) => setTimeout(r, 120));
 
-  const latestRaw = Object.entries(backupsDir._dumpFiles()).find(([k]) => k.includes('oakridge-edited'));
-  assert.ok(latestRaw);
-  assert.ok(latestRaw[1].includes('Oakridge Edited'));
-  assert.ok(statuses.some((s) => s.state === 'synced'));
-
-  controller.destroy();
+    const latestRaw = Object.entries(backupsDir._dumpFiles()).find(([k]) => k.includes('oakridge-edited'));
+    assert.ok(latestRaw);
+    assert.ok(latestRaw[1].includes('Oakridge Edited'));
+    assert.ok(statuses.some((s) => s.state === 'synced'));
+  } finally {
+    controller.destroy();
+  }
 });
 
 test('autoSync: reports offline status when cloud-only and disconnected from internet', async () => {
