@@ -640,6 +640,18 @@
       "created_at": "2026-12-21T22:36:34.509Z",
       "sender": "macOS",
       "is_cancelled": false
+    },
+    {
+      "id": "0b6740ab-44cf-41d3-bc07-59c0612ed144",
+      "role": "user",
+      "content": "I attached an image: .antigravity/uploads/photo-1797892663-c8a0eac4.jpg.\n\nMake this the app icon. What you see before opening the app.",
+      "status": "pending",
+      "model": "gemini-helium-high",
+      "client_type": "gemini-bridge",
+      "parent_message_id": null,
+      "created_at": "2026-12-21T22:38:06.538Z",
+      "sender": "ios",
+      "is_cancelled": false
     }
   ]
 }
