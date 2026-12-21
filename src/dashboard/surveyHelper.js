@@ -174,7 +174,7 @@ function buildMetesAndBounds(project, byNum) {
     '',
     `Containing **${formatNumber(area.sqFt, 1)} square feet** (**${formatNumber(area.acres, 4)} acres**), more or less, with a total perimeter of **${formatNumber(perimeter, 2)} feet**.`,
     '',
-    `*Note: Draft generated offline from stored coordinates. Have a licensed Professional Land Surveyor (PLS) verify title calls, monument records, easements, and curves before recording.*`
+    `*Note: Draft generated from stored coordinates. Have a licensed Professional Land Surveyor (PLS) verify title calls, monument records, easements, and curves before recording.*`
   ].join('\n');
 }
 
@@ -493,8 +493,8 @@ function buildHelpText(project) {
   const exA = pts[0]?.number ?? 100;
   const exB = pts[1]?.number ?? 101;
   return [
-    `## Terminus — Offline Survey Assistant`,
-    `Runs 100% locally in JSI FieldOps (no login, no API key, no internet) using exact geometry from **${project?.name || 'your active project'}**.`,
+    `## Terminus`,
+    `Active project: **${project?.name || 'your active project'}**`,
     '',
     `### Try asking or tapping a button above:`,
     `- \`inverse ${exA} to ${exB}\` — 2D/3D distance, bearing, azimuth, ΔN/ΔE/ΔZ, grade %`,

@@ -4322,16 +4322,29 @@ body {
 
 /* Sleek Floating Terminus Pill (bottom-right) */
 .ditfa-quick-pill {
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  background: linear-gradient(135deg, #1E1B4B 0%, var(--card-purple) 100%);
+  gap: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: linear-gradient(135deg, #111118 0%, var(--card-purple) 100%);
   color: #FFFFFF;
-  padding: 10px 16px;
+  padding: 5px 15px 5px 5px;
   border-radius: 999px;
   font-family: var(--font-ui);
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 700;
   letter-spacing: -0.01em;
   box-shadow: var(--shadow-md);
+}
+
+.terminus-pill-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  object-fit: cover;
+  object-position: 50% 8%;
+  background: #000000;
+  border: 1.5px solid rgba(255, 255, 255, 0.35);
+  display: block;
+  flex-shrink: 0;
 }
 
 .ditfa-quick-pill:hover {
@@ -4354,7 +4367,105 @@ body {
 .ditfa-topbar {
   background: #FFFFFF;
   border-bottom: 1px solid var(--border);
-  padding: 12px 16px;
+  padding: 10px 14px;
+}
+
+.terminus-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.terminus-header-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  object-fit: cover;
+  object-position: 50% 8%;
+  background: #000000;
+  border: 1.5px solid var(--border);
+  display: block;
+  flex-shrink: 0;
+}
+
+.terminus-brand-name {
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+
+.terminus-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  background: transparent;
+  border: none;
+  padding: 28px 16px;
+  margin: auto;
+  gap: 14px;
+}
+
+.terminus-empty-icon {
+  width: 148px;
+  height: 222px;
+  max-width: 55vw;
+  object-fit: contain;
+  background: #000000;
+  border-radius: 16px;
+  border: 1px solid rgba(15, 23, 42, 0.16);
+  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.18);
+  display: block;
+}
+
+.terminus-empty-sub {
+  margin: 0;
+  max-width: 420px;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+.terminus-empty-sub strong {
+  color: var(--ink);
+}
+
+.terminus-msg-author {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.terminus-msg-icon {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  object-fit: cover;
+  object-position: 50% 8%;
+  background: #000000;
+  border: 1px solid var(--border);
+  display: block;
+  flex-shrink: 0;
+}
+
+@media (max-width: 899px) {
+  .ditfa-quick-pill {
+    padding: 4px 13px 4px 4px;
+    font-size: 12px;
+  }
+
+  .terminus-pill-icon {
+    width: 28px;
+    height: 28px;
+  }
+
+  .terminus-empty-icon {
+    width: 120px;
+    height: 180px;
+  }
 }
 
 .ditfa-prompt-chip {

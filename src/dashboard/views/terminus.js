@@ -1,28 +1,12 @@
 import {
   escapeHtml,
-  formatRelativeTime,
-  serializeCsvPoints,
-  serializeDxf,
-  serializeGeoJson
+  formatRelativeTime
 } from '../geo.js';
 import {
   OFFLINE_HELPER_QUICK_ACTIONS,
-  buildProjectContextSummary,
   renderMarkdownSafe,
   runOfflineSurveyHelper
 } from '../surveyHelper.js';
-
-function downloadFile(filename, content, mimeType) {
-  const blob = content instanceof Blob ? content : new Blob([content], { type: mimeType });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
 
 async function copyToClipboard(text) {
   if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
@@ -41,25 +25,20 @@ async function copyToClipboard(text) {
   return ok;
 }
 
-function safeSlug(str) {
-  return String(str || 'project')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '') || 'project';
-}
+const TERMINUS_ICON_SRC = './assets/terminus-icon.jpg';
 
 /**
- * Mounts Terminus — the 100% offline surveying & CAD assistant built into JSI FieldOps.
- * No account, no login, no API key, and no internet connection required.
+ * Mounts Terminus — the built-in surveying & CAD assistant for JSI FieldOps.
  */
 export function mountTerminus(container, { store, toast }) {
-  let isFullscreen = false;
-
   container.innerHTML = `
     <div class="ditfa-shell" id="terminus-shell">
       <div class="ditfa-topbar">
         <div class="ditfa-status-left">
-          <span class="ditfa-live-pill">100% OFFLINE • TERMINUS</span>
+          <div class="terminus-brand">
+            <img class="terminus-header-icon" src="${TERMINUS_ICON_SRC}" alt="Terminus" width="32" height="32" />
+            <span class="terminus-brand-name">Terminus</span>
+          </div>
           <span class="ditfa-proj-tag" id="terminus-proj-tag"></span>
         </div>
 
@@ -74,23 +53,8 @@ export function mountTerminus(container, { store, toast }) {
             <button type="button" class="btn btn-sm btn-primary" id="terminus-inv-run-btn">Compute</button>
           </div>
 
-          <button type="button" class="btn btn-sm btn-secondary" id="terminus-copy-ctx-btn" title="Copy active project coordinates, bearings, area & notes">
-            Copy Project Data
-          </button>
-
-          <select class="input ditfa-export-select" id="terminus-export-select" aria-label="Export active project">
-            <option value="">Export CAD…</option>
-            <option value="csv">Download Points (.CSV)</option>
-            <option value="dxf">Download CAD (.DXF)</option>
-            <option value="geojson">Download Parcel (.GeoJSON)</option>
-          </select>
-
           <button type="button" class="btn btn-sm btn-secondary" id="terminus-clear-btn">
             Clear Chat
-          </button>
-
-          <button type="button" class="btn btn-sm btn-primary" id="terminus-fullscreen-btn">
-            Expand
           </button>
         </div>
       </div>
@@ -113,24 +77,21 @@ export function mountTerminus(container, { store, toast }) {
             class="input ditfa-composer-input"
             id="terminus-input"
             rows="2"
-            placeholder="Ask Terminus offline: 'inverse 101 to 102', 'metes and bounds', 'traverse qa', 'area', 'setbacks front 25 side 10 rear 20', 'convert 250 ft to m', 'pt 104', 'help'…"
+            placeholder="Ask Terminus… (e.g. 'inverse 101 to 102', 'area', 'pt 104', 'help')"
           ></textarea>
           <div class="ditfa-composer-actions">
-            <button type="submit" class="btn btn-primary">Run</button>
+            <button type="submit" class="btn btn-primary">Send</button>
           </div>
         </form>
       </section>
     </div>
   `;
 
-  const shellEl = container.querySelector('#terminus-shell');
   const projTag = container.querySelector('#terminus-proj-tag');
   const invFromSelect = container.querySelector('#terminus-inv-from');
   const invToSelect = container.querySelector('#terminus-inv-to');
   const streamEl = container.querySelector('#terminus-stream');
   const inputEl = container.querySelector('#terminus-input');
-  const exportSelect = container.querySelector('#terminus-export-select');
-  const fullscreenBtn = container.querySelector('#terminus-fullscreen-btn');
 
   function syncProjectBadges() {
     const project = store.getActiveProject();
@@ -170,22 +131,12 @@ export function mountTerminus(container, { store, toast }) {
 
     if (messages.length === 0) {
       streamEl.innerHTML = `
-        <div class="ditfa-chat-empty">
-          <h3>✦ Terminus — Offline Survey Assistant</h3>
-          <p>
-            <strong>100% offline — no login, no account, no API key, and no external servers.</strong>
-            Computes exact bearings, distances, inverses, traverse closure QA, metes-and-bounds drafts,
-            parcel area, setbacks, elevation checks, and unit conversions straight from
+        <div class="ditfa-chat-empty terminus-empty">
+          <img class="terminus-empty-icon" src="${TERMINUS_ICON_SRC}" alt="Terminus" />
+          <p class="terminus-empty-sub">
+            Pick a help function above or ask a question about
             <strong>${escapeHtml(project ? `${project.jobNumber} • ${project.name}` : 'your active project')}</strong>.
           </p>
-          <div class="ditfa-empty-callout">
-            <strong>Quick Tips:</strong>
-            <ul>
-              <li>Tap any chip above (such as <strong>Metes &amp; Bounds</strong> or <strong>Traverse &amp; Closure QA</strong>) for an instant report.</li>
-              <li>Use the <strong>Inverse</strong> picker in the top bar, or type <code>inverse 101 to 102</code>.</li>
-              <li>Save any result straight to <strong>Field Notes</strong> or share it to crew <strong>Messenger</strong>.</li>
-            </ul>
-          </div>
         </div>
       `;
       return;
@@ -197,7 +148,10 @@ export function mountTerminus(container, { store, toast }) {
         return `
           <article class="ditfa-msg ${isUser ? 'is-user' : 'is-assistant'}" data-msg-id="${escapeHtml(m.id)}">
             <div class="ditfa-msg-head">
-              <strong>${isUser ? 'You' : 'Terminus'}</strong>
+              ${isUser
+                ? '<strong>You</strong>'
+                : `<span class="terminus-msg-author"><img class="terminus-msg-icon" src="${TERMINUS_ICON_SRC}" alt="" /><strong>Terminus</strong></span>`
+              }
               <span class="ditfa-msg-meta">${escapeHtml(formatRelativeTime(m.createdAt))}</span>
             </div>
             <div class="ditfa-msg-body">${isUser ? `<p>${escapeHtml(m.content).replace(/\n/g, '<br>')}</p>` : renderMarkdownSafe(m.content)}</div>
@@ -243,7 +197,7 @@ export function mountTerminus(container, { store, toast }) {
             title: `Terminus: ${firstLine.slice(0, 56)}`,
             category: 'General',
             body: msg.content,
-            crew: 'Terminus (Offline)'
+            crew: 'Terminus'
           });
           toast(`Saved to Field Notes (${activeProj.jobNumber})`);
         } else if (action === 'send-messenger') {
@@ -279,52 +233,12 @@ export function mountTerminus(container, { store, toast }) {
     runQuery(`inverse ${fromPt} to ${toPt}`);
   });
 
-  container.querySelector('#terminus-copy-ctx-btn')?.addEventListener('click', async () => {
-    const project = store.getActiveProject();
-    try {
-      await copyToClipboard(buildProjectContextSummary(project));
-      toast(`Copied ${project ? project.jobNumber : 'project'} survey data`);
-    } catch {
-      toast('Clipboard access blocked');
-    }
-  });
-
-  exportSelect?.addEventListener('change', () => {
-    const fmt = exportSelect.value;
-    exportSelect.value = '';
-    if (!fmt) return;
-    const project = store.getActiveProject();
-    if (!project) {
-      toast('No active project to export');
-      return;
-    }
-    const base = safeSlug(`${project.jobNumber}-${project.name}`);
-    if (fmt === 'csv') {
-      downloadFile(`${base}-points.csv`, serializeCsvPoints(project.points || []), 'text/csv;charset=utf-8');
-      toast('Downloaded Points (.CSV)');
-    } else if (fmt === 'dxf') {
-      downloadFile(`${base}.dxf`, serializeDxf(project), 'application/dxf');
-      toast('Downloaded CAD (.DXF)');
-    } else if (fmt === 'geojson') {
-      downloadFile(`${base}.geojson`, JSON.stringify(serializeGeoJson(project), null, 2), 'application/geo+json');
-      toast('Downloaded Parcel (.GeoJSON)');
-    }
-  });
-
   container.querySelector('#terminus-clear-btn')?.addEventListener('click', () => {
     const project = store.getActiveProject();
     store.clearHelperMessages(project?.id);
     toast('Cleared Terminus chat');
     renderMessages();
   });
-
-  function setFullscreen(next) {
-    isFullscreen = Boolean(next);
-    shellEl.classList.toggle('is-fullscreen', isFullscreen);
-    fullscreenBtn.textContent = isFullscreen ? 'Exit Expand' : 'Expand';
-  }
-
-  fullscreenBtn?.addEventListener('click', () => setFullscreen(!isFullscreen));
 
   container.querySelectorAll('[data-terminus-prompt]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -344,11 +258,6 @@ export function mountTerminus(container, { store, toast }) {
     }
   });
 
-  const onEsc = (e) => {
-    if (e.key === 'Escape' && isFullscreen) setFullscreen(false);
-  };
-  window.addEventListener('keydown', onEsc);
-
   const unsubscribe = store.subscribe(() => {
     syncProjectBadges();
     syncPointSelects();
@@ -366,7 +275,6 @@ export function mountTerminus(container, { store, toast }) {
       renderMessages();
     },
     destroy() {
-      window.removeEventListener('keydown', onEsc);
       unsubscribe();
     }
   };
