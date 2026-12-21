@@ -42,9 +42,9 @@ jobs:
           npm install --no-save @capacitor/core @capacitor/cli @capacitor/android @capacitor/assets
           mkdir -p resources
           python3 -m pip install --break-system-packages --quiet pillow || python3 -m pip install --quiet pillow
-          python3 -c "from PIL import Image; Image.open('assets/jsi-logo.jpg').convert('RGBA').resize((1024, 1024)).save('resources/icon.png')"
+          python3 -c "from PIL import Image; src = Image.open('assets/jsi-logo.jpg').convert('RGBA'); full = src.resize((1024, 1024), Image.LANCZOS); full.save('resources/icon.png'); full.save('resources/icon-only.png'); fg = Image.new('RGBA', (1024, 1024), (255, 255, 255, 0)); inner = src.resize((720, 720), Image.LANCZOS); fg.paste(inner, (152, 152), inner); fg.save('resources/icon-foreground.png'); Image.new('RGBA', (1024, 1024), (255, 255, 255, 255)).save('resources/icon-background.png')"
           npx cap add android
-          npx capacitor-assets generate --android || true
+          npx capacitor-assets generate --android --iconBackgroundColor '#FFFFFF'
           npx cap sync android
 
       - name: Compile Android APK

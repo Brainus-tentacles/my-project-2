@@ -37,8 +37,9 @@ jobs:
           npm install --no-save @capacitor/core @capacitor/cli @capacitor/ios @capacitor/assets
           mkdir -p resources
           sips -s format png -z 1024 1024 assets/jsi-logo.jpg --out resources/icon.png
+          cp resources/icon.png resources/icon-only.png
           npx cap add ios
-          npx capacitor-assets generate --ios || true
+          npx capacitor-assets generate --ios --iconBackgroundColor '#FFFFFF'
           npx cap sync ios
 
       - name: Compile unsigned iOS Simulator app

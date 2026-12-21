@@ -10,8 +10,11 @@ const WWW_DIR = fs.existsSync(LOCAL_WWW)
   : fs.existsSync(DIST_DESKTOP_WWW)
     ? DIST_DESKTOP_WWW
     : path.resolve(__dirname, '..', 'www');
-const LOCAL_ICON = path.join(__dirname, 'assets', 'jsi-logo.jpg');
-const ICON_PATH = fs.existsSync(LOCAL_ICON) ? LOCAL_ICON : path.resolve(__dirname, '..', 'assets', 'jsi-logo.jpg');
+const LOCAL_ICON_PNG = path.join(__dirname, 'assets', 'jsi-logo.png');
+const ROOT_ICON_PNG = path.resolve(__dirname, '..', 'assets', 'jsi-logo.png');
+const LOCAL_ICON_JPG = path.join(__dirname, 'assets', 'jsi-logo.jpg');
+const ROOT_ICON_JPG = path.resolve(__dirname, '..', 'assets', 'jsi-logo.jpg');
+const ICON_PATH = [LOCAL_ICON_PNG, ROOT_ICON_PNG, LOCAL_ICON_JPG, ROOT_ICON_JPG].find((p) => fs.existsSync(p)) || ROOT_ICON_JPG;
 const APP_SCHEME = 'app';
 const APP_HOST = 'jsi';
 

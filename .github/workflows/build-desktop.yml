@@ -48,8 +48,9 @@ jobs:
             sips -s format png -z 1024 1024 assets/jsi-logo.jpg --out assets/jsi-logo.png
           else
             python3 -m pip install --break-system-packages --quiet pillow || python3 -m pip install --quiet pillow
-            python3 -c "from PIL import Image; Image.open('assets/jsi-logo.jpg').convert('RGBA').resize((1024, 1024)).save('assets/jsi-logo.png')"
+            python3 -c "from PIL import Image; Image.open('assets/jsi-logo.jpg').convert('RGBA').resize((1024, 1024), Image.LANCZOS).save('assets/jsi-logo.png')"
           fi
+          test -f assets/jsi-logo.png
 
       - name: Build independent Desktop bundle into dist/desktop
         run: npm run build:desktop

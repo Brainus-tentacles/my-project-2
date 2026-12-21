@@ -13,13 +13,13 @@
   "categories": ["business", "productivity", "utilities"],
   "icons": [
     {
-      "src": "./assets/jsi-logo.jpg",
+      "src": "./assets/jsi-logo.jpg?v=2",
       "sizes": "1181x1181",
       "type": "image/jpeg",
       "purpose": "any"
     },
     {
-      "src": "./assets/jsi-logo.jpg",
+      "src": "./assets/jsi-logo.jpg?v=2",
       "sizes": "1181x1181",
       "type": "image/jpeg",
       "purpose": "maskable"
