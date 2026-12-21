@@ -11,7 +11,7 @@
     "preload.cjs",
     "package.json",
     {
-      "from": "../www",
+      "from": "../dist/desktop",
       "to": "www",
       "filter": ["**/*"]
     },

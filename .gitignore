@@ -13,6 +13,7 @@ DerivedData/
 .DS_Store
 *.log
 www/
+dist/
 desktop/dist/
 desktop/node_modules/
 ios/

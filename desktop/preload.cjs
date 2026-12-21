@@ -4,5 +4,9 @@ contextBridge.exposeInMainWorld('jsiPlatform', {
   isDesktop: true,
   isNative: true,
   supportsWebview: true,
-  platform: process.platform
+  platform: process.platform,
+  platformId: 'desktop',
+  appId: 'com.johnstonssurveying.fieldops.desktop',
+  version: '1.0.0',
+  syncGroupId: 'jsi-fieldops-sync-v1'
 });

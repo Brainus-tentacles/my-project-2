@@ -4,7 +4,12 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 
 const LOCAL_WWW = path.join(__dirname, 'www');
-const WWW_DIR = fs.existsSync(LOCAL_WWW) ? LOCAL_WWW : path.resolve(__dirname, '..', 'www');
+const DIST_DESKTOP_WWW = path.resolve(__dirname, '..', 'dist', 'desktop');
+const WWW_DIR = fs.existsSync(LOCAL_WWW)
+  ? LOCAL_WWW
+  : fs.existsSync(DIST_DESKTOP_WWW)
+    ? DIST_DESKTOP_WWW
+    : path.resolve(__dirname, '..', 'www');
 const LOCAL_ICON = path.join(__dirname, 'assets', 'jsi-logo.jpg');
 const ICON_PATH = fs.existsSync(LOCAL_ICON) ? LOCAL_ICON : path.resolve(__dirname, '..', 'assets', 'jsi-logo.jpg');
 const APP_SCHEME = 'app';
