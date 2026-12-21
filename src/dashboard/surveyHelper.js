@@ -1,5 +1,5 @@
 /**
- * Built-in 100% Offline Survey Helper for JSI FieldOps.
+ * Terminus — Built-in 100% Offline Survey Assistant for JSI FieldOps.
  * Requires NO account, NO login, NO API key, and NO internet connection.
  *
  * Uses exact project survey geometry from geo.js to generate:
@@ -13,9 +13,11 @@
  * - Elevation statistics, relief & level-loop checks
  * - Survey unit conversions (US survey ft, int'l ft, meters, chains, acres, sq ft, ha)
  * - Topcon MAGNET Field & Autodesk Civil 3D workflow instructions
+ * - Full project context packets & safe Markdown rendering
  */
 
 import {
+  escapeHtml,
   computeDistance2D,
   computeDistance3D,
   computeAzimuthDeg,
@@ -491,8 +493,8 @@ function buildHelpText(project) {
   const exA = pts[0]?.number ?? 100;
   const exB = pts[1]?.number ?? 101;
   return [
-    `## Offline Survey Helper — Ready (No Sign-In / No API Key)`,
-    `Runs 100% locally in JSI FieldOps using exact geometry from **${project?.name || 'your active project'}**.`,
+    `## Terminus — Offline Survey Assistant`,
+    `Runs 100% locally in JSI FieldOps (no login, no API key, no internet) using exact geometry from **${project?.name || 'your active project'}**.`,
     '',
     `### Try asking or tapping a button above:`,
     `- \`inverse ${exA} to ${exB}\` — 2D/3D distance, bearing, azimuth, ΔN/ΔE/ΔZ, grade %`,
@@ -595,4 +597,117 @@ export function runOfflineSurveyHelper(rawQuery, project) {
 
   // Fallback: friendly help menu with project hints
   return buildHelpText(project);
+}
+
+/**
+ * Builds a complete text summary of the active project's coordinates, courses,
+ * area, notes, and field book setup for clipboard copy / handoff.
+ */
+export function buildProjectContextSummary(project) {
+  if (!project) return 'No active JSI FieldOps project selected.';
+  const points = Array.isArray(project.points) ? project.points : [];
+  const linework = Array.isArray(project.linework) ? project.linework : [];
+  const notes = Array.isArray(project.notes) ? project.notes : [];
+  const cadEntities = Array.isArray(project.cadEntities) ? project.cadEntities : [];
+  const byNum = new Map(points.map((p) => [Number(p.number), p]));
+
+  const lines = [
+    `=== JSI FieldOps Active Survey Project ===`,
+    `Project: ${project.name || 'Untitled'} (${project.jobNumber || 'No Job #'})`,
+    `Client: ${project.client || 'N/A'}`,
+    `Location: ${project.location || 'N/A'}`,
+    `Datum / CRS: ${project.datum || 'NAD83 / State Plane (US ft)'}`,
+    `Crew: ${project.crew || 'N/A'} | Status: ${project.status || 'Active'}`,
+    `Totals: ${points.length} survey points, ${linework.length} linework figures, ${notes.length} field notes, ${cadEntities.length} CAD entities`
+  ];
+
+  if (linework.length > 0) {
+    lines.push('', '--- Linework Figures & Courses ---');
+    for (const lw of linework) {
+      const resolved = (lw.pointNumbers || []).map((n) => byNum.get(Number(n))).filter(Boolean);
+      const length = computePolylineLength(resolved, lw.closed);
+      const area = lw.closed && resolved.length >= 3 ? computePolygonArea(resolved) : null;
+      const areaStr = area
+        ? ` | Area: ${formatNumber(area.sqFt, 1)} sq ft (${formatNumber(area.acres, 4)} acres)`
+        : '';
+      lines.push(
+        `* ${lw.name} [${lw.layer || 'Boundary'}, ${lw.closed ? 'Closed' : 'Open'}]: Pts ${(lw.pointNumbers || []).join(' -> ')} | Length: ${formatNumber(length, 2)} ft${areaStr}`
+      );
+      if (resolved.length >= 2) {
+        const segCount = lw.closed ? resolved.length : resolved.length - 1;
+        for (let i = 0; i < segCount; i++) {
+          const a = resolved[i];
+          const b = resolved[(i + 1) % resolved.length];
+          lines.push(`    Pt ${a.number} -> Pt ${b.number}: ${formatBearing(computeAzimuthDeg(a, b))}, ${formatNumber(computeDistance2D(a, b), 2)} ft`);
+        }
+      }
+    }
+  }
+
+  if (points.length > 0) {
+    lines.push('', '--- Survey Points (P, N, E, Z, Code, Layer) ---');
+    for (const p of points) {
+      lines.push(
+        `Pt ${p.number}: N=${formatNumber(p.northing, 3)}, E=${formatNumber(p.easting, 3)}, Z=${formatNumber(p.elevation, 3)}, Code="${p.code || ''}", Layer=${p.layer || 'General'}`
+      );
+    }
+  }
+
+  if (notes.length > 0) {
+    lines.push('', '--- Field Notes ---');
+    for (const n of notes) {
+      const ptSuffix = n.pointRef !== null && n.pointRef !== undefined ? ` [Pt ${n.pointRef}]` : '';
+      lines.push(`- [${n.category || 'General'}] ${n.title || 'Note'}${ptSuffix} (${n.crew || 'Crew'}): ${String(n.body || '').trim()}`);
+    }
+  }
+
+  return lines.join('\n');
+}
+
+function formatInlineMarkdown(line) {
+  let s = escapeHtml(line);
+  s = s.replace(/`([^`]+)`/g, '<code class="ditfa-inline-code">$1</code>');
+  s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+  s = s.replace(/(^|[^*])\*([^*]+)\*(?!\*)/g, '$1<em>$2</em>');
+  return s;
+}
+
+/**
+ * Safe lightweight Markdown renderer (escapes all raw HTML first to prevent XSS).
+ */
+export function renderMarkdownSafe(text) {
+  const raw = String(text || '');
+  if (!raw.trim()) return '';
+
+  const codeBlocks = [];
+  const withPlaceholders = raw.replace(/```([a-zA-Z0-9_-]*)\n?([\s\S]*?)```/g, (_, lang, code) => {
+    const idx = codeBlocks.length;
+    codeBlocks.push(
+      `<pre class="ditfa-code-block"><code${lang ? ` data-lang="${escapeHtml(lang)}"` : ''}>${escapeHtml(code.replace(/\n$/, ''))}</code></pre>`
+    );
+    return `\u0000CODEBLOCK_${idx}\u0000`;
+  });
+
+  const blocks = withPlaceholders.split(/\n{2,}/);
+  const renderedBlocks = blocks.map((block) => {
+    const trimmed = block.trim();
+    if (!trimmed) return '';
+    if (/^\u0000CODEBLOCK_\d+\u0000$/.test(trimmed)) return trimmed;
+
+    const lines = trimmed.split('\n');
+    if (lines.every((l) => /^\s*[-*•]\s+/.test(l))) {
+      return `<ul class="ditfa-md-list">${lines.map((l) => `<li>${formatInlineMarkdown(l.replace(/^\s*[-*•]\s+/, ''))}</li>`).join('')}</ul>`;
+    }
+    if (lines.every((l) => /^\s*\d+[.)]\s+/.test(l))) {
+      return `<ol class="ditfa-md-list">${lines.map((l) => `<li>${formatInlineMarkdown(l.replace(/^\s*\d+[.)]\s+/, ''))}</li>`).join('')}</ol>`;
+    }
+    const headingMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
+    if (headingMatch && lines.length === 1) {
+      const level = Math.min(headingMatch[1].length + 2, 6);
+      return `<h${level} class="ditfa-md-heading">${formatInlineMarkdown(headingMatch[2])}</h${level}>`;
+    }
+    return `<p>${lines.map((l) => formatInlineMarkdown(l)).join('<br>')}</p>`;
+  });
+
+  return renderedBlocks.join('').replace(/\u0000CODEBLOCK_(\d+)\u0000/g, (_, idx) => codeBlocks[Number(idx)] || '');
 }
