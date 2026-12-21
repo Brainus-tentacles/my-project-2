@@ -2992,13 +2992,14 @@ textarea {
 }
 
 .workspace-body {
-  padding-bottom: max(24px, env(safe-area-inset-bottom));
+  padding-bottom: max(76px, calc(env(safe-area-inset-bottom) + 64px));
   padding-left: max(20px, env(safe-area-inset-left));
   padding-right: max(20px, env(safe-area-inset-right));
 }
 
 .toast-container {
-  bottom: max(18px, env(safe-area-inset-bottom));
+  bottom: max(76px, calc(env(safe-area-inset-bottom) + 58px));
+  right: max(18px, env(safe-area-inset-right));
 }
 
 /* Smooth momentum scrolling & tap polish on iOS */
@@ -3064,28 +3065,47 @@ textarea {
  * Built-In Ditfa AI Module (In-App Workspace & Survey AI Chat)
  * ========================================================= */
 .ditfa-quick-pill {
-  border: 1.5px solid var(--ink);
+  position: fixed;
+  right: max(18px, env(safe-area-inset-right));
+  bottom: max(18px, env(safe-area-inset-bottom));
+  z-index: 90;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 2px solid var(--ink);
   background: linear-gradient(135deg, var(--card-purple) 0%, #6B4EE6 100%);
   color: #FFFFFF;
-  padding: 6px 12px;
+  padding: 11px 16px;
   border-radius: 999px;
   font-family: var(--font-display);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 800;
   letter-spacing: 0.04em;
   cursor: pointer;
-  box-shadow: 1.5px 2px 0 var(--ink);
+  box-shadow: 2.5px 3.5px 0 var(--ink), 0 8px 20px rgba(30, 27, 46, 0.24);
   white-space: nowrap;
-  transition: transform 0.12s ease, background-color 0.12s ease;
+  transition: transform 0.14s ease, box-shadow 0.14s ease, background-color 0.14s ease;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .ditfa-quick-pill:hover {
-  transform: translate(-1px, -1px);
-  box-shadow: 2.5px 3px 0 var(--ink);
+  transform: translate(-1px, -2px);
+  box-shadow: 3.5px 5px 0 var(--ink), 0 12px 24px rgba(30, 27, 46, 0.28);
+}
+
+.ditfa-quick-pill:active {
+  transform: translate(1px, 1px);
+  box-shadow: 1.5px 2px 0 var(--ink);
 }
 
 .ditfa-quick-pill.is-active {
-  background: var(--pill-orange);
+  display: none;
+}
+
+@media print {
+  .ditfa-quick-pill {
+    display: none !important;
+  }
 }
 
 .ditfa-host {
@@ -3093,7 +3113,7 @@ textarea {
   flex-direction: column;
   flex: 1;
   min-height: 0;
-  padding: 12px 16px 16px;
+  padding: 12px 16px max(16px, env(safe-area-inset-bottom));
 }
 
 .ditfa-host[hidden] {
@@ -3741,8 +3761,10 @@ textarea {
   }
 
   .ditfa-quick-pill {
-    padding: 5px 9px;
-    font-size: 10px;
+    right: max(14px, env(safe-area-inset-right));
+    bottom: max(14px, env(safe-area-inset-bottom));
+    padding: 10px 14px;
+    font-size: 11px;
   }
 }
 
