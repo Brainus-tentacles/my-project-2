@@ -12,7 +12,7 @@ import { completeOneDriveOAuth, fetchMicrosoftProfile } from './onedrive.js';
 import { createAutoSyncController } from './autoSync.js';
 
 /**
- * Iconic orange pill navigation items on the purple JSI FieldOps dashboard card.
+ * Exact 6 orange pill navigation items on the purple JSI FieldOps dashboard card.
  */
 const NAV_ITEMS = [
   { id: 'field-notes', labelHtml: 'FIELD<br>NOTES', title: 'FIELD NOTES', subtitle: 'Field book observations, stations & crew logs' },
@@ -20,8 +20,7 @@ const NAV_ITEMS = [
   { id: 'messenger', labelHtml: 'MESSENGER', title: 'MESSENGER', subtitle: 'Live crew & office CAD coordination channels' },
   { id: 'import-export', labelHtml: 'IMPORT/<br>EXPORT', title: 'IMPORT / EXPORT', subtitle: 'OneDrive, Topcon MAGNET Field, Civil 3D, AutoCAD .DWG/.DXF, LandXML, .RW5, .MXL & .FBK' },
   { id: 'viewer', labelHtml: 'VIEWER', title: 'VIEWER', subtitle: 'Interactive 2D CAD & survey plot (.DWG, .DXF, LandXML, .FBK, .TXT)' },
-  { id: 'linework-points', labelHtml: 'LINEWORK/<br>POINTS', title: 'LINEWORK / POINTS', subtitle: 'Coordinates, polylines, closure length & area' },
-  { id: 'ditfa-ai', labelHtml: 'DITFA<br>AI', title: 'SURVEY HELPER & DITFA AI', subtitle: 'Offline Survey Helper (no login) + in-app Ditfa AI Workspace & API Chat' }
+  { id: 'linework-points', labelHtml: 'LINEWORK/<br>POINTS', title: 'LINEWORK / POINTS', subtitle: 'Coordinates, polylines, closure length & area' }
 ];
 
 const DOUBLE_CHEVRON_SVG = `
@@ -146,6 +145,9 @@ function navigate(viewId, options = {}) {
   if (viewId === 'overview') {
     wsTitle.textContent = 'DASHBOARD OVERVIEW';
     wsSubtitle.textContent = 'Active project KPIs, site plot preview & recent activity';
+  } else if (viewId === 'ditfa-ai') {
+    wsTitle.textContent = 'SURVEY HELPER & DITFA AI';
+    wsSubtitle.textContent = 'Offline Survey Helper (no login) + in-app Ditfa AI Workspace & API Chat';
   } else if (meta) {
     wsTitle.textContent = meta.title;
     wsSubtitle.textContent = meta.subtitle;

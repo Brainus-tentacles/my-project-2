@@ -298,17 +298,17 @@ textarea {
   }
 
   .dash-card {
-    padding: 20px 18px;
-    gap: 13px;
+    padding: 24px 18px;
+    gap: 17px;
   }
 
   .dash-pill {
-    min-height: 58px;
+    min-height: 64px;
   }
 
   .dash-pill-badge {
-    width: 44px;
-    height: 44px;
+    width: 48px;
+    height: 48px;
   }
 
   .rail-meta {
