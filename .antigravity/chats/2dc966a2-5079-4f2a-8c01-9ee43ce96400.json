@@ -628,6 +628,18 @@
       "created_at": "2026-12-21T22:35:34.069Z",
       "sender": "ios",
       "is_cancelled": false
+    },
+    {
+      "id": "53bac680-df86-433d-8f53-54b92b99c879",
+      "role": "agent",
+      "content": "Here is the direct download link for the latest Android APK:\n\n**https://github.com/Brainus-tentacles/my-project-2/releases/download/latest/JSI-FieldOps-Android.apk**\n\n### Build details (verified live — HTTP 200)\n- **File:** `JSI-FieldOps-Android.apk` (5.31 MB / 5,311,423 bytes)\n- **Built from commit:** `e3f6120` (no app files have changed since this build)\n- **Updated:** `2026-12-21T22:09:41Z`\n- **Workflow run:** [Build Android App (Standalone APK) #50910737478](https://github.com/Brainus-tentacles/my-project-2/actions/runs/50910737478) (success)\n- **Release page:** [Latest Builds](https://github.com/Brainus-tentacles/my-project-2/releases/tag/latest)\n\n### Notes\n- This `/releases/download/latest/` URL **does not expire** and always redirects to the newest APK uploaded by [.github/workflows/build-android.yml](https://github.com/Brainus-tentacles/my-project-2/blob/main/.github/workflows/build-android.yml). (Avoid bookmarking the redirected `release-assets.githubusercontent.com` URL, as GitHub signs and expires those after about an hour.)\n- If your phone serves a cached file or you want a **separate versioned URL** (e.g., per-commit or tagged release) instead of overwriting `latest`, let me know and I can update [.github/workflows/build-android.yml](https://github.com/Brainus-tentacles/my-project-2/blob/main/.github/workflows/build-android.yml) to publish one.",
+      "status": "completed",
+      "model": "gemini-helium-high",
+      "client_type": "gemini-bridge",
+      "parent_message_id": "0bf6d9ab-4cea-4424-bbcb-8e9f1df317f3",
+      "created_at": "2026-12-21T22:36:34.509Z",
+      "sender": "macOS",
+      "is_cancelled": false
     }
   ]
 }
