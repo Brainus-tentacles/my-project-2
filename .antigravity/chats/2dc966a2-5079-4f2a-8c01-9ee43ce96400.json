@@ -232,6 +232,18 @@
       "created_at": "2026-12-21T20:42:14.328Z",
       "sender": "macOS",
       "is_cancelled": false
+    },
+    {
+      "id": "50b50f00-3647-4512-a51a-89e26e5e25a7",
+      "role": "user",
+      "content": "move the ditfa ai icon to the bottom right hand corner of the screen",
+      "status": "pending",
+      "model": "gemini-helium-high",
+      "client_type": "gemini-bridge",
+      "parent_message_id": null,
+      "created_at": "2026-12-21T20:42:53.253Z",
+      "sender": "ios",
+      "is_cancelled": false
     }
   ]
 }
