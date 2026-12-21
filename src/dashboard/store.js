@@ -4,17 +4,13 @@
  * and live multi-tab Messenger sync via BroadcastChannel.
  */
 
-export const STORAGE_KEY = 'fieldops_dashboard_v1';
+export const STORAGE_KEY = 'fieldops_dashboard_v2';
 const MESSENGER_CHANNEL = 'fieldops_messenger_v1';
 
 export const NOTE_CATEGORIES = ['Control', 'Boundary', 'Topo', 'Utility', 'General'];
 export const PROJECT_STATUSES = ['Active', 'Review', 'Completed', 'On Hold'];
 export const POINT_LAYERS = ['Control', 'Boundary', 'Road', 'Utility', 'Topo'];
-export const CREW_IDENTITIES = [
-  'A. Rivera (Field)',
-  'M. Chen (Crew)',
-  'S. Patel (Office CAD)'
-];
+export const CREW_IDENTITIES = [];
 
 function makeId(prefix = 'id') {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
@@ -726,7 +722,7 @@ export function createStore(storageAdapter = null) {
       const raw = storage.getItem(STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (parsed && Array.isArray(parsed.projects) && parsed.projects.length > 0) {
+        if (parsed && Array.isArray(parsed.projects)) {
           parsed.projects = parsed.projects.map((p) => ({
             ...p,
             points: Array.isArray(p.points) ? p.points : [],
@@ -737,6 +733,9 @@ export function createStore(storageAdapter = null) {
             cadOverlays: Array.isArray(p.cadOverlays) ? p.cadOverlays : [],
             fieldBook: mergeFieldBook(p.fieldBook, p)
           }));
+          parsed.crewMembers = Array.isArray(parsed.crewMembers) ? parsed.crewMembers : [];
+          parsed.channels = Array.isArray(parsed.channels) ? parsed.channels : [];
+          parsed.messages = Array.isArray(parsed.messages) ? parsed.messages : [];
           parsed.ditfa = mergeDitfaState(parsed.ditfa);
           parsed.onedrive = mergeOneDriveState(parsed.onedrive);
           parsed.syncedDevices = Array.isArray(parsed.syncedDevices) ? parsed.syncedDevices : [];
@@ -806,7 +805,7 @@ export function createStore(storageAdapter = null) {
       status: PROJECT_STATUSES.includes(data.status) ? data.status : 'Active',
       location: String(data.location || '').trim(),
       datum: String(data.datum || 'NAD83 / State Plane (US ft)').trim(),
-      crew: String(data.crew || 'A. Rivera').trim(),
+      crew: String(data.crew || state.senderIdentity || '').trim(),
       updatedAt: Date.now(),
       points: Array.isArray(data.points) ? data.points : [],
       linework: Array.isArray(data.linework) ? data.linework : [],
@@ -850,8 +849,9 @@ export function createStore(storageAdapter = null) {
   }
 
   function deleteProject(projectId) {
-    if (state.projects.length <= 1) return false;
+    const before = state.projects.length;
     state.projects = state.projects.filter((p) => p.id !== projectId);
+    if (state.projects.length === before) return false;
     if (state.activeProjectId === projectId) {
       state.activeProjectId = state.projects[0]?.id || null;
     }
@@ -872,7 +872,7 @@ export function createStore(storageAdapter = null) {
       pointRef: data.pointRef !== null && data.pointRef !== '' && data.pointRef !== undefined
         ? Number(data.pointRef)
         : null,
-      crew: String(data.crew || 'A. Rivera').trim(),
+      crew: String(data.crew || state.senderIdentity || '').trim(),
       weather: String(data.weather || '').trim(),
       body: String(data.body || '').trim(),
       createdAt: data.createdAt || Date.now()
@@ -1665,6 +1665,42 @@ export function createStore(storageAdapter = null) {
     return { addedChannels, addedMessages };
   }
 
+  function getCrewMembers() {
+    return Array.isArray(state.crewMembers) ? [...state.crewMembers] : [];
+  }
+
+  function addCrewMember(name, role = '') {
+    const cleanName = String(name || '').trim();
+    if (!cleanName) return null;
+    const cleanRole = String(role || '').trim();
+    const list = Array.isArray(state.crewMembers) ? state.crewMembers : [];
+    const existing = list.find((m) => m.name.toLowerCase() === cleanName.toLowerCase());
+    if (existing) {
+      existing.role = cleanRole || existing.role;
+      save();
+      notify();
+      return existing;
+    }
+    const member = { id: makeId('crew'), name: cleanName, role: cleanRole };
+    state.crewMembers = [...list, member];
+    if (!state.senderIdentity) {
+      state.senderIdentity = cleanRole ? `${cleanName} (${cleanRole})` : cleanName;
+    }
+    save();
+    notify();
+    return member;
+  }
+
+  function deleteCrewMember(memberId) {
+    const list = Array.isArray(state.crewMembers) ? state.crewMembers : [];
+    const next = list.filter((m) => m.id !== memberId);
+    if (next.length === list.length) return false;
+    state.crewMembers = next;
+    save();
+    notify();
+    return true;
+  }
+
   function exportSyncEnvelope(deviceInfo = null) {
     return {
       format: 'fieldops-sync-envelope',
@@ -1682,6 +1718,7 @@ export function createStore(storageAdapter = null) {
           }
         : null,
       devices: getSyncedDevices(),
+      crewMembers: getCrewMembers(),
       channels: JSON.parse(JSON.stringify(state.channels || [])),
       messages: JSON.parse(JSON.stringify(state.messages || [])),
       projects: JSON.parse(JSON.stringify(state.projects || []))
@@ -1704,6 +1741,12 @@ export function createStore(storageAdapter = null) {
       for (const proj of envelope.projects) {
         const res = upsertSyncedProject(proj);
         if (res.action === 'added' || res.action === 'updated') projectsChanged += 1;
+      }
+    }
+
+    if (Array.isArray(envelope.crewMembers)) {
+      for (const m of envelope.crewMembers) {
+        if (m?.name) addCrewMember(m.name, m.role || '');
       }
     }
 
@@ -1777,6 +1820,9 @@ export function createStore(storageAdapter = null) {
     setActiveChannel,
     markChannelRead,
     setSenderIdentity,
+    getCrewMembers,
+    addCrewMember,
+    deleteCrewMember,
     addChannel,
     sendMessage,
     getUnreadMessageCount,
