@@ -22,11 +22,11 @@ function createMockStorage() {
   };
 }
 
-test('avatars: Field animals and CAD plants are distinct minimal monochrome line art', () => {
-  assert.equal(ANIMAL_AVATARS.length, 8);
-  assert.equal(PLANT_AVATARS.length, 8);
+test('avatars: Field animals and CAD plants each have at least 30 minimal monochrome line art options', () => {
+  assert.ok(ANIMAL_AVATARS.length >= 30, `expected >=30 animals, got ${ANIMAL_AVATARS.length}`);
+  assert.ok(PLANT_AVATARS.length >= 30, `expected >=30 plants, got ${PLANT_AVATARS.length}`);
   const ids = new Set(ALL_AVATARS.map((a) => a.id));
-  assert.equal(ids.size, 16);
+  assert.equal(ids.size, ANIMAL_AVATARS.length + PLANT_AVATARS.length);
 
   assert.deepEqual(getAvatarsForRole(AVATAR_ROLES.FIELD), ANIMAL_AVATARS);
   assert.deepEqual(getAvatarsForRole(AVATAR_ROLES.CAD), PLANT_AVATARS);
