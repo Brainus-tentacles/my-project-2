@@ -3,7 +3,7 @@
  * Caches the app shell and all dashboard modules so field crews can work offline.
  */
 
-const CACHE_NAME = 'jsi-fieldops-v6';
+const CACHE_NAME = 'jsi-fieldops-v7';
 const PRECACHE_URLS = [
   './',
   './index.html',
@@ -16,6 +16,7 @@ const PRECACHE_URLS = [
   './src/dashboard/ditfa.js',
   './src/dashboard/surveyHelper.js',
   './src/dashboard/onedrive.js',
+  './src/dashboard/autoSync.js',
   './src/dashboard/cadFormats.js',
   './src/dashboard/dwgBridge.js',
   './src/dashboard/sketchMath.js',

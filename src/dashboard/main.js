@@ -9,6 +9,7 @@ import { renderViewer } from './views/viewer.js';
 import { renderLineworkPoints } from './views/lineworkPoints.js';
 import { mountDitfaAi } from './views/ditfaAi.js';
 import { completeOneDriveOAuth, fetchMicrosoftProfile } from './onedrive.js';
+import { createAutoSyncController } from './autoSync.js';
 
 /**
  * Iconic orange pill navigation items on the purple JSI FieldOps dashboard card.
@@ -37,6 +38,7 @@ const mobileStrip = document.getElementById('mobile-project-strip');
 const wsTitle = document.getElementById('ws-title');
 const wsSubtitle = document.getElementById('ws-subtitle');
 const wsProjectBtn = document.getElementById('ws-project-btn');
+const wsSyncBtn = document.getElementById('ws-sync-btn');
 const wsDitfaBtn = document.getElementById('ws-ditfa-btn');
 const wsBody = document.getElementById('workspace-body');
 const ditfaHost = document.getElementById('ditfa-workspace-host');
@@ -45,6 +47,27 @@ const railOverviewBtn = document.getElementById('rail-overview-btn');
 const toastContainer = document.getElementById('toast-container');
 
 let activeView = window.innerWidth >= 900 ? 'overview' : 'home';
+
+function renderSyncPill(status) {
+  if (!wsSyncBtn || !status) return;
+  wsSyncBtn.className = `sync-status-pill is-${status.state || 'idle'}`;
+  const labels = {
+    off: '☁ Sync Off',
+    idle: '☁ Sync',
+    pending: '☁ Pending…',
+    syncing: '☁ Syncing…',
+    synced: '☁ Synced',
+    offline: '☁ Offline',
+    error: '☁ Sync Error'
+  };
+  wsSyncBtn.textContent = labels[status.state] || '☁ Sync';
+  wsSyncBtn.title = status.message || 'OneDrive Auto Sync — click to configure';
+}
+
+const autoSync = createAutoSyncController({
+  store,
+  onStatus: renderSyncPill
+});
 let currentCleanup = null;
 let ditfaController = null;
 
@@ -174,6 +197,7 @@ function navigate(viewId, options = {}) {
     case 'import-export':
       renderImportExport(wsBody, {
         ...ctx,
+        autoSync,
         initialTab: options.tab || 'general'
       });
       break;
@@ -201,7 +225,17 @@ function navigate(viewId, options = {}) {
 backBtn?.addEventListener('click', () => navigate('home'));
 railOverviewBtn?.addEventListener('click', () => navigate('overview'));
 wsProjectBtn?.addEventListener('click', () => navigate('projects'));
+wsSyncBtn?.addEventListener('click', () => navigate('import-export', { tab: 'onedrive' }));
 wsDitfaBtn?.addEventListener('click', () => navigate('ditfa-ai'));
+
+// Electron desktop menu "Cloud -> Sync Now" hook
+window.addEventListener('jsi:sync-now', () => {
+  autoSync.syncNow({ reason: 'menu', force: true }).then((res) => {
+    if (res.ok) toast(`Sync complete: ${res.summary}`);
+    else if (res.offline) toast('Offline — queued for auto sync');
+    else if (res.error) toast(res.error);
+  });
+});
 
 // Keep pill badges & active project header synchronized
 store.subscribe(() => {
