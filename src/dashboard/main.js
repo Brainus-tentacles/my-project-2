@@ -82,12 +82,19 @@ function renderNavRail() {
   const unread = store.getUnreadMessageCount();
   const project = store.getActiveProject();
 
-  if (mobileStrip && project) {
-    mobileStrip.innerHTML = `
-      <strong>${escapeHtml(project.jobNumber)} • ${escapeHtml(project.name)}</strong>
-      <button type="button" class="mobile-strip-btn" id="mobile-overview-btn">Overview</button>
-    `;
-    mobileStrip.querySelector('#mobile-overview-btn')?.addEventListener('click', () => navigate('overview'));
+  if (mobileStrip) {
+    if (project) {
+      mobileStrip.innerHTML = `
+        <strong>${escapeHtml(project.jobNumber)} • ${escapeHtml(project.name)}</strong>
+        <button type="button" class="mobile-strip-btn" id="mobile-overview-btn">Overview</button>
+      `;
+    } else {
+      mobileStrip.innerHTML = `
+        <strong>No active project</strong>
+        <button type="button" class="mobile-strip-btn" id="mobile-overview-btn">+ Create</button>
+      `;
+    }
+    mobileStrip.querySelector('#mobile-overview-btn')?.addEventListener('click', () => navigate(project ? 'overview' : 'projects'));
   }
 
   dashCard.innerHTML = NAV_ITEMS.map((item) => {
@@ -110,8 +117,10 @@ function renderNavRail() {
     });
   });
 
-  if (wsProjectBtn && project) {
-    wsProjectBtn.textContent = `${project.jobNumber} • ${project.name}`;
+  if (wsProjectBtn) {
+    wsProjectBtn.textContent = project
+      ? `${project.jobNumber} • ${project.name}`
+      : '+ Create Project';
   }
 
   if (wsDitfaBtn) {

@@ -125,7 +125,23 @@ export function renderOverview(container, { store, navigate, openViewer }) {
   const state = store.getState();
   const project = store.getActiveProject();
   if (!project) {
-    container.innerHTML = `<div class="empty-state">No projects found. Open <strong>Projects</strong> to create one.</div>`;
+    container.innerHTML = `
+      <div class="panel empty-state" style="padding:36px 24px;">
+        <h3 style="margin:0 0 8px;">Welcome to JSI FieldOps</h3>
+        <p class="muted-text" style="max-width:480px; margin:0 auto 18px;">
+          No projects or crew members are preloaded. Create your first survey project and add your Field &amp; CAD team manually — or sync existing jobs from Microsoft OneDrive.
+        </p>
+        <div style="display:flex; flex-wrap:wrap; justify-content:center; gap:10px;">
+          <button class="btn btn-primary" data-nav="projects" type="button">+ Create First Project</button>
+          <button class="btn btn-secondary" data-nav="import-export" data-tab="onedrive" type="button">☁ Connect OneDrive / Import</button>
+        </div>
+      </div>
+    `;
+    container.querySelectorAll('[data-nav]').forEach((el) => {
+      el.addEventListener('click', () => {
+        navigate(el.getAttribute('data-nav'), { tab: el.getAttribute('data-tab') || undefined });
+      });
+    });
     return;
   }
 
@@ -238,21 +254,23 @@ export function renderOverview(container, { store, navigate, openViewer }) {
             <h3>Recent Messenger</h3>
             <button class="btn-link" data-nav="messenger" type="button">Open chat</button>
           </div>
-          <ul class="compact-list">
-            ${recentMessages
-              .map(
-                (m) => `
-              <li class="compact-item">
-                <div class="compact-item-top">
-                  <strong>${escapeHtml(m.sender)}</strong>
-                  <span class="chip">${escapeHtml(chMap.get(m.channelId) || '#team')}</span>
-                </div>
-                <p class="compact-item-body">${escapeHtml(m.text.slice(0, 96))}${m.text.length > 96 ? '…' : ''}</p>
-                <div class="compact-item-meta">${escapeHtml(formatRelativeTime(m.createdAt))}${m.pointRef !== null ? ` • <button class="pt-ref-btn" data-view-pt="${escapeHtml(m.pointRef)}" type="button">Pt ${escapeHtml(m.pointRef)}</button>` : ''}</div>
-              </li>`
-              )
-              .join('')}
-          </ul>
+          ${recentMessages.length === 0
+            ? `<p class="muted-text">No messages logged yet.</p>`
+            : `<ul class="compact-list">
+                ${recentMessages
+                  .map(
+                    (m) => `
+                  <li class="compact-item">
+                    <div class="compact-item-top">
+                      <strong>${escapeHtml(m.sender)}</strong>
+                      <span class="chip">${escapeHtml(chMap.get(m.channelId) || '#team')}</span>
+                    </div>
+                    <p class="compact-item-body">${escapeHtml(m.text.slice(0, 96))}${m.text.length > 96 ? '…' : ''}</p>
+                    <div class="compact-item-meta">${escapeHtml(formatRelativeTime(m.createdAt))}${m.pointRef !== null ? ` • <button class="pt-ref-btn" data-view-pt="${escapeHtml(m.pointRef)}" type="button">Pt ${escapeHtml(m.pointRef)}</button>` : ''}</div>
+                  </li>`
+                  )
+                  .join('')}
+              </ul>`}
         </section>
       </div>
     </div>
