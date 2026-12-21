@@ -12,14 +12,22 @@ The app ships with an offline Service Worker (`sw.js`, v7), Web App Manifest (`m
 
 ---
 
-## 2. Automatic Builds (GitHub Actions — Every Push to `main`)
+## 2. Independent Platform Applications (All Sync Together via `jsi-fieldops-sync-v1`)
 
-Every push to `main` (or manual click under **Actions → Build Android, iOS & Desktop Apps → Run workflow**) builds ready-to-download artifacts for all platforms:
+Each platform builds **independently** with its own config, `appId`, output directory, and GitHub Actions workflow, while sharing the unified v2 sync envelope (projects, notes, sketches, Messenger channels/messages, and device fleet):
 
+| Platform | Config Folder | App ID | Output Dir | Independent Workflow |
+|---|---|---|---|---|
+| **Desktop** | `desktop/` | `com.johnstonssurveying.fieldops.desktop` | `dist/desktop/` | `.github/workflows/build-desktop.yml` |
+| **Android** | `android-app/` | `com.johnstonssurveying.fieldops.android` | `dist/android/` | `.github/workflows/build-android.yml` |
+| **iOS** | `ios-app/` | `com.johnstonssurveying.fieldops.ios` | `dist/ios/` | `.github/workflows/build-ios.yml` |
+| **Web PWA** | root | `com.johnstonssurveying.fieldops.web` | `www/` | instant live site |
+
+Build artifacts produced on GitHub Actions:
 - **Android:** `JSI-FieldOps-Android-APK` → installable `app-debug.apk`
-- **Windows:** `JSI-FieldOps-Windows` → `.exe` (NSIS installer & portable)
-- **macOS:** `JSI-FieldOps-macOS` → `.dmg` & `.zip` (`arm64` + `x64`)
-- **Linux:** `JSI-FieldOps-Linux` → `.AppImage`
+- **Windows:** `JSI-FieldOps-Desktop-Windows` → `.exe` (NSIS installer & portable)
+- **macOS:** `JSI-FieldOps-Desktop-macOS` → `.dmg` & `.zip` (`arm64` + `x64`)
+- **Linux:** `JSI-FieldOps-Desktop-Linux` → `.AppImage`
 - **iOS:** `JSI-FieldOps-iOS-Simulator` → unsigned Simulator `App.app` (signed device `.ipa` requires macOS + Xcode signing)
 
 ---
