@@ -13,8 +13,14 @@
  *  - Delimited Point Files (.txt, .csv, .pts, .xyz, .asc, .nez, .pnezd) — PNEZD/PENZD/NEZ/ENZ
  */
 
+import {
+  extractF2fLineworkFromPoints,
+  parseMagnetCodeLibraryMxl,
+  parseMagnetRawRw5
+} from './integrations.js';
+
 export const CAD_ACCEPT_ATTR =
-  '.dwg,.dxf,.xml,.txt,.csv,.pts,.xyz,.asc,.nez,.fbk,.scr,.geojson,.json';
+  '.dwg,.dxf,.xml,.txt,.csv,.pts,.xyz,.asc,.nez,.fbk,.scr,.rw5,.raw,.tds,.mxl,.geojson,.json';
 
 // AutoCAD Color Index (ACI) -> Readable Hex on light canvas
 const ACI_BASIC = {
@@ -1752,6 +1758,26 @@ export function parseCadOrSurveyFile({ name = '', text = '', bytes = null, point
   if (lower.endsWith('.xml') || /<LandXML\b/i.test(trimmed)) {
     return parseLandXml(text);
   }
+  if (lower.endsWith('.mxl') || /<MagnetCodeLibrary\b|<CodeList\b/i.test(trimmed)) {
+    const lib = parseMagnetCodeLibraryMxl(text);
+    return {
+      kind: 'code-library',
+      points: [],
+      linework: [],
+      cadEntities: [],
+      cadLayers: [],
+      codes: lib.codes,
+      metadata: {
+        format: 'Topcon MAGNET Code Library (.mxl)',
+        version: `${lib.codes.length} codes`,
+        units: ''
+      },
+      errors: lib.errors
+    };
+  }
+  if (lower.endsWith('.rw5') || lower.endsWith('.raw') || lower.endsWith('.tds') || /^(?:JB|MO|SP|PT),/m.test(trimmed)) {
+    return parseMagnetRawRw5(text);
+  }
   if (lower.endsWith('.fbk') || /^\s*(?:!.*\n)*\s*(?:UNIT\b|NEZ\b|BEG\b)/im.test(trimmed)) {
     return parseFbk(text);
   }
@@ -1775,7 +1801,14 @@ export function parseCadOrSurveyFile({ name = '', text = '', bytes = null, point
       errors: ['Full binary DWG vector decoding requires the browser LibreDWG WASM bridge']
     };
   }
-  return parseDelimitedPoints(text, pointFormat);
+  const parsedPts = parseDelimitedPoints(text, pointFormat);
+  if (parsedPts.points?.length > 0 && (!parsedPts.linework || parsedPts.linework.length === 0)) {
+    const autoLines = extractF2fLineworkFromPoints(parsedPts.points);
+    if (autoLines.length > 0) {
+      return { ...parsedPts, linework: autoLines };
+    }
+  }
+  return parsedPts;
 }
 
 export const SAMPLE_CSV = `Point,Northing,Easting,Elevation,Description,Layer

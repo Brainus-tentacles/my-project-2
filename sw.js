@@ -16,6 +16,7 @@ const PRECACHE_URLS = [
   './src/dashboard/cadFormats.js',
   './src/dashboard/dwgBridge.js',
   './src/dashboard/sketchMath.js',
+  './src/dashboard/integrations.js',
   './src/dashboard/views/overview.js',
   './src/dashboard/views/fieldNotes.js',
   './src/dashboard/views/fieldSketch.js',
