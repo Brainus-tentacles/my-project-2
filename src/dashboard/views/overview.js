@@ -159,6 +159,7 @@ export function renderOverview(container, { store, navigate, openViewer }) {
       </div>
       <div class="banner-actions">
         <span class="status-badge status-${escapeHtml(project.status.toLowerCase().replace(/\s+/g, '-'))}">${escapeHtml(project.status)}</span>
+        <button class="btn btn-secondary" data-nav="import-export" data-tab="onedrive" type="button">☁ OneDrive</button>
         <button class="btn btn-primary" data-nav="ditfa-ai" type="button">✦ Open Ditfa AI</button>
         <button class="btn btn-secondary" data-action="switch-project">Switch Project</button>
       </div>
@@ -260,7 +261,10 @@ export function renderOverview(container, { store, navigate, openViewer }) {
 
   container.querySelectorAll('[data-nav]').forEach((el) => {
     el.addEventListener('click', () => {
-      navigate(el.getAttribute('data-nav'), { subTab: el.getAttribute('data-sub') || undefined });
+      navigate(el.getAttribute('data-nav'), {
+        subTab: el.getAttribute('data-sub') || undefined,
+        tab: el.getAttribute('data-tab') || undefined
+      });
     });
   });
 

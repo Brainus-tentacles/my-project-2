@@ -8,6 +8,7 @@ import { renderImportExport } from './views/importExport.js';
 import { renderViewer } from './views/viewer.js';
 import { renderLineworkPoints } from './views/lineworkPoints.js';
 import { mountDitfaAi } from './views/ditfaAi.js';
+import { completeOneDriveOAuth, fetchMicrosoftProfile } from './onedrive.js';
 
 /**
  * Iconic orange pill navigation items on the purple JSI FieldOps dashboard card.
@@ -16,7 +17,7 @@ const NAV_ITEMS = [
   { id: 'field-notes', labelHtml: 'FIELD<br>NOTES', title: 'FIELD NOTES', subtitle: 'Field book observations, stations & crew logs' },
   { id: 'projects', labelHtml: 'PROJECTS', title: 'PROJECTS', subtitle: 'Manage jobs, datums, crews & active project' },
   { id: 'messenger', labelHtml: 'MESSENGER', title: 'MESSENGER', subtitle: 'Live crew & office CAD coordination channels' },
-  { id: 'import-export', labelHtml: 'IMPORT/<br>EXPORT', title: 'IMPORT / EXPORT', subtitle: 'Topcon MAGNET Field, Civil 3D, AutoCAD .DWG/.DXF, LandXML, .RW5, .MXL & .FBK' },
+  { id: 'import-export', labelHtml: 'IMPORT/<br>EXPORT', title: 'IMPORT / EXPORT', subtitle: 'OneDrive, Topcon MAGNET Field, Civil 3D, AutoCAD .DWG/.DXF, LandXML, .RW5, .MXL & .FBK' },
   { id: 'viewer', labelHtml: 'VIEWER', title: 'VIEWER', subtitle: 'Interactive 2D CAD & survey plot (.DWG, .DXF, LandXML, .FBK, .TXT)' },
   { id: 'linework-points', labelHtml: 'LINEWORK/<br>POINTS', title: 'LINEWORK / POINTS', subtitle: 'Coordinates, polylines, closure length & area' },
   { id: 'ditfa-ai', labelHtml: 'DITFA<br>AI', title: 'DITFA AI', subtitle: 'In-app Ditfa AI Workspace, CAD Studio & Survey Assistant' }
@@ -171,7 +172,10 @@ function navigate(viewId, options = {}) {
       currentCleanup = renderMessenger(wsBody, ctx) || null;
       break;
     case 'import-export':
-      renderImportExport(wsBody, ctx);
+      renderImportExport(wsBody, {
+        ...ctx,
+        initialTab: options.tab || 'general'
+      });
       break;
     case 'viewer':
       currentCleanup = renderViewer(wsBody, {
@@ -213,3 +217,38 @@ window.addEventListener('resize', () => {
 
 // Initial mount
 navigate(activeView);
+
+// Complete Microsoft OneDrive OAuth 2.0 + PKCE redirect callback if present
+if (window.location.search && (window.location.search.includes('code=') || window.location.search.includes('error='))) {
+  const params = new URLSearchParams(window.location.search);
+  const cleanUrl = `${window.location.origin}${window.location.pathname}${window.location.hash || ''}`;
+  window.history.replaceState({}, document.title, cleanUrl);
+  completeOneDriveOAuth({ searchParams: params })
+    .then(async (tokens) => {
+      if (!tokens) return;
+      let accountName = '';
+      let accountEmail = '';
+      try {
+        const profile = await fetchMicrosoftProfile(tokens.accessToken);
+        accountName = profile.displayName || '';
+        accountEmail = profile.mail || profile.userPrincipalName || '';
+      } catch {
+        // Non-fatal profile lookup
+      }
+      store.updateOneDriveConfig({
+        clientId: tokens.clientId,
+        tenant: tokens.tenant,
+        mode: tokens.mode,
+        accountName,
+        accountEmail,
+        lastSyncAt: Date.now(),
+        lastSyncStatus: 'Connected'
+      });
+      toast(`Connected to Microsoft OneDrive${accountName ? ` as ${accountName}` : ''}`);
+      navigate('import-export', { tab: 'onedrive' });
+    })
+    .catch((err) => {
+      toast(err?.message || 'Microsoft OneDrive sign-in failed');
+      navigate('import-export', { tab: 'onedrive' });
+    });
+}

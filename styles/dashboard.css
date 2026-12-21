@@ -3745,3 +3745,155 @@ textarea {
     font-size: 10px;
   }
 }
+
+/* =========================================================
+ * Microsoft OneDrive Integration Panel
+ * ========================================================= */
+.od-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.od-head-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.od-chip-connected {
+  background: var(--success-bg);
+  color: var(--success);
+  border-color: #6EE7B7;
+  font-weight: 800;
+}
+
+.od-sync-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 7px 11px;
+  border-radius: 10px;
+  background: #F4F2FC;
+  border: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.od-busy-banner {
+  margin-top: 10px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: #ECE9FA;
+  border: 1px solid #C6BCF2;
+  color: var(--card-purple);
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.od-setup-form {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.od-redirect-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #FAF9FE;
+  border: 1.5px solid var(--border);
+  font-size: 12px;
+}
+
+.od-redirect-uri {
+  margin-top: 4px;
+  color: var(--card-purple);
+  font-weight: 700;
+  word-break: break-all;
+}
+
+.od-file-label {
+  cursor: pointer;
+}
+
+.od-file-label.is-disabled {
+  opacity: 0.5;
+  pointer-events: none;
+}
+
+.od-local-actions,
+.od-browser-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.od-path-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 11px;
+  margin-bottom: 10px;
+  border-radius: 8px;
+  background: #181615;
+  color: #F4F2FA;
+  font-size: 12px;
+  overflow-x: auto;
+}
+
+.od-file-list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+  background: #FFFFFF;
+}
+
+.od-file-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.od-file-row:last-child {
+  border-bottom: none;
+}
+
+.od-file-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.od-file-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.od-error-box {
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--danger-bg);
+  color: var(--danger);
+  border: 1px solid #FCA5A5;
+  font-size: 12.5px;
+  font-weight: 600;
+}
