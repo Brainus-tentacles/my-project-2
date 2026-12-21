@@ -107,17 +107,6 @@ function createMenu(win) {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
-function isAllowedDitfaUrl(rawUrl) {
-  try {
-    const parsed = new URL(rawUrl);
-    if (parsed.protocol !== 'https:') return false;
-    const host = parsed.hostname.toLowerCase();
-    return host === 'ditfa.com' || host.endsWith('.ditfa.com');
-  } catch {
-    return false;
-  }
-}
-
 function createWindow() {
   const win = new BrowserWindow({
     width: 1320,
@@ -131,19 +120,7 @@ function createWindow() {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: true,
-      webviewTag: true
-    }
-  });
-
-  // Restrict embedded <webview> tags strictly to Ditfa AI with hardened webPreferences
-  win.webContents.on('will-attach-webview', (event, webPreferences, params) => {
-    delete webPreferences.preload;
-    webPreferences.nodeIntegration = false;
-    webPreferences.contextIsolation = true;
-    webPreferences.sandbox = true;
-    if (!isAllowedDitfaUrl(params.src)) {
-      event.preventDefault();
+      sandbox: true
     }
   });
 
@@ -159,32 +136,6 @@ function createWindow() {
   win.loadURL(`${APP_SCHEME}://${APP_HOST}/index.html`);
   createMenu(win);
 }
-
-// Keep Ditfa OAuth / sign-in popups inside the desktop app using the same persistent session
-app.on('web-contents-created', (_event, contents) => {
-  if (contents.getType() === 'webview') {
-    contents.setWindowOpenHandler(({ url }) => {
-      if (url.startsWith('https://')) {
-        return {
-          action: 'allow',
-          overrideBrowserWindowOptions: {
-            width: 560,
-            height: 700,
-            title: 'Ditfa AI Sign In — JSI FieldOps',
-            autoHideMenuBar: true,
-            webPreferences: {
-              partition: 'persist:ditfa',
-              contextIsolation: true,
-              nodeIntegration: false,
-              sandbox: true
-            }
-          }
-        };
-      }
-      return { action: 'deny' };
-    });
-  }
-});
 
 app.setName('JSI FieldOps');
 

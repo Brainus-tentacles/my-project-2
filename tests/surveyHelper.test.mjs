@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 
 import {
   computeInverseReport,
+  buildProjectContextSummary,
+  renderMarkdownSafe,
   runOfflineSurveyHelper
 } from '../src/dashboard/surveyHelper.js';
 import { createStore } from '../src/dashboard/store.js';
@@ -127,7 +129,18 @@ test('surveyHelper: point lookup, layer list, unit conversion, workflows & help'
   assert.ok(mag.includes('.rw5'));
 
   const help = runOfflineSurveyHelper('help', proj);
+  assert.ok(help.includes('Terminus'));
   assert.ok(help.includes('inverse 100 to 101'));
+
+  const ctx = buildProjectContextSummary(proj);
+  assert.ok(ctx.includes('Test Parcel Survey (#2026-777)'));
+  assert.ok(ctx.includes('1.0000 acres'));
+
+  const md = renderMarkdownSafe('## Check\n\n**OK** `<script>alert(1)</script>`\n\n1. First\n2. Second');
+  assert.ok(!md.includes('<script>'));
+  assert.ok(md.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+  assert.ok(md.includes('<strong>OK</strong>'));
+  assert.ok(md.includes('<ol class="ditfa-md-list">'));
 });
 
 test('store: Offline Survey Helper defaults as active mode with persisted per-project chat', () => {

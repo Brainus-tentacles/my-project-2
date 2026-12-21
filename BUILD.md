@@ -51,7 +51,7 @@ Output APK: `android/app/build/outputs/apk/debug/app-debug.apk`
 
 ## 4. Native Desktop App (`.exe`, `.dmg`, `.AppImage`)
 
-Uses Electron (`desktop/`) with offline `app://jsi` protocol, persistent `localStorage`, Print (`Cmd/Ctrl+P`), **Sync Now (`Cmd/Ctrl+Shift+S`)**, and persistent `<webview partition="persist:ditfa">` for in-app Ditfa AI.
+Uses Electron (`desktop/`) with offline `app://jsi` protocol, persistent `localStorage`, Print (`Cmd/Ctrl+P`), **Sync Now (`Cmd/Ctrl+Shift+S`)**, and built-in 100% offline **Terminus** survey assistant.
 
 ```bash
 python3 -c "from PIL import Image; Image.open('assets/jsi-logo.jpg').convert('RGBA').resize((1024, 1024)).save('assets/jsi-logo.png')"

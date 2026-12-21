@@ -3,7 +3,7 @@ const { contextBridge } = require('electron');
 contextBridge.exposeInMainWorld('jsiPlatform', {
   isDesktop: true,
   isNative: true,
-  supportsWebview: true,
+  supportsWebview: false,
   platform: process.platform,
   platformId: 'desktop',
   appId: 'com.johnstonssurveying.fieldops.desktop',
