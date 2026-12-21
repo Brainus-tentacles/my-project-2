@@ -1,4 +1,5 @@
 import { escapeHtml, formatRelativeTime, computePolygonArea, computePolylineLength, formatNumber } from '../geo.js';
+import { computeEntityBounds, expandPolylineVertices } from '../cadFormats.js';
 
 const LAYER_COLORS = {
   Control: '#DC2626',
@@ -11,8 +12,11 @@ const LAYER_COLORS = {
 function renderMiniPlotSvg(project) {
   const points = project?.points || [];
   const linework = project?.linework || [];
-  if (points.length === 0) {
-    return `<div class="mini-plot-empty">No survey points yet. Open <strong>Linework/Points</strong> or <strong>Import/Export</strong> to add data.</div>`;
+  const cadEntities = project?.cadEntities || [];
+  const visibleLayers = new Set((project?.cadLayers || []).filter((l) => l.visible !== false).map((l) => l.name));
+  const visCad = cadEntities.filter((e) => !project?.cadLayers?.length || visibleLayers.has(e.layer));
+  if (points.length === 0 && visCad.length === 0) {
+    return `<div class="mini-plot-empty">No survey points or CAD geometry yet. Open <strong>Linework/Points</strong> or <strong>Import/Export</strong> to add data.</div>`;
   }
 
   const byNum = new Map(points.map((p) => [Number(p.number), p]));
@@ -22,6 +26,13 @@ function renderMiniPlotSvg(project) {
     maxE = Math.max(maxE, Number(p.easting));
     minN = Math.min(minN, Number(p.northing));
     maxN = Math.max(maxN, Number(p.northing));
+  }
+  const cadBounds = computeEntityBounds(visCad);
+  if (cadBounds) {
+    minE = Math.min(minE, cadBounds.minE);
+    maxE = Math.max(maxE, cadBounds.maxE);
+    minN = Math.min(minN, cadBounds.minN);
+    maxN = Math.max(maxN, cadBounds.maxN);
   }
 
   const w = 480;
@@ -75,10 +86,35 @@ function renderMiniPlotSvg(project) {
     })
     .join('');
 
+  const cadSvg = visCad
+    .map((e) => {
+      const color = e.color || '#4E3BC9';
+      if (e.type === 'LINE') {
+        return `<line x1="${toX(e.x1).toFixed(1)}" y1="${toY(e.y1).toFixed(1)}" x2="${toX(e.x2).toFixed(1)}" y2="${toY(e.y2).toFixed(1)}" stroke="${color}" stroke-width="1.5" />`;
+      }
+      if (e.type === 'POLYLINE') {
+        const exp = expandPolylineVertices(e.vertices || [], e.closed, 8);
+        const attr = exp.map((v) => `${toX(v.x).toFixed(1)},${toY(v.y).toFixed(1)}`).join(' ');
+        return e.closed
+          ? `<polygon points="${attr}" fill="${color}14" stroke="${color}" stroke-width="1.5" />`
+          : `<polyline points="${attr}" fill="none" stroke="${color}" stroke-width="1.5" />`;
+      }
+      if (e.type === 'CIRCLE') {
+        return `<circle cx="${toX(e.cx).toFixed(1)}" cy="${toY(e.cy).toFixed(1)}" r="${Math.max(1.5, Math.abs(e.radius || 0) * scale).toFixed(1)}" fill="none" stroke="${color}" stroke-width="1.4" />`;
+      }
+      if (e.type === '3DFACE' && (e.vertices || []).length >= 3) {
+        const attr = e.vertices.map((v) => `${toX(v.x).toFixed(1)},${toY(v.y).toFixed(1)}`).join(' ');
+        return `<polygon points="${attr}" fill="${color}22" stroke="${color}88" stroke-width="0.9" />`;
+      }
+      return '';
+    })
+    .join('');
+
   return `
     <svg viewBox="0 0 ${w} ${h}" class="mini-plot-svg" role="img" aria-label="Survey plot preview for ${escapeHtml(project.name)}">
       <rect width="${w}" height="${h}" fill="#FAF9FE" />
       ${gridLines.join('')}
+      ${cadSvg}
       ${lwSvg}
       ${ptSvg}
     </svg>
@@ -155,7 +191,7 @@ export function renderOverview(container, { store, navigate, openViewer }) {
         <div class="panel-header">
           <div>
             <h3>Site Plot Preview</h3>
-            <p class="panel-sub">${area ? `${escapeHtml(closedBoundary.name)}: ${formatNumber(area.acres, 3)} ac (${formatNumber(area.sqFt, 0)} sq ft)` : 'Click plot to launch interactive 2D Viewer'}</p>
+            <p class="panel-sub">${area ? `${escapeHtml(closedBoundary.name)}: ${formatNumber(area.acres, 3)} ac (${formatNumber(area.sqFt, 0)} sq ft)` : 'Click plot to launch interactive 2D Viewer'}${(project.cadEntities || []).length > 0 ? ` • ${project.cadEntities.length} CAD entities` : ''}</p>
           </div>
           <button class="btn btn-primary" data-nav="viewer" type="button">Open Viewer &raquo;</button>
         </div>

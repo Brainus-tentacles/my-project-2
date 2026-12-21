@@ -15,8 +15,8 @@ const NAV_ITEMS = [
   { id: 'field-notes', labelHtml: 'FIELD<br>NOTES', title: 'FIELD NOTES', subtitle: 'Field book observations, stations & crew logs' },
   { id: 'projects', labelHtml: 'PROJECTS', title: 'PROJECTS', subtitle: 'Manage jobs, datums, crews & active project' },
   { id: 'messenger', labelHtml: 'MESSENGER', title: 'MESSENGER', subtitle: 'Live crew & office CAD coordination channels' },
-  { id: 'import-export', labelHtml: 'IMPORT/<br>EXPORT', title: 'IMPORT / EXPORT', subtitle: 'CSV (PNEZD), AutoCAD DXF, GeoJSON & backups' },
-  { id: 'viewer', labelHtml: 'VIEWER', title: 'VIEWER', subtitle: 'Interactive 2D survey plot & inverse measure tool' },
+  { id: 'import-export', labelHtml: 'IMPORT/<br>EXPORT', title: 'IMPORT / EXPORT', subtitle: 'AutoCAD .DWG, .DXF, .SCR, Civil 3D LandXML, .FBK, .TXT & CSV' },
+  { id: 'viewer', labelHtml: 'VIEWER', title: 'VIEWER', subtitle: 'Interactive 2D CAD & survey plot (.DWG, .DXF, LandXML, .FBK, .TXT)' },
   { id: 'linework-points', labelHtml: 'LINEWORK/<br>POINTS', title: 'LINEWORK / POINTS', subtitle: 'Coordinates, polylines, closure length & area' }
 ];
 
