@@ -1,0 +1,18 @@
+{
+  "name": "jsi-fieldops-desktop",
+  "version": "1.0.0",
+  "description": "JSI FieldOps Desktop Application (Windows, macOS, Linux) for Johnstons Surveying Inc",
+  "main": "main.cjs",
+  "author": "Johnstons Surveying Inc",
+  "scripts": {
+    "start": "electron .",
+    "build": "electron-builder --config electron-builder.json",
+    "build:win": "electron-builder --win --config electron-builder.json",
+    "build:mac": "electron-builder --mac --config electron-builder.json",
+    "build:linux": "electron-builder --linux --config electron-builder.json"
+  },
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8"
+  }
+}

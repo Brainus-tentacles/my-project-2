@@ -1,0 +1,23 @@
+{
+  "appId": "com.johnstonssurveying.fieldops",
+  "appName": "JSI FieldOps",
+  "webDir": "www",
+  "bundledWebRuntime": false,
+  "backgroundColor": "#FFFFFF",
+  "ios": {
+    "contentInset": "automatic",
+    "backgroundColor": "#FFFFFF",
+    "preferredContentMode": "mobile",
+    "limitsNavigationsToAppBoundDomains": true
+  },
+  "android": {
+    "backgroundColor": "#FFFFFF"
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchShowDuration": 800,
+      "backgroundColor": "#4E3BC9",
+      "showSpinner": false
+    }
+  }
+}

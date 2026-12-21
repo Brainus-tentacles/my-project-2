@@ -1,0 +1,49 @@
+{
+  "appId": "com.johnstonssurveying.fieldops",
+  "productName": "JSI FieldOps",
+  "copyright": "Copyright © 2026 Johnstons Surveying Inc",
+  "directories": {
+    "output": "dist",
+    "buildResources": "../assets"
+  },
+  "files": [
+    "main.cjs",
+    "preload.cjs",
+    "package.json",
+    {
+      "from": "../www",
+      "to": "www",
+      "filter": ["**/*"]
+    },
+    {
+      "from": "../assets",
+      "to": "assets",
+      "filter": ["jsi-logo.*"]
+    }
+  ],
+  "win": {
+    "icon": "../assets/jsi-logo.png",
+    "target": [
+      { "target": "nsis", "arch": ["x64"] },
+      { "target": "portable", "arch": ["x64"] }
+    ]
+  },
+  "nsis": {
+    "oneClick": false,
+    "allowToChangeInstallationDirectory": true,
+    "createDesktopShortcut": true
+  },
+  "mac": {
+    "icon": "../assets/jsi-logo.png",
+    "category": "public.app-category.productivity",
+    "target": [
+      { "target": "dmg", "arch": ["arm64", "x64"] },
+      { "target": "zip", "arch": ["arm64", "x64"] }
+    ]
+  },
+  "linux": {
+    "icon": "../assets/jsi-logo.png",
+    "category": "Utility",
+    "target": ["AppImage"]
+  }
+}
