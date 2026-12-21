@@ -535,32 +535,37 @@ export function runOfflineSurveyHelper(rawQuery, project) {
   }
 
   // Metes & bounds / legal description
-  if (/metes|bounds|legal|deed/i.test(query)) {
+  if (/\b(metes|bounds|legal|deed)\b/i.test(query)) {
     return buildMetesAndBounds(project, byNum);
   }
 
   // Traverse & closure QA
-  if (/traverse|closure|course|qa|check|loop/i.test(query)) {
+  if (/\b(traverse|closure|courses?|qa|check|loop)\b/i.test(query)) {
     return buildTraverseQa(project, byNum);
   }
 
   // Area & perimeter
-  if (/area|acre|sq\s*ft|perimeter|size|dimension/i.test(query)) {
+  if (/\b(area|acres?|sq\s*ft|perimeter|size|dimensions?)\b/i.test(query)) {
     return buildAreaReport(project, byNum);
   }
 
   // Setbacks & staking
-  if (/setback|staking|stake|offset|envelope|buildable/i.test(query)) {
+  if (/\b(setbacks?|staking|stake|offsets?|envelope|buildable)\b/i.test(query)) {
     return buildSetbackGuide(query, project, byNum);
   }
 
+  // Software workflows (check before generic summary/elevation keywords)
+  if (/\b(magnet|rw5|mxl|civil\s*3d|landxml|fbk|dwg|dxf)\b/i.test(query)) {
+    return buildWorkflowHelp(query);
+  }
+
   // Field book / handoff summary
-  if (/summary|handoff|memo|field\s*book|notes|report|status/i.test(query)) {
+  if (/\b(summary|summarize|handoff|memo|field\s*book|notes|report|status)\b/i.test(query)) {
     return buildFieldBookSummary(project);
   }
 
   // Elevations / grade / relief / level
-  if (/elev|grade|slope|relief|high|low|level|bench/i.test(query)) {
+  if (/\b(elev\w*|grade|slope|relief|high|low|level|bench\w*)\b/i.test(query)) {
     return buildElevationReport(project);
   }
 
@@ -586,11 +591,6 @@ export function runOfflineSurveyHelper(rawQuery, project) {
       `- **Code:** ${p.code || '—'}`,
       `- **Layer:** ${p.layer || '—'}`
     ].join('\n');
-  }
-
-  // Software workflows
-  if (/magnet|rw5|mxl|civil\s*3d|landxml|fbk|dwg|dxf/i.test(query)) {
-    return buildWorkflowHelp(query);
   }
 
   // Fallback: friendly help menu with project hints

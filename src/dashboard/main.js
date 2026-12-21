@@ -20,7 +20,7 @@ const NAV_ITEMS = [
   { id: 'import-export', labelHtml: 'IMPORT/<br>EXPORT', title: 'IMPORT / EXPORT', subtitle: 'OneDrive, Topcon MAGNET Field, Civil 3D, AutoCAD .DWG/.DXF, LandXML, .RW5, .MXL & .FBK' },
   { id: 'viewer', labelHtml: 'VIEWER', title: 'VIEWER', subtitle: 'Interactive 2D CAD & survey plot (.DWG, .DXF, LandXML, .FBK, .TXT)' },
   { id: 'linework-points', labelHtml: 'LINEWORK/<br>POINTS', title: 'LINEWORK / POINTS', subtitle: 'Coordinates, polylines, closure length & area' },
-  { id: 'ditfa-ai', labelHtml: 'DITFA<br>AI', title: 'DITFA AI', subtitle: 'In-app Ditfa AI Workspace, CAD Studio & Survey Assistant' }
+  { id: 'ditfa-ai', labelHtml: 'DITFA<br>AI', title: 'SURVEY HELPER & DITFA AI', subtitle: 'Offline Survey Helper (no login) + in-app Ditfa AI Workspace & API Chat' }
 ];
 
 const DOUBLE_CHEVRON_SVG = `

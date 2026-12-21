@@ -3310,6 +3310,21 @@ textarea {
   font-weight: 600;
 }
 
+.ditfa-inverse-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.ditfa-inv-select {
+  height: 30px;
+  min-width: 82px;
+  padding: 2px 8px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
 .ditfa-custom-prompt-field {
   margin-top: 10px;
 }
