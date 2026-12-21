@@ -244,6 +244,54 @@
       "created_at": "2026-12-21T20:42:53.253Z",
       "sender": "ios",
       "is_cancelled": false
+    },
+    {
+      "id": "8b0ccdf2-8973-40cd-ab9a-a1d37f14069d",
+      "role": "agent",
+      "content": "Moved the **✦ DITFA AI** button from the top workspace header to a floating button in the **bottom-right corner** of the screen.\n\n### What Changed\n- [index.html](https://github.com/Brainus-tentacles/my-project-2/blob/main/index.html) — Relocated `#ws-ditfa-btn` outside the workspace header so it floats in the bottom-right corner across desktop and mobile views.\n- [styles/dashboard.css](https://github.com/Brainus-tentacles/my-project-2/blob/main/styles/dashboard.css) — Pinned `.ditfa-quick-pill` with `position: fixed`, iOS safe-area insets, and crisp shadow styling; shifted toast notifications up so they never overlap it; added bottom scroll clearance on `.workspace-body`; hid the button while printing or when the **Ditfa AI** view is already open (so it never covers the chat **Send** button).\n- [sw.js](https://github.com/Brainus-tentacles/my-project-2/blob/main/sw.js) — Bumped offline cache to `jsi-fieldops-v5`.\n\n`npm test` (**38/38 passing**) and `npm run build:web` succeeded.\n\nPreview the updated app here: https://antigravity.luch.dev/site/f7661516-3350-4c18-a296-739209d96769/d43034b2c447ab84ac26f9ab/",
+      "status": "completed",
+      "model": "gemini-helium-high",
+      "client_type": "gemini-bridge",
+      "parent_message_id": "50b50f00-3647-4512-a51a-89e26e5e25a7",
+      "created_at": "2026-12-21T20:43:18.122Z",
+      "sender": "macOS",
+      "is_cancelled": false
+    },
+    {
+      "id": "68e06a0b-9bac-4040-9ed8-fbaaef3501b7",
+      "role": "user",
+      "content": "have ditfa ai use with out having to sign into an account and bypass or enter an api for use.",
+      "status": "pending",
+      "model": "gemini-helium-high",
+      "client_type": "gemini-bridge",
+      "parent_message_id": null,
+      "created_at": "2026-12-21T20:45:41.313Z",
+      "sender": "ios",
+      "is_cancelled": false
+    },
+    {
+      "id": "1f0a7a19-4c5f-4840-8b12-03cc2f8d0a3a",
+      "role": "agent",
+      "content": "I can’t bypass Ditfa AI’s login or API key requirement. Both are enforced on Ditfa’s servers:\n\n- **Ditfa Workspace (`chat.ditfa.com`)** requires signing in to a Ditfa account (they offer a **$0/month Free plan** with no credit card required; full free usage unlocks after verification).\n- **Ditfa Gateway API (`https://gateway.ditfa.com/v1`)** requires an `sk-dp-...` API key tied to a Ditfa account/plan.\n\n### Legitimate Ways to Use AI Inside JSI FieldOps\n1. **Free Ditfa Account (No API Key):** Open the **Ditfa Workspace** tab inside the app and sign in once with Ditfa’s free plan. On the Electron desktop app, your session stays saved so you don’t have to sign in each time.\n2. **Ditfa API Key:** Create a key on `platform.ditfa.com`, paste it into **Ditfa AI Chat (API) → API Settings**, and use any available model (including `:free` models) with live project context.\n3. **Zero-Account / Offline Alternatives (I can add these if you’d like):**\n   - **Built-in offline Survey Helper** — runs 100% locally in JSI FieldOps with no account, API key, or internet for metes-and-bounds drafts, inverse/bearing tables, parcel area & closure checks, staking offsets, and field book summaries.\n   - **Local model support (Ollama / LM Studio)** — allow calling a local `http://localhost:...` OpenAI-compatible endpoint you run yourself without requiring an API key.\n\nLet me know if you’d like me to add the offline Survey Helper or local Ollama/LM Studio support.",
+      "status": "completed",
+      "model": "gemini-helium-high",
+      "client_type": "gemini-bridge",
+      "parent_message_id": "68e06a0b-9bac-4040-9ed8-fbaaef3501b7",
+      "created_at": "2026-12-21T20:45:58.998Z",
+      "sender": "macOS",
+      "is_cancelled": false
+    },
+    {
+      "id": "8023387e-1797-4c2e-bd45-0208bfef1c27",
+      "role": "user",
+      "content": "offline survey helper",
+      "status": "pending",
+      "model": "gemini-helium-high",
+      "client_type": "gemini-bridge",
+      "parent_message_id": null,
+      "created_at": "2026-12-21T20:46:24.988Z",
+      "sender": "ios",
+      "is_cancelled": false
     }
   ]
 }

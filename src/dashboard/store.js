@@ -193,7 +193,7 @@ function mergeFieldBook(existing, project) {
 
 function createDefaultDitfaState() {
   return {
-    mode: 'workspace',
+    mode: 'helper',
     workspaceUrl: 'https://chat.ditfa.com/',
     gatewayUrl: 'https://gateway.ditfa.com/v1',
     apiKey: '',
@@ -206,7 +206,8 @@ function createDefaultDitfaState() {
     maxTokens: '',
     maxHistoryMessages: 0,
     includeProjectContext: true,
-    chatsByProject: {}
+    chatsByProject: {},
+    helperChatsByProject: {}
   };
 }
 
@@ -217,8 +218,12 @@ function mergeDitfaState(existing) {
     existing.systemPromptMode === 'survey' || existing.systemPromptMode === 'custom'
       ? existing.systemPromptMode
       : 'none';
+  const mode =
+    existing.mode === 'assistant' || existing.mode === 'workspace' || existing.mode === 'helper'
+      ? existing.mode
+      : 'helper';
   return {
-    mode: existing.mode === 'assistant' ? 'assistant' : 'workspace',
+    mode,
     workspaceUrl: typeof existing.workspaceUrl === 'string' && existing.workspaceUrl.trim()
       ? existing.workspaceUrl.trim()
       : def.workspaceUrl,
@@ -247,6 +252,10 @@ function mergeDitfaState(existing) {
     chatsByProject:
       existing.chatsByProject && typeof existing.chatsByProject === 'object' && !Array.isArray(existing.chatsByProject)
         ? existing.chatsByProject
+        : {},
+    helperChatsByProject:
+      existing.helperChatsByProject && typeof existing.helperChatsByProject === 'object' && !Array.isArray(existing.helperChatsByProject)
+        ? existing.helperChatsByProject
         : {}
   };
 }
@@ -1480,6 +1489,47 @@ export function createStore(storageAdapter = null) {
     notify();
   }
 
+  function getHelperMessages(projectId = state.activeProjectId) {
+    const cfg = getDitfaConfig();
+    const key = String(projectId || 'global');
+    return Array.isArray(cfg.helperChatsByProject[key]) ? cfg.helperChatsByProject[key] : [];
+  }
+
+  function appendHelperMessage(data, projectId = state.activeProjectId) {
+    const cfg = getDitfaConfig();
+    const key = String(projectId || 'global');
+    const role = data?.role === 'assistant' ? 'assistant' : 'user';
+    const content = String(data?.content || '').trim();
+    if (!content) return null;
+    const msg = {
+      id: makeId('hlp'),
+      role,
+      content,
+      createdAt: Date.now()
+    };
+    const prev = Array.isArray(cfg.helperChatsByProject[key]) ? cfg.helperChatsByProject[key] : [];
+    cfg.helperChatsByProject = {
+      ...cfg.helperChatsByProject,
+      [key]: [...prev, msg]
+    };
+    state.ditfa = cfg;
+    save();
+    notify();
+    return msg;
+  }
+
+  function clearHelperMessages(projectId = state.activeProjectId) {
+    const cfg = getDitfaConfig();
+    const key = String(projectId || 'global');
+    cfg.helperChatsByProject = {
+      ...cfg.helperChatsByProject,
+      [key]: []
+    };
+    state.ditfa = cfg;
+    save();
+    notify();
+  }
+
   // --- Microsoft OneDrive Config (non-secret; OAuth tokens stored separately) ---
   function getOneDriveConfig() {
     state.onedrive = mergeOneDriveState(state.onedrive);
@@ -1533,6 +1583,9 @@ export function createStore(storageAdapter = null) {
     getDitfaMessages,
     appendDitfaMessage,
     clearDitfaMessages,
+    getHelperMessages,
+    appendHelperMessage,
+    clearHelperMessages,
     getOneDriveConfig,
     updateOneDriveConfig,
     exportProjectBundle,
