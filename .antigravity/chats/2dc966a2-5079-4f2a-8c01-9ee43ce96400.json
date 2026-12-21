@@ -676,6 +676,18 @@
       "created_at": "2026-12-21T22:43:03.250Z",
       "sender": "ios",
       "is_cancelled": false
+    },
+    {
+      "id": "d2494867-9c0c-42a4-bfbc-1c606ac9167e",
+      "role": "agent",
+      "content": "Messenger now requires choosing a minimal black-and-white line art avatar before chatting, separated by team:\n\n### What was added\n- **[avatars.js](https://github.com/Brainus-tentacles/my-project-2/blob/main/src/dashboard/avatars.js)** — 16 matching single-weight monochrome line-art SVGs (`48×48`, `fill=\"none\"`, `stroke=\"currentColor\"`):\n  - **Field (Animals):** Fox, Owl, Bear, Deer, Hare, Hawk, Turtle, Heron\n  - **CAD (Plants):** Fern, Monstera, Tulip, Cactus, Pine, Ginkgo, Sprout, Olive\n  - Enforces strict role separation (`isValidAvatarForRole`) and auto-infers role from crew names/titles (e.g. `Crew Chief`, `Field`, `Office CAD`, `PLS`).\n- **[messenger.js](https://github.com/Brainus-tentacles/my-project-2/blob/main/src/dashboard/views/messenger.js)** — Displays a required **Choose Your Messenger Avatar** gate until the user picks **Field** (animal) or **CAD** (plant) and confirms. Once set:\n  - Switching between **Field** and **CAD** clears a mismatched selection so Field can only pick animals and CAD can only pick plants.\n  - Shows your chosen avatar badge and a **Change** button in the sidebar.\n  - Renders each sender's monochrome line-art avatar and team tag (`Field` / `CAD`) next to every message (with a dashed initials fallback for older messages).\n  - Blocks sending messages if no valid role/avatar is selected.\n- **[store.js](https://github.com/Brainus-tentacles/my-project-2/blob/main/src/dashboard/store.js)** — Added `senderRole`, `senderAvatar`, and `setSenderProfile(...)`, persists them locally, attaches them to new messages, and preserves them across BroadcastChannel and OneDrive sync (`mergeSyncedMessenger`).\n- **[dashboard.css](https://github.com/Brainus-tentacles/my-project-2/blob/main/styles/dashboard.css)** — Minimal monochrome styles for the role toggle, responsive 4×2 / 2×4 avatar picker grid, sidebar profile badge, and circular message avatars.\n- **[sw.js](https://github.com/Brainus-tentacles/my-project-2/blob/main/sw.js)** — Added `./src/dashboard/avatars.js` to precache and bumped cache to `jsi-fieldops-v17`.\n- **[avatars.test.mjs](https://github.com/Brainus-tentacles/my-project-2/blob/main/tests/avatars.test.mjs)** — Unit tests for avatar style/separation, role inference, persistence, and sync.\n\n### Verification\n- `npm test` — **49/49 passed**.\n- `node --check` passed on [avatars.js](https://github.com/Brainus-tentacles/my-project-2/blob/main/src/dashboard/avatars.js), [messenger.js](https://github.com/Brainus-tentacles/my-project-2/blob/main/src/dashboard/views/messenger.js), [store.js](https://github.com/Brainus-tentacles/my-project-2/blob/main/src/dashboard/store.js), and [sw.js](https://github.com/Brainus-tentacles/my-project-2/blob/main/sw.js).\n\nPreview the updated Messenger here: https://antigravity.luch.dev/site/f7661516-3350-4c18-a296-739209d96769/d43034b2c447ab84ac26f9ab/",
+      "status": "completed",
+      "model": "gemini-helium-high",
+      "client_type": "gemini-bridge",
+      "parent_message_id": "e308e2ab-37e9-492c-981d-d74ef2e4b136",
+      "created_at": "2026-12-21T22:44:58.938Z",
+      "sender": "macOS",
+      "is_cancelled": false
     }
   ]
 }
