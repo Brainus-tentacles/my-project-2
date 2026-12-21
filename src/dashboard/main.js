@@ -158,7 +158,7 @@ function navigate(viewId, options = {}) {
     wsSubtitle.textContent = 'Project summary, plot preview & recent activity';
   } else if (viewId === 'terminus') {
     wsTitle.textContent = 'Terminus';
-    wsSubtitle.textContent = 'Offline surveying & CAD assistant';
+    wsSubtitle.textContent = 'Survey & CAD assistant';
   } else if (meta) {
     wsTitle.textContent = meta.title;
     wsSubtitle.textContent = meta.subtitle;
