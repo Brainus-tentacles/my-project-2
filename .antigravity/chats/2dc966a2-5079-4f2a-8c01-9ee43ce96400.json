@@ -664,6 +664,18 @@
       "created_at": "2026-12-21T22:40:37.198Z",
       "sender": "macOS",
       "is_cancelled": false
+    },
+    {
+      "id": "e308e2ab-37e9-492c-981d-d74ef2e4b136",
+      "role": "user",
+      "content": "for the messenger aspect make the field have to choose an avatar from a series of very minimal black and white line art drawn animals and the cad people choose from the same style but plants.",
+      "status": "pending",
+      "model": "gemini-helium-high",
+      "client_type": "gemini-bridge",
+      "parent_message_id": null,
+      "created_at": "2026-12-21T22:43:03.250Z",
+      "sender": "ios",
+      "is_cancelled": false
     }
   ]
 }
