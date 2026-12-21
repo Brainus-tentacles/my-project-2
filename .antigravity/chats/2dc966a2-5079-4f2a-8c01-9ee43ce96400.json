@@ -340,6 +340,18 @@
       "created_at": "2026-12-21T20:53:57.460Z",
       "sender": "ios",
       "is_cancelled": false
+    },
+    {
+      "id": "e960d4b9-0e58-4b31-9c9a-ff0fc23aac51",
+      "role": "agent",
+      "content": "Removed **Ditfa AI** from the dashboard card and Overview banner while keeping the floating **✦ DITFA AI** icon in the bottom-right corner. The app is rebuilt, all tests pass (**45/45**), and everything saves & publishes automatically when this reply finishes.\n\n### What Changed\n- [src/dashboard/main.js](https://github.com/Brainus-tentacles/my-project-2/blob/main/src/dashboard/main.js) — Removed `ditfa-ai` from `NAV_ITEMS` (restoring the original 6 orange dashboard pills) while keeping the bottom-right `#ws-ditfa-btn` launcher and `ditfa-ai` route working.\n- [src/dashboard/views/overview.js](https://github.com/Brainus-tentacles/my-project-2/blob/main/src/dashboard/views/overview.js) — Removed the `✦ Open Ditfa AI` button from the Overview banner.\n- [styles/dashboard.css](https://github.com/Brainus-tentacles/my-project-2/blob/main/styles/dashboard.css) — Restored the original 6-pill spacing on the purple dashboard card; kept the bottom-right floating button unchanged.\n- [sw.js](https://github.com/Brainus-tentacles/my-project-2/blob/main/sw.js) — Bumped offline cache to `jsi-fieldops-v8`.\n\n### Links for Desktop, iOS & Android\n\n**Live App (instant install on all 3 platforms — works offline):**\n- https://antigravity.luch.dev/site/f7661516-3350-4c18-a296-739209d96769/d43034b2c447ab84ac26f9ab/\n  - **Desktop (Chrome / Edge):** Open link → click **Install JSI FieldOps** in the address bar.\n  - **iOS (Safari):** Open link → tap **Share → Add to Home Screen**.\n  - **Android (Chrome):** Open link → tap menu → **Install app / Add to Home screen**.\n\n**Compiled Native App Builds (Windows `.exe`, macOS `.dmg`/`.zip`, Linux `.AppImage`, Android `.apk`, iOS Simulator `.app`):**\n- GitHub Actions Builds Page: https://github.com/Brainus-tentacles/my-project-2/actions\n- Workflow Definition: https://github.com/Brainus-tentacles/my-project-2/actions/workflows/build-desktop-ios.yml\n\nEvery push to `main` automatically starts a build run. Open the latest run on the Actions page above and download the artifact for your platform:\n- **Desktop:** `JSI-FieldOps-Windows` (`.exe`), `JSI-FieldOps-macOS` (`.dmg` / `.zip`), `JSI-FieldOps-Linux` (`.AppImage`)\n- **Android:** `JSI-FieldOps-Android-APK` (`app-debug.apk`)\n- **iOS:** `JSI-FieldOps-iOS-Simulator` (`App.app`; for a signed iPhone/iPad `.ipa`, open the project in Xcode on macOS — steps in [BUILD.md](https://github.com/Brainus-tentacles/my-project-2/blob/main/BUILD.md))\n\n*(If you ever want to double-check a specific run’s direct download URL, open the latest run under Actions — GitHub generates artifact links per run once each job finishes.)*",
+      "status": "completed",
+      "model": "gemini-helium-high",
+      "client_type": "gemini-bridge",
+      "parent_message_id": "63414809-1109-4020-88fe-92aed5565805",
+      "created_at": "2026-12-21T20:54:23.673Z",
+      "sender": "macOS",
+      "is_cancelled": false
     }
   ]
 }
