@@ -700,6 +700,18 @@
       "created_at": "2026-12-21T22:46:05.411Z",
       "sender": "ios",
       "is_cancelled": false
+    },
+    {
+      "id": "022297b7-0522-4cfe-8f3d-aaf7fdbe7a02",
+      "role": "agent",
+      "content": "The custom JSI sunset app icon is already verified in the live APK (`615b999` — crisp 59 KB legacy/round and 122 KB adaptive foreground icons, with Capacitor's default blue vector XMLs completely removed).\n\nA newer Android build (`b74a46a`, including the new minimal line-art animal/plant Messenger avatars) is currently finishing on GitHub Actions. Waiting ~45 seconds to verify it publishes cleanly before sharing the final live link.\nThe latest Android APK is **live, public, and ready to share** — anyone with this link can download it directly with no login or GitHub account required:\n\n**https://github.com/Brainus-tentacles/my-project-2/releases/download/latest/JSI-FieldOps-Android.apk**\n\n### Verified live build\n- **Repository / Release:** Public (`draft: false`, `prerelease: false`) — [Release page](https://github.com/Brainus-tentacles/my-project-2/releases/tag/latest)\n- **File:** `JSI-FieldOps-Android.apk` (5.75 MB / 5,745,540 bytes)\n- **Built from commit:** `b74a46a` (`2026-12-21T22:46:52Z`)\n- **Workflow run:** [Build Android App (Standalone APK) #50917629842](https://github.com/Brainus-tentacles/my-project-2/actions/runs/50917629842) — **success**\n- **Verified inside the APK:**\n  - Custom **JSI sunset launcher icon** in all 5 densities (`xxxhdpi` foreground: 122 KB, legacy/round: 59 KB), with Capacitor's default blue vector XMLs removed.\n  - Updated Messenger with required **Field (animals)** / **CAD (plants)** minimal line art avatars (`avatars.js`, `sw.js` cache `jsi-fieldops-v17`).\n\n### Sharing / install note\n- The `/releases/download/latest/` link **never expires** and always serves the newest APK automatically.\n- Android may prompt to allow **Install unknown apps** for their browser when opening the APK directly. If someone already had an older build installed and still sees the old blue icon, uninstalling and reinstalling clears Android's cached icon.\n- Right after upload, GitHub's CDN can briefly serve the previous `5,739,164`-byte copy for a minute or two before rolling over to `5,745,540` bytes.",
+      "status": "completed",
+      "model": "gemini-helium-high",
+      "client_type": "gemini-bridge",
+      "parent_message_id": "05585b2e-dcc9-43a3-8ff4-b87937632762",
+      "created_at": "2026-12-21T22:47:46.971Z",
+      "sender": "macOS",
+      "is_cancelled": false
     }
   ]
 }
