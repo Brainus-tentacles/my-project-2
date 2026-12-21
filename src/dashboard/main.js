@@ -7,7 +7,7 @@ import { renderMessenger } from './views/messenger.js';
 import { renderImportExport } from './views/importExport.js';
 import { renderViewer } from './views/viewer.js';
 import { renderLineworkPoints } from './views/lineworkPoints.js';
-import { mountDitfaAi } from './views/ditfaAi.js';
+import { mountTerminus } from './views/terminus.js';
 import { completeOneDriveOAuth, fetchMicrosoftProfile } from './onedrive.js';
 import { createAutoSyncController } from './autoSync.js';
 
@@ -38,9 +38,9 @@ const wsTitle = document.getElementById('ws-title');
 const wsSubtitle = document.getElementById('ws-subtitle');
 const wsProjectBtn = document.getElementById('ws-project-btn');
 const wsSyncBtn = document.getElementById('ws-sync-btn');
-const wsDitfaBtn = document.getElementById('ws-ditfa-btn');
+const wsTerminusBtn = document.getElementById('ws-terminus-btn');
 const wsBody = document.getElementById('workspace-body');
-const ditfaHost = document.getElementById('ditfa-workspace-host');
+const terminusHost = document.getElementById('terminus-workspace-host');
 const backBtn = document.getElementById('back-btn');
 const railOverviewBtn = document.getElementById('rail-overview-btn');
 const toastContainer = document.getElementById('toast-container');
@@ -68,7 +68,7 @@ const autoSync = createAutoSyncController({
   onStatus: renderSyncPill
 });
 let currentCleanup = null;
-let ditfaController = null;
+let terminusController = null;
 
 function toast(message) {
   const el = document.createElement('div');
@@ -123,8 +123,8 @@ function renderNavRail() {
       : '+ Create Project';
   }
 
-  if (wsDitfaBtn) {
-    wsDitfaBtn.classList.toggle('is-active', activeView === 'ditfa-ai');
+  if (wsTerminusBtn) {
+    wsTerminusBtn.classList.toggle('is-active', activeView === 'terminus');
   }
 }
 
@@ -141,7 +141,7 @@ function navigate(viewId, options = {}) {
 
   if (viewId === 'home') {
     appShell.classList.remove('in-module');
-    if (ditfaHost) ditfaHost.hidden = true;
+    if (terminusHost) terminusHost.hidden = true;
     if (wsBody) wsBody.hidden = false;
     renderNavRail();
     return;
@@ -154,9 +154,9 @@ function navigate(viewId, options = {}) {
   if (viewId === 'overview') {
     wsTitle.textContent = 'DASHBOARD OVERVIEW';
     wsSubtitle.textContent = 'Active project KPIs, site plot preview & recent activity';
-  } else if (viewId === 'ditfa-ai') {
-    wsTitle.textContent = 'SURVEY HELPER & DITFA AI';
-    wsSubtitle.textContent = 'Offline Survey Helper (no login) + in-app Ditfa AI Workspace & API Chat';
+  } else if (viewId === 'terminus') {
+    wsTitle.textContent = 'TERMINUS';
+    wsSubtitle.textContent = '100% offline surveying & CAD assistant — no login, no API key';
   } else if (meta) {
     wsTitle.textContent = meta.title;
     wsSubtitle.textContent = meta.subtitle;
@@ -169,18 +169,18 @@ function navigate(viewId, options = {}) {
     toast
   };
 
-  // Persistent host for Ditfa AI so the live Ditfa workspace never reloads across tab switches
-  if (viewId === 'ditfa-ai') {
+  // Persistent host for Terminus so conversation state stays mounted across tab switches
+  if (viewId === 'terminus') {
     if (wsBody) {
       wsBody.innerHTML = '';
       wsBody.hidden = true;
     }
-    if (ditfaHost) {
-      ditfaHost.hidden = false;
-      if (!ditfaController) {
-        ditfaController = mountDitfaAi(ditfaHost, ctx);
+    if (terminusHost) {
+      terminusHost.hidden = false;
+      if (!terminusController) {
+        terminusController = mountTerminus(terminusHost, ctx);
       } else {
-        ditfaController.onActivate();
+        terminusController.onActivate();
       }
     }
     const workspaceEl = document.querySelector('.workspace');
@@ -188,7 +188,7 @@ function navigate(viewId, options = {}) {
     return;
   }
 
-  if (ditfaHost) ditfaHost.hidden = true;
+  if (terminusHost) terminusHost.hidden = true;
   if (wsBody) wsBody.hidden = false;
   wsBody.innerHTML = '';
 
@@ -237,7 +237,7 @@ backBtn?.addEventListener('click', () => navigate('home'));
 railOverviewBtn?.addEventListener('click', () => navigate('overview'));
 wsProjectBtn?.addEventListener('click', () => navigate('projects'));
 wsSyncBtn?.addEventListener('click', () => navigate('import-export', { tab: 'onedrive' }));
-wsDitfaBtn?.addEventListener('click', () => navigate('ditfa-ai'));
+wsTerminusBtn?.addEventListener('click', () => navigate('terminus'));
 
 // Electron desktop menu "Cloud -> Sync Now" hook
 window.addEventListener('jsi:sync-now', () => {
