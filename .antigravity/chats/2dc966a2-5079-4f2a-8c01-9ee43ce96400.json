@@ -460,6 +460,18 @@
       "created_at": "2026-12-21T21:14:03.960Z",
       "sender": "ios",
       "is_cancelled": false
+    },
+    {
+      "id": "c83196e8-278b-47b3-9f0b-f44e8a97893d",
+      "role": "agent",
+      "content": "That image is now set and hardened as the **application icon across Web, Desktop, Android, and iOS**.\n\n*(Note: your uploaded file matched the existing [assets/jsi-logo.jpg](https://github.com/Brainus-tentacles/my-project-2/blob/main/assets/jsi-logo.jpg) byte-for-byte, so I fixed the places where platforms could still skip or clip it.)*\n\n### What Was Fixed & Updated\n- **Android Adaptive Icon** ([build-android.yml](https://github.com/Brainus-tentacles/my-project-2/blob/main/.github/workflows/build-android.yml), [build-desktop-ios.yml](https://github.com/Brainus-tentacles/my-project-2/blob/main/.github/workflows/build-desktop-ios.yml)):\n  - Now generates `icon.png`, `icon-only.png`, a padded **`icon-foreground.png`** (`720×720` centered inside `1024×1024`), and a clean `#FFFFFF` **`icon-background.png`** so the circular JSI badge isn’t clipped by Android launcher masks.\n  - Removed the silent `|| true` fallback so CI enforces that icons are actually generated.\n- **iOS AppIcon** ([build-ios.yml](https://github.com/Brainus-tentacles/my-project-2/blob/main/.github/workflows/build-ios.yml), [build-desktop-ios.yml](https://github.com/Brainus-tentacles/my-project-2/blob/main/.github/workflows/build-desktop-ios.yml)):\n  - Generates both `resources/icon.png` and `resources/icon-only.png` via macOS `sips` and enforces `--iconBackgroundColor '#FFFFFF'`.\n- **Desktop Window & Installer Icon** ([desktop/main.cjs](https://github.com/Brainus-tentacles/my-project-2/blob/main/desktop/main.cjs), [build-desktop.yml](https://github.com/Brainus-tentacles/my-project-2/blob/main/.github/workflows/build-desktop.yml)):\n  - Updated `desktop/main.cjs` to load **`jsi-logo.png`** first (falling back to `.jpg`) so Windows/Linux taskbars and window titles render the icon cleanly.\n  - Verified `assets/jsi-logo.png` is generated before bundling `dist/desktop`.\n- **Web / PWA Cache Refresh** ([index.html](https://github.com/Brainus-tentacles/my-project-2/blob/main/index.html), [manifest.webmanifest](https://github.com/Brainus-tentacles/my-project-2/blob/main/manifest.webmanifest), [sw.js](https://github.com/Brainus-tentacles/my-project-2/blob/main/sw.js)):\n  - Added `?v=2` cache-busting query strings and `sizes=\"180x180\"` on `apple-touch-icon`, and bumped Service Worker cache to `jsi-fieldops-v11`.\n\n### Verification & Links\n- `npm test`: **47/47 passing**\n- `npm run build:all`: rebuilt `www/`, `dist/desktop`, `dist/android`, and `dist/ios`\n- **Live Web / PWA:** https://antigravity.luch.dev/site/f7661516-3350-4c18-a296-739209d96769/d43034b2c447ab84ac26f9ab/\n- **Direct Downloads (updates once the triggered builds complete):** https://github.com/Brainus-tentacles/my-project-2/releases/tag/latest\n- **Build Progress:** https://github.com/Brainus-tentacles/my-project-2/actions",
+      "status": "completed",
+      "model": "gemini-helium-high",
+      "client_type": "gemini-bridge",
+      "parent_message_id": "74ccf6a7-9ab3-4c4b-89c3-61821c2540a1",
+      "created_at": "2026-12-21T21:15:08.374Z",
+      "sender": "macOS",
+      "is_cancelled": false
     }
   ]
 }
