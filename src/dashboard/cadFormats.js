@@ -455,6 +455,15 @@ export function parseDxf(text) {
         return f ? f[1] : def;
       };
 
+      if (entType === 'SEQEND' && activePoly) {
+        if (activePoly.vertices.length >= 2) {
+          cadEntities.push(activePoly);
+        }
+        activePoly = null;
+        i = j;
+        continue;
+      }
+
       const layer = ensureLayer(layerMap, getFirst(8, '0'));
       const aciRaw = getFirst(62);
       const aciVal = aciRaw !== undefined ? Number(aciRaw) : undefined;
@@ -517,11 +526,6 @@ export function parseDxf(text) {
           z: num(getFirst(30)),
           bulge: num(getFirst(42), 0)
         });
-      } else if (entType === 'SEQEND' && activePoly) {
-        if (activePoly.vertices.length >= 2) {
-          cadEntities.push(activePoly);
-        }
-        activePoly = null;
       } else if (entType === 'CIRCLE') {
         cadEntities.push({
           type: 'CIRCLE',
