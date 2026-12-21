@@ -1,20 +1,26 @@
 import {
   escapeHtml,
-  parseCsvPoints,
   parseGeoJson,
   serializeCsvPoints,
-  serializeDxf,
   serializeGeoJson
 } from '../geo.js';
-
-const SAMPLE_CSV = `Point,Northing,Easting,Elevation,Description,Layer
-120,5095.000,5260.000,415.200,FH HYDRANT,Utility
-121,5140.500,5264.200,416.800,UP POLE #44,Utility
-122,5210.000,5162.500,419.100,OAK TREE 24IN,Topo
-123,5122.400,5018.000,414.400,FENCE POST,Boundary`;
+import {
+  CAD_ACCEPT_ATTR,
+  SAMPLE_CSV,
+  SAMPLE_DXF,
+  SAMPLE_LANDXML,
+  parseCadOrSurveyFile,
+  serializeAutoCadScript,
+  serializeDxf,
+  serializeFbk,
+  serializeLandXml,
+  serializeTxtPoints,
+  summarizeEntityCounts
+} from '../cadFormats.js';
+import { exportDwgFile, parseDwgFile } from '../dwgBridge.js';
 
 function triggerDownload(filename, content, mimeType) {
-  const blob = new Blob([content], { type: mimeType });
+  const blob = content instanceof Blob ? content : new Blob([content], { type: mimeType });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -33,10 +39,13 @@ function safeSlug(name) {
 }
 
 export function renderImportExport(container, { store, openViewer, toast }) {
-  let csvText = '';
-  let preview = null; // { kind: 'points' | 'geojson' | 'bundle', label, points, linework, bundle, errors }
+  let pasteText = '';
+  let pointFormat = 'auto';
+  let exportOrder = 'pnezd';
+  let busyMessage = '';
+  let preview = null;
 
-  function parseInput(rawText, filename = '') {
+  function parseTextInput(rawText, filename = '') {
     const trimmed = String(rawText || '').trim();
     if (!trimmed) {
       preview = null;
@@ -53,9 +62,13 @@ export function renderImportExport(container, { store, openViewer, toast }) {
         if (obj.format === 'fieldops-project-bundle' && obj.project) {
           preview = {
             kind: 'bundle',
+            filename: filename || 'backup.json',
             label: `Full Project Backup: ${obj.project.name || 'Unnamed'}`,
             points: obj.project.points || [],
             linework: obj.project.linework || [],
+            cadEntities: obj.project.cadEntities || [],
+            cadLayers: obj.project.cadLayers || [],
+            metadata: { format: 'FieldOps Backup JSON', version: 'v1', units: '' },
             bundle: obj,
             errors: []
           };
@@ -63,43 +76,120 @@ export function renderImportExport(container, { store, openViewer, toast }) {
           return;
         }
       } catch {
-        // Fall through to GeoJSON error reporter
+        // Fall through to GeoJSON
       }
 
       const gj = parseGeoJson(trimmed);
       preview = {
         kind: 'geojson',
+        filename: filename || 'data.geojson',
         label: filename || 'GeoJSON FeatureCollection',
         points: gj.points,
         linework: gj.linework,
+        cadEntities: [],
+        cadLayers: [],
+        metadata: { format: 'GeoJSON', version: 'RFC 7946', units: '' },
         errors: gj.errors
       };
       draw();
       return;
     }
 
-    const parsed = parseCsvPoints(trimmed);
+    const parsed = parseCadOrSurveyFile({
+      name: filename,
+      text: trimmed,
+      pointFormat
+    });
     preview = {
-      kind: 'points',
-      label: filename || 'PNEZD CSV Data',
-      points: parsed.points,
-      linework: [],
-      errors: parsed.errors
+      kind: parsed.kind || 'cad',
+      filename: filename || 'pasted-data',
+      label: filename || parsed.metadata?.format || 'Survey / CAD Data',
+      points: parsed.points || [],
+      linework: parsed.linework || [],
+      cadEntities: parsed.cadEntities || [],
+      cadLayers: parsed.cadLayers || [],
+      metadata: parsed.metadata || {},
+      thumbnailDataUrl: parsed.thumbnailDataUrl || null,
+      errors: parsed.errors || []
     };
     draw();
   }
 
-  function handleFile(file) {
+  async function handleFile(file) {
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const content = String(reader.result || '');
-      csvText = content;
-      parseInput(content, file.name);
+    const lower = file.name.toLowerCase();
+
+    if (lower.endsWith('.dwg')) {
+      busyMessage = `Decoding binary AutoCAD DWG (${file.name})…`;
+      draw();
+      try {
+        const buf = await file.arrayBuffer();
+        const parsed = await parseDwgFile(buf, file.name);
+        preview = {
+          kind: 'dwg',
+          filename: file.name,
+          label: `${file.name} (${parsed.metadata?.version || 'DWG'})`,
+          points: parsed.points || [],
+          linework: parsed.linework || [],
+          cadEntities: parsed.cadEntities || [],
+          cadLayers: parsed.cadLayers || [],
+          metadata: parsed.metadata || {},
+          thumbnailDataUrl: parsed.thumbnailDataUrl || null,
+          errors: parsed.errors || []
+        };
+        toast(`Inspected ${file.name}`);
+      } catch (err) {
+        toast(`Could not read DWG: ${err.message}`);
+      } finally {
+        busyMessage = '';
+        draw();
+      }
+      return;
+    }
+
+    try {
+      const content = await file.text();
+      pasteText = content.length <= 40000 ? content : '';
+      parseTextInput(content, file.name);
       toast(`Loaded ${file.name}`);
-    };
-    reader.onerror = () => toast('Could not read file');
-    reader.readAsText(file);
+    } catch {
+      toast('Could not read file');
+    }
+  }
+
+  function commitPreview(goToViewer = false) {
+    if (!preview) return;
+    if (preview.kind === 'bundle' && preview.bundle) {
+      store.importProjectBundle(preview.bundle);
+      toast('Project backup imported & set active');
+    } else {
+      const res = store.bulkImportData({
+        points: preview.points,
+        linework: preview.linework,
+        cadEntities: preview.cadEntities,
+        cadLayers: preview.cadLayers,
+        cadOverlay:
+          preview.cadEntities.length > 0 || preview.thumbnailDataUrl
+            ? {
+                filename: preview.filename || preview.label,
+                format: preview.metadata?.format || 'CAD',
+                version: preview.metadata?.version || '',
+                units: preview.metadata?.units || '',
+                thumbnailDataUrl: preview.thumbnailDataUrl || null
+              }
+            : null
+      });
+      toast(
+        `Imported ${res.addedPoints} new pts, ${res.updatedPoints} updated, ${res.addedLinework} lines, ${res.addedEntities} CAD ent`
+      );
+    }
+    pasteText = '';
+    preview = null;
+    if (goToViewer) {
+      openViewer(null);
+    } else {
+      draw();
+    }
   }
 
   function draw() {
@@ -110,29 +200,69 @@ export function renderImportExport(container, { store, openViewer, toast }) {
     }
 
     const slug = safeSlug(project.name);
+    const cadCount = (project.cadEntities || []).length;
+    const entityBreakdown = preview ? summarizeEntityCounts(preview.cadEntities) : {};
+    const breakdownEntries = Object.entries(entityBreakdown);
+    const canImport =
+      preview &&
+      (preview.points.length > 0 ||
+        preview.linework.length > 0 ||
+        preview.cadEntities.length > 0 ||
+        Boolean(preview.thumbnailDataUrl));
 
     container.innerHTML = `
       <div class="ie-grid">
         <section class="panel ie-card">
           <div class="panel-header">
             <div>
-              <h3>Import Survey Data</h3>
-              <p class="panel-sub">Load CSV (PNEZD), GeoJSON, or a FieldOps JSON backup into <strong>${escapeHtml(project.name)}</strong>.</p>
+              <h3>Import AutoCAD, Civil 3D &amp; Survey Files</h3>
+              <p class="panel-sub">Load into <strong>${escapeHtml(project.name)}</strong></p>
+              <div class="format-badge-row">
+                <span class="chip">.DWG</span>
+                <span class="chip">.DXF</span>
+                <span class="chip">LandXML .XML</span>
+                <span class="chip">.FBK</span>
+                <span class="chip">.SCR</span>
+                <span class="chip">.TXT / .CSV</span>
+                <span class="chip">.PTS / .XYZ / .ASC / .NEZ</span>
+                <span class="chip">.GeoJSON</span>
+              </div>
             </div>
           </div>
 
-          <div class="dropzone" id="ie-dropzone" tabindex="0" role="button" aria-label="Upload survey file">
+          <div class="dropzone" id="ie-dropzone" tabindex="0" role="button" aria-label="Upload CAD or survey file">
             <div class="dropzone-icon">⬆</div>
-            <div><strong>Drop .csv, .txt, .geojson, or .json here</strong></div>
+            <div><strong>Drop .dwg, .dxf, .xml, .fbk, .scr, .txt, .csv, .pts, or .geojson here</strong></div>
             <div class="muted-small">or click to browse from your device</div>
-            <input id="ie-file-input" type="file" accept=".csv,.txt,.geojson,.json" hidden />
+            <input id="ie-file-input" type="file" accept="${CAD_ACCEPT_ATTR}" hidden />
+          </div>
+
+          ${busyMessage
+            ? `<div class="busy-banner"><span class="spinner"></span> ${escapeHtml(busyMessage)}</div>`
+            : ''}
+
+          <div class="ie-options-row">
+            <label class="inline-field">
+              <span>TXT/CSV Column Order:</span>
+              <select id="ie-pt-fmt" class="input input-sm">
+                <option value="auto" ${pointFormat === 'auto' ? 'selected' : ''}>Auto-detect</option>
+                <option value="pnezd" ${pointFormat === 'pnezd' ? 'selected' : ''}>PNEZD (Pt, N, E, Z, Desc)</option>
+                <option value="penzd" ${pointFormat === 'penzd' ? 'selected' : ''}>PENZD (Pt, E, N, Z, Desc)</option>
+                <option value="nez" ${pointFormat === 'nez' ? 'selected' : ''}>NEZ (N, E, Z, Desc)</option>
+                <option value="enz" ${pointFormat === 'enz' ? 'selected' : ''}>ENZ (E, N, Z, Desc)</option>
+              </select>
+            </label>
           </div>
 
           <div class="ie-paste-head">
-            <label for="ie-paste" class="field-label">Or paste PNEZD CSV directly:</label>
-            <button type="button" class="btn btn-sm btn-secondary" id="ie-sample-btn">Load Sample CSV</button>
+            <label for="ie-paste" class="field-label">Or paste DXF / LandXML / FBK / SCR / TXT:</label>
+            <div class="sample-btns">
+              <button type="button" class="btn btn-sm btn-secondary" id="ie-sample-csv">Sample TXT</button>
+              <button type="button" class="btn btn-sm btn-secondary" id="ie-sample-dxf">Sample DXF</button>
+              <button type="button" class="btn btn-sm btn-secondary" id="ie-sample-xml">Sample LandXML</button>
+            </div>
           </div>
-          <textarea id="ie-paste" class="input textarea mono" rows="5" placeholder="Point,Northing,Easting,Elevation,Description,Layer">${escapeHtml(csvText)}</textarea>
+          <textarea id="ie-paste" class="input textarea mono" rows="5" placeholder="Paste DXF, LandXML, FBK, SCR, or PNEZD/PENZD points…">${escapeHtml(pasteText)}</textarea>
           <div class="form-actions">
             <button type="button" class="btn btn-secondary" id="ie-clear-btn">Clear</button>
             <button type="button" class="btn btn-primary" id="ie-parse-btn">Preview Data</button>
@@ -141,19 +271,38 @@ export function renderImportExport(container, { store, openViewer, toast }) {
           ${preview ? `
             <div class="preview-box">
               <div class="preview-head">
-                <strong>${escapeHtml(preview.label)}</strong>
-                <span class="chip">${preview.points.length} pts${preview.linework.length ? ` • ${preview.linework.length} lines` : ''}</span>
+                <div>
+                  <strong>${escapeHtml(preview.label)}</strong>
+                  <div class="muted-small">${escapeHtml(preview.metadata?.format || '')}${preview.metadata?.version ? ` • ${escapeHtml(preview.metadata.version)}` : ''}${preview.metadata?.units ? ` • ${escapeHtml(preview.metadata.units)}` : ''}</div>
+                </div>
+                <span class="chip">${preview.points.length} pts • ${preview.cadEntities.length} CAD ent</span>
               </div>
+
+              ${breakdownEntries.length > 0 ? `
+                <div class="format-badge-row">
+                  ${breakdownEntries.map(([t, c]) => `<span class="chip chip-cat">${escapeHtml(t)}: ${escapeHtml(c)}</span>`).join('')}
+                  ${preview.cadLayers.length > 0 ? `<span class="chip">${preview.cadLayers.length} layers</span>` : ''}
+                </div>
+              ` : ''}
+
+              ${preview.thumbnailDataUrl ? `
+                <div class="dwg-thumb-box">
+                  <div class="muted-small">Extracted Embedded AutoCAD Thumbnail:</div>
+                  <img src="${preview.thumbnailDataUrl}" alt="Embedded DWG Thumbnail" class="dwg-thumb-img" />
+                </div>
+              ` : ''}
+
               ${preview.errors.length > 0
-                ? `<div class="error-list">${preview.errors.slice(0, 4).map((err) => `<div>⚠ ${escapeHtml(err)}</div>`).join('')}</div>`
+                ? `<div class="error-list">${preview.errors.slice(0, 5).map((err) => `<div>⚠ ${escapeHtml(err)}</div>`).join('')}</div>`
                 : ''}
+
               ${preview.points.length > 0 ? `
                 <div class="table-wrap preview-table-wrap">
                   <table class="data-table">
                     <thead><tr><th>Pt#</th><th>Northing</th><th>Easting</th><th>Elev</th><th>Code</th><th>Layer</th></tr></thead>
                     <tbody>
                       ${preview.points
-                        .slice(0, 8)
+                        .slice(0, 6)
                         .map(
                           (p) => `<tr>
                             <td><strong>${escapeHtml(p.number)}</strong></td>
@@ -168,10 +317,16 @@ export function renderImportExport(container, { store, openViewer, toast }) {
                     </tbody>
                   </table>
                 </div>
-                ${preview.points.length > 8 ? `<div class="muted-small">+ ${preview.points.length - 8} more points…</div>` : ''}
+                ${preview.points.length > 6 ? `<div class="muted-small">+ ${preview.points.length - 6} more points…</div>` : ''}
+              ` : ''}
+
+              ${canImport ? `
                 <div class="form-actions">
-                  <button type="button" class="btn btn-primary" id="ie-confirm-btn">
-                    ${preview.kind === 'bundle' ? 'Import as New Project' : `Import into ${escapeHtml(project.jobNumber || 'Active Project')}`}
+                  <button type="button" class="btn btn-secondary" id="ie-confirm-btn">
+                    ${preview.kind === 'bundle' ? 'Import as New Project' : `Import into ${escapeHtml(project.jobNumber || 'Project')}`}
+                  </button>
+                  <button type="button" class="btn btn-primary" id="ie-confirm-view-btn">
+                    Import &amp; Open Viewer &raquo;
                   </button>
                 </div>
               ` : ''}
@@ -182,16 +337,71 @@ export function renderImportExport(container, { store, openViewer, toast }) {
         <section class="panel ie-card">
           <div class="panel-header">
             <div>
-              <h3>Export Active Project</h3>
-              <p class="panel-sub">${escapeHtml(project.name)} — ${project.points.length} pts, ${project.linework.length} linework, ${project.notes.length} notes.</p>
+              <h3>Export AutoCAD, Civil 3D &amp; Survey Files</h3>
+              <p class="panel-sub">${escapeHtml(project.name)} — ${project.points.length} pts, ${project.linework.length} linework, ${cadCount} CAD entities.</p>
             </div>
           </div>
 
           <div class="export-list">
             <div class="export-row">
               <div>
-                <strong>CSV Point File (PNEZD)</strong>
-                <p class="muted-small">Point, Northing, Easting, Elevation, Description, Layer</p>
+                <strong>AutoCAD Drawing (.dwg)</strong>
+                <p class="muted-small">Tries browser WASM DWG write; falls back to lossless .DXF if unavailable</p>
+              </div>
+              <button type="button" class="btn btn-sm btn-primary" id="exp-dwg">Export .dwg</button>
+            </div>
+
+            <div class="export-row">
+              <div>
+                <strong>AutoCAD DXF (.dxf)</strong>
+                <p class="muted-small">Full AC1015 DXF with LAYER table, POINT, TEXT, LWPOLYLINE, ARC, CIRCLE, 3DFACE</p>
+              </div>
+              <button type="button" class="btn btn-sm btn-primary" id="exp-dxf">Download .dxf</button>
+            </div>
+
+            <div class="export-row">
+              <div>
+                <strong>Civil 3D LandXML (.xml)</strong>
+                <p class="muted-small">LandXML 1.2 with CgPoints, PlanFeatures &amp; TIN Surface faces</p>
+              </div>
+              <button type="button" class="btn btn-sm btn-primary" id="exp-xml">Download .xml</button>
+            </div>
+
+            <div class="export-row">
+              <div>
+                <strong>Civil 3D Field Book (.fbk)</strong>
+                <p class="muted-small">NEZ point records and BEG/CONT/END linework figures</p>
+              </div>
+              <button type="button" class="btn btn-sm btn-primary" id="exp-fbk">Download .fbk</button>
+            </div>
+
+            <div class="export-row">
+              <div>
+                <strong>AutoCAD Script (.scr)</strong>
+                <p class="muted-small">Runnable command script (-LAYER, POINT, PLINE, ZOOM E)</p>
+              </div>
+              <button type="button" class="btn btn-sm btn-primary" id="exp-scr">Download .scr</button>
+            </div>
+
+            <div class="export-row">
+              <div>
+                <strong>Civil 3D Point File (.txt)</strong>
+                <p class="muted-small">
+                  <select id="exp-txt-order" class="input input-xs">
+                    <option value="pnezd" ${exportOrder === 'pnezd' ? 'selected' : ''}>PNEZD (comma)</option>
+                    <option value="penzd" ${exportOrder === 'penzd' ? 'selected' : ''}>PENZD (comma)</option>
+                    <option value="pnezd-tab" ${exportOrder === 'pnezd-tab' ? 'selected' : ''}>PNEZD (tab)</option>
+                    <option value="penzd-space" ${exportOrder === 'penzd-space' ? 'selected' : ''}>PENZD (space)</option>
+                  </select>
+                </p>
+              </div>
+              <button type="button" class="btn btn-sm btn-primary" id="exp-txt">Download .txt</button>
+            </div>
+
+            <div class="export-row">
+              <div>
+                <strong>CSV Point File (.csv)</strong>
+                <p class="muted-small">Standard PNEZD spreadsheet format</p>
               </div>
               <div class="export-btns">
                 <button type="button" class="btn btn-sm btn-secondary" id="exp-csv-copy">Copy</button>
@@ -201,26 +411,13 @@ export function renderImportExport(container, { store, openViewer, toast }) {
 
             <div class="export-row">
               <div>
-                <strong>AutoCAD DXF Drawing</strong>
-                <p class="muted-small">ASCII DXF with POINT, TEXT, and LWPOLYLINE entities</p>
+                <strong>GeoJSON (.geojson) &amp; Backup (.json)</strong>
+                <p class="muted-small">GIS FeatureCollection or full FieldOps project snapshot</p>
               </div>
-              <button type="button" class="btn btn-sm btn-primary" id="exp-dxf">Download .dxf</button>
-            </div>
-
-            <div class="export-row">
-              <div>
-                <strong>GeoJSON FeatureCollection</strong>
-                <p class="muted-small">GIS-ready points and linework strings with attributes</p>
+              <div class="export-btns">
+                <button type="button" class="btn btn-sm btn-secondary" id="exp-geojson">.geojson</button>
+                <button type="button" class="btn btn-sm btn-secondary" id="exp-json">.json</button>
               </div>
-              <button type="button" class="btn btn-sm btn-primary" id="exp-geojson">Download .geojson</button>
-            </div>
-
-            <div class="export-row">
-              <div>
-                <strong>Full Project Backup (JSON)</strong>
-                <p class="muted-small">Includes points, linework, field notes, and metadata</p>
-              </div>
-              <button type="button" class="btn btn-sm btn-primary" id="exp-json">Download .json</button>
             </div>
           </div>
 
@@ -243,7 +440,11 @@ export function renderImportExport(container, { store, openViewer, toast }) {
         fileInput?.click();
       }
     });
-    fileInput?.addEventListener('change', (e) => handleFile(e.target.files?.[0]));
+    fileInput?.addEventListener('change', (e) => {
+      const f = e.target.files?.[0];
+      if (f) handleFile(f);
+      e.target.value = '';
+    });
 
     dropzone?.addEventListener('dragover', (e) => {
       e.preventDefault();
@@ -256,42 +457,92 @@ export function renderImportExport(container, { store, openViewer, toast }) {
       handleFile(e.dataTransfer?.files?.[0]);
     });
 
-    const paste = container.querySelector('#ie-paste');
-    paste?.addEventListener('input', (e) => {
-      csvText = e.target.value;
+    container.querySelector('#ie-pt-fmt')?.addEventListener('change', (e) => {
+      pointFormat = e.target.value;
+      if (pasteText.trim()) parseTextInput(pasteText, preview?.filename || '');
     });
 
-    container.querySelector('#ie-sample-btn')?.addEventListener('click', () => {
-      csvText = SAMPLE_CSV;
-      parseInput(csvText, 'sample-topo.csv');
+    container.querySelector('#exp-txt-order')?.addEventListener('change', (e) => {
+      exportOrder = e.target.value;
+    });
+
+    const paste = container.querySelector('#ie-paste');
+    paste?.addEventListener('input', (e) => {
+      pasteText = e.target.value;
+    });
+
+    container.querySelector('#ie-sample-csv')?.addEventListener('click', () => {
+      pasteText = SAMPLE_CSV;
+      parseTextInput(pasteText, 'sample-topo.txt');
+    });
+    container.querySelector('#ie-sample-dxf')?.addEventListener('click', () => {
+      pasteText = SAMPLE_DXF;
+      parseTextInput(pasteText, 'sample-site-plan.dxf');
+    });
+    container.querySelector('#ie-sample-xml')?.addEventListener('click', () => {
+      pasteText = SAMPLE_LANDXML;
+      parseTextInput(pasteText, 'sample-surface.xml');
     });
 
     container.querySelector('#ie-clear-btn')?.addEventListener('click', () => {
-      csvText = '';
+      pasteText = '';
       preview = null;
       draw();
     });
 
     container.querySelector('#ie-parse-btn')?.addEventListener('click', () => {
-      csvText = paste?.value || '';
-      parseInput(csvText, 'pasted-data');
+      pasteText = paste?.value || '';
+      parseTextInput(pasteText, 'pasted-data');
     });
 
-    container.querySelector('#ie-confirm-btn')?.addEventListener('click', () => {
-      if (!preview) return;
-      if (preview.kind === 'bundle' && preview.bundle) {
-        store.importProjectBundle(preview.bundle);
-        toast('Project backup imported & set active');
-      } else {
-        const res = store.bulkImportData({
-          points: preview.points,
-          linework: preview.linework
-        });
-        toast(`Imported ${res.addedPoints} new pts, ${res.updatedPoints} updated, ${res.addedLinework} lines`);
-      }
-      csvText = '';
-      preview = null;
+    container.querySelector('#ie-confirm-btn')?.addEventListener('click', () => commitPreview(false));
+    container.querySelector('#ie-confirm-view-btn')?.addEventListener('click', () => commitPreview(true));
+
+    // Exports
+    container.querySelector('#exp-dwg')?.addEventListener('click', async () => {
+      busyMessage = 'Preparing AutoCAD DWG export…';
       draw();
+      try {
+        const res = await exportDwgFile(project, slug);
+        if (res.kind === 'dwg') {
+          triggerDownload(res.filename, new Blob([res.bytes], { type: 'application/acad' }));
+          toast(`Downloaded binary ${res.filename}`);
+        } else {
+          triggerDownload(res.filename, res.text, 'application/dxf');
+          toast(res.reason);
+        }
+      } finally {
+        busyMessage = '';
+        draw();
+      }
+    });
+
+    container.querySelector('#exp-dxf')?.addEventListener('click', () => {
+      triggerDownload(`${slug}.dxf`, serializeDxf(project), 'application/dxf');
+      toast('Downloaded AutoCAD .dxf');
+    });
+
+    container.querySelector('#exp-xml')?.addEventListener('click', () => {
+      triggerDownload(`${slug}.xml`, serializeLandXml(project), 'application/xml');
+      toast('Downloaded Civil 3D LandXML .xml');
+    });
+
+    container.querySelector('#exp-fbk')?.addEventListener('click', () => {
+      triggerDownload(`${slug}.fbk`, serializeFbk(project), 'text/plain;charset=utf-8');
+      toast('Downloaded Civil 3D Field Book .fbk');
+    });
+
+    container.querySelector('#exp-scr')?.addEventListener('click', () => {
+      triggerDownload(`${slug}.scr`, serializeAutoCadScript(project), 'text/plain;charset=utf-8');
+      toast('Downloaded AutoCAD Script .scr');
+    });
+
+    container.querySelector('#exp-txt')?.addEventListener('click', () => {
+      const order = exportOrder.startsWith('penzd') ? 'penzd' : 'pnezd';
+      const delimiter = exportOrder.endsWith('-tab') ? '\t' : exportOrder.endsWith('-space') ? ' ' : ',';
+      const content = serializeTxtPoints(project.points, { delimiter, order, includeHeader: true });
+      triggerDownload(`${slug}-${order}.txt`, content, 'text/plain;charset=utf-8');
+      toast(`Downloaded ${order.toUpperCase()} .txt`);
     });
 
     container.querySelector('#exp-csv')?.addEventListener('click', () => {
@@ -300,29 +551,21 @@ export function renderImportExport(container, { store, openViewer, toast }) {
     });
 
     container.querySelector('#exp-csv-copy')?.addEventListener('click', async () => {
-      const text = serializeCsvPoints(project.points);
       try {
-        await navigator.clipboard.writeText(text);
+        await navigator.clipboard.writeText(serializeCsvPoints(project.points));
         toast('CSV copied to clipboard');
       } catch {
         toast('Clipboard unavailable — use Download');
       }
     });
 
-    container.querySelector('#exp-dxf')?.addEventListener('click', () => {
-      triggerDownload(`${slug}.dxf`, serializeDxf(project), 'application/dxf');
-      toast('Downloaded AutoCAD DXF');
-    });
-
     container.querySelector('#exp-geojson')?.addEventListener('click', () => {
-      const gj = JSON.stringify(serializeGeoJson(project), null, 2);
-      triggerDownload(`${slug}.geojson`, gj, 'application/geo+json');
+      triggerDownload(`${slug}.geojson`, JSON.stringify(serializeGeoJson(project), null, 2), 'application/geo+json');
       toast('Downloaded GeoJSON');
     });
 
     container.querySelector('#exp-json')?.addEventListener('click', () => {
-      const bundle = store.exportProjectBundle(project.id);
-      triggerDownload(`${slug}-backup.json`, JSON.stringify(bundle, null, 2), 'application/json');
+      triggerDownload(`${slug}-backup.json`, JSON.stringify(store.exportProjectBundle(project.id), null, 2), 'application/json');
       toast('Downloaded project backup JSON');
     });
 
@@ -330,7 +573,7 @@ export function renderImportExport(container, { store, openViewer, toast }) {
 
     container.querySelector('#ie-reset-btn')?.addEventListener('click', () => {
       store.resetDemoData();
-      csvText = '';
+      pasteText = '';
       preview = null;
       toast('Demo data restored');
       draw();

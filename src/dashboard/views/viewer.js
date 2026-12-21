@@ -4,8 +4,16 @@ import {
   computeDistance3D,
   escapeHtml,
   formatBearing,
-  formatNumber
+  formatNumber,
+  parseGeoJson
 } from '../geo.js';
+import {
+  CAD_ACCEPT_ATTR,
+  computeEntityBounds,
+  expandPolylineVertices,
+  parseCadOrSurveyFile
+} from '../cadFormats.js';
+import { parseDwgFile } from '../dwgBridge.js';
 
 const LAYER_COLORS = {
   Control: '#DC2626',
@@ -15,22 +23,54 @@ const LAYER_COLORS = {
   Topo: '#D97706'
 };
 
-export function renderViewer(container, { store, focusPointNumber = null, navigate }) {
+function pointToSegmentDist(px, py, x1, y1, x2, y2) {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq < 1e-6) return Math.hypot(px - x1, py - y1);
+  let t = ((px - x1) * dx + (py - y1) * dy) / lenSq;
+  t = Math.max(0, Math.min(1, t));
+  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+}
+
+function entityLength(ent) {
+  if (!ent) return 0;
+  if (ent.type === 'LINE') return Math.hypot(ent.x2 - ent.x1, ent.y2 - ent.y1);
+  if (ent.type === 'POLYLINE') {
+    const pts = expandPolylineVertices(ent.vertices || [], ent.closed, 12);
+    let len = 0;
+    for (let i = 0; i < pts.length - 1; i++) len += Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
+    if (ent.closed && pts.length >= 3) len += Math.hypot(pts[0].x - pts[pts.length - 1].x, pts[0].y - pts[pts.length - 1].y);
+    return len;
+  }
+  if (ent.type === 'CIRCLE') return 2 * Math.PI * Math.abs(ent.radius || 0);
+  if (ent.type === 'ARC') {
+    let sweep = (ent.endAngle ?? 0) - (ent.startAngle ?? 0);
+    if (sweep < 0) sweep += 360;
+    return (Math.abs(sweep) * Math.PI / 180) * Math.abs(ent.radius || 0);
+  }
+  return 0;
+}
+
+export function renderViewer(container, { store, focusPointNumber = null, navigate, toast = () => {} }) {
   const layers = {
     grid: true,
+    cad: true,
+    tin: true,
     linework: true,
     points: true,
     labels: true
   };
 
   let measureMode = false;
-  let measurePts = []; // [ptNumber1, ptNumber2]
+  let measurePts = []; // [{ label, northing, easting, elevation }]
   let selectedPtNum = focusPointNumber !== null ? Number(focusPointNumber) : null;
+  let selectedEntityId = null;
+  let loadingMsg = '';
 
-  // Camera state: screenX = width/2 + (easting - centerE) * scale
   let centerE = 5100;
   let centerN = 5100;
-  let scale = 2.0; // pixels per survey unit (ft)
+  let scale = 2.0;
   let canvasWidth = 600;
   let canvasHeight = 420;
   let hasFitted = false;
@@ -39,6 +79,8 @@ export function renderViewer(container, { store, focusPointNumber = null, naviga
     <div class="viewer-layout">
       <div class="viewer-toolbar panel">
         <div class="viewer-tools-group">
+          <button type="button" class="btn btn-sm btn-primary" id="vw-open-btn" title="Open DWG, DXF, LandXML, FBK, SCR, TXT, CSV, GeoJSON">📂 Open File</button>
+          <input id="vw-file-input" type="file" accept="${CAD_ACCEPT_ATTR}" hidden />
           <button type="button" class="btn btn-sm btn-secondary" id="vw-zoom-in" title="Zoom in">＋</button>
           <button type="button" class="btn btn-sm btn-secondary" id="vw-zoom-out" title="Zoom out">－</button>
           <button type="button" class="btn btn-sm btn-secondary" id="vw-fit">Fit</button>
@@ -46,16 +88,22 @@ export function renderViewer(container, { store, focusPointNumber = null, naviga
         </div>
         <div class="viewer-layers">
           <label class="toggle-chip"><input type="checkbox" data-layer="grid" checked /> Grid</label>
+          <label class="toggle-chip"><input type="checkbox" data-layer="cad" checked /> CAD</label>
+          <label class="toggle-chip"><input type="checkbox" data-layer="tin" checked /> TIN</label>
           <label class="toggle-chip"><input type="checkbox" data-layer="linework" checked /> Linework</label>
           <label class="toggle-chip"><input type="checkbox" data-layer="points" checked /> Points</label>
           <label class="toggle-chip"><input type="checkbox" data-layer="labels" checked /> Labels</label>
         </div>
       </div>
 
+      <div id="vw-cad-bar" class="cad-bar panel hidden"></div>
+
       <div class="viewer-stage panel" id="vw-stage">
         <canvas id="vw-canvas" class="viewer-canvas"></canvas>
+        <div class="viewer-drop-overlay" id="vw-drop-overlay">Drop .DWG, .DXF, LandXML, .FBK, .SCR, .TXT, or .CSV to view</div>
+        <div class="viewer-loading hidden" id="vw-loading"></div>
         <div class="viewer-hud" id="vw-hud">
-          <span>Drag to pan • Scroll to zoom • Tap point to inspect</span>
+          <span>Drag to pan • Scroll to zoom • Tap point/CAD to inspect</span>
         </div>
         <div class="viewer-north" aria-hidden="true">N ▲</div>
       </div>
@@ -68,10 +116,32 @@ export function renderViewer(container, { store, focusPointNumber = null, naviga
   const canvas = container.querySelector('#vw-canvas');
   const ctx = canvas.getContext('2d');
   const inspector = container.querySelector('#vw-inspector');
+  const cadBar = container.querySelector('#vw-cad-bar');
   const hud = container.querySelector('#vw-hud');
+  const loadingEl = container.querySelector('#vw-loading');
+  const fileInput = container.querySelector('#vw-file-input');
 
   function getProject() {
     return store.getActiveProject();
+  }
+
+  function getVisibleLayerSet(project) {
+    const set = new Set();
+    for (const l of project?.cadLayers || []) {
+      if (l.visible !== false) set.add(l.name);
+    }
+    return set;
+  }
+
+  function setLoading(msg) {
+    loadingMsg = msg;
+    if (!loadingEl) return;
+    if (msg) {
+      loadingEl.innerHTML = `<span class="spinner"></span> ${escapeHtml(msg)}`;
+      loadingEl.classList.remove('hidden');
+    } else {
+      loadingEl.classList.add('hidden');
+    }
   }
 
   function worldToScreen(e, n) {
@@ -91,13 +161,10 @@ export function renderViewer(container, { store, focusPointNumber = null, naviga
   function fitToExtents() {
     const project = getProject();
     const pts = project?.points || [];
-    if (pts.length === 0) {
-      centerE = 5000;
-      centerN = 5000;
-      scale = 2;
-      render();
-      return;
-    }
+    const visibleLayers = getVisibleLayerSet(project);
+    const cadEnts = (project?.cadEntities || []).filter(
+      (e) => !project?.cadLayers?.length || visibleLayers.has(e.layer)
+    );
 
     let minE = Infinity, maxE = -Infinity, minN = Infinity, maxN = -Infinity;
     for (const p of pts) {
@@ -107,12 +174,28 @@ export function renderViewer(container, { store, focusPointNumber = null, naviga
       maxN = Math.max(maxN, Number(p.northing));
     }
 
+    const cadBounds = computeEntityBounds(cadEnts);
+    if (cadBounds) {
+      minE = Math.min(minE, cadBounds.minE);
+      maxE = Math.max(maxE, cadBounds.maxE);
+      minN = Math.min(minN, cadBounds.minN);
+      maxN = Math.max(maxN, cadBounds.maxN);
+    }
+
+    if (!Number.isFinite(minE)) {
+      centerE = 5000;
+      centerN = 5000;
+      scale = 2;
+      render();
+      return;
+    }
+
     centerE = (minE + maxE) / 2;
     centerN = (minN + maxN) / 2;
     const spanE = Math.max(maxE - minE, 20);
     const spanN = Math.max(maxN - minN, 20);
-    const padX = Math.max(canvasWidth * 0.16, 48);
-    const padY = Math.max(canvasHeight * 0.16, 48);
+    const padX = Math.max(canvasWidth * 0.14, 48);
+    const padY = Math.max(canvasHeight * 0.14, 48);
     const sx = Math.max(canvasWidth - padX * 2, 60) / spanE;
     const sy = Math.max(canvasHeight - padY * 2, 60) / spanN;
     scale = Math.min(sx, sy);
@@ -125,6 +208,7 @@ export function renderViewer(container, { store, focusPointNumber = null, naviga
     const pt = project?.points?.find((p) => Number(p.number) === Number(ptNum));
     if (!pt) return;
     selectedPtNum = Number(pt.number);
+    selectedEntityId = null;
     centerE = Number(pt.easting);
     centerN = Number(pt.northing);
     if (scale < 2.2) scale = 2.6;
@@ -140,49 +224,161 @@ export function renderViewer(container, { store, focusPointNumber = null, naviga
     return 10 * pow;
   }
 
+  function drawCadBar() {
+    const project = getProject();
+    const cadLayers = project?.cadLayers || [];
+    const overlays = project?.cadOverlays || [];
+    if (cadLayers.length === 0 && overlays.length === 0) {
+      cadBar.classList.add('hidden');
+      cadBar.innerHTML = '';
+      return;
+    }
+
+    cadBar.classList.remove('hidden');
+    const thumbs = overlays.filter((o) => o.thumbnailDataUrl);
+
+    cadBar.innerHTML = `
+      <div class="cad-bar-row">
+        <span class="cad-bar-title">CAD Layers (${cadLayers.length})</span>
+        <div class="cad-layer-chips">
+          ${cadLayers
+            .map(
+              (l) => `
+            <button type="button" class="cad-layer-chip ${l.visible !== false ? 'is-on' : 'is-off'}" data-toggle-cad-layer="${escapeHtml(l.name)}">
+              <i class="legend-dot" style="background:${escapeHtml(l.color || '#4E3BC9')}"></i>
+              <span>${escapeHtml(l.name)}</span>
+            </button>
+          `
+            )
+            .join('')}
+        </div>
+        ${overlays.length > 0
+          ? `<button type="button" class="btn btn-sm btn-danger" id="vw-clear-cad">Clear CAD</button>`
+          : ''}
+      </div>
+      ${overlays.length > 0
+        ? `<div class="cad-overlays-row">
+            ${overlays
+              .map(
+                (o) => `
+              <span class="chip">
+                ${escapeHtml(o.filename)} (${escapeHtml(o.entityCount)} ent, ${escapeHtml(o.pointCount)} pts)
+                <button type="button" class="chip-x" data-rm-overlay="${escapeHtml(o.id)}" title="Remove overlay">×</button>
+              </span>
+            `
+              )
+              .join('')}
+          </div>`
+        : ''}
+      ${thumbs.length > 0 && (project.cadEntities || []).length === 0
+        ? `<div class="dwg-thumb-box">
+            ${thumbs
+              .map(
+                (o) => `
+              <div>
+                <div class="muted-small"><strong>${escapeHtml(o.filename)}</strong> — Embedded DWG Thumbnail (${escapeHtml(o.version)})</div>
+                <img src="${o.thumbnailDataUrl}" alt="DWG Preview Thumbnail" class="dwg-thumb-img" />
+              </div>
+            `
+              )
+              .join('')}
+          </div>`
+        : ''}
+    `;
+
+    cadBar.querySelectorAll('[data-toggle-cad-layer]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        store.toggleCadLayer(btn.getAttribute('data-toggle-cad-layer'));
+        render();
+      });
+    });
+
+    cadBar.querySelectorAll('[data-rm-overlay]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        store.clearCadOverlay(btn.getAttribute('data-rm-overlay'));
+        toast('CAD overlay removed');
+        fitToExtents();
+      });
+    });
+
+    cadBar.querySelector('#vw-clear-cad')?.addEventListener('click', () => {
+      store.clearAllCadData();
+      selectedEntityId = null;
+      toast('All CAD layers & overlays cleared');
+      fitToExtents();
+    });
+  }
+
   function drawInspector() {
     const project = getProject();
     const pts = project?.points || [];
+    const cadEnts = project?.cadEntities || [];
 
     if (measureMode) {
       if (measurePts.length === 2) {
-        const p1 = pts.find((p) => Number(p.number) === measurePts[0]);
-        const p2 = pts.find((p) => Number(p.number) === measurePts[1]);
-        if (p1 && p2) {
-          const hd = computeDistance2D(p1, p2);
-          const sd = computeDistance3D(p1, p2);
-          const dz = Number(p2.elevation || 0) - Number(p1.elevation || 0);
-          const brg = formatBearing(computeAzimuthDeg(p1, p2));
-          inspector.innerHTML = `
-            <div class="inspector-grid">
-              <div><span class="ins-label">INVERSE</span><strong>Pt ${escapeHtml(p1.number)} → Pt ${escapeHtml(p2.number)}</strong></div>
-              <div><span class="ins-label">HORIZ DIST</span><strong class="mono">${formatNumber(hd, 3)} ft</strong></div>
-              <div><span class="ins-label">SLOPE DIST</span><strong class="mono">${formatNumber(sd, 3)} ft</strong></div>
-              <div><span class="ins-label">Δ ELEV</span><strong class="mono">${dz >= 0 ? '+' : ''}${formatNumber(dz, 3)} ft</strong></div>
-              <div><span class="ins-label">BEARING</span><strong class="mono">${escapeHtml(brg)}</strong></div>
-              <div><button type="button" class="btn btn-sm btn-secondary" id="vw-clear-measure">Clear</button></div>
-            </div>
-          `;
-          inspector.querySelector('#vw-clear-measure')?.addEventListener('click', () => {
-            measurePts = [];
-            render();
-          });
-          return;
-        }
+        const [p1, p2] = measurePts;
+        const hd = computeDistance2D(p1, p2);
+        const sd = computeDistance3D(p1, p2);
+        const dz = Number(p2.elevation || 0) - Number(p1.elevation || 0);
+        const brg = formatBearing(computeAzimuthDeg(p1, p2));
+        inspector.innerHTML = `
+          <div class="inspector-grid">
+            <div><span class="ins-label">INVERSE</span><strong>${escapeHtml(p1.label)} → ${escapeHtml(p2.label)}</strong></div>
+            <div><span class="ins-label">HORIZ DIST</span><strong class="mono">${formatNumber(hd, 3)} ft</strong></div>
+            <div><span class="ins-label">SLOPE DIST</span><strong class="mono">${formatNumber(sd, 3)} ft</strong></div>
+            <div><span class="ins-label">Δ ELEV</span><strong class="mono">${dz >= 0 ? '+' : ''}${formatNumber(dz, 3)} ft</strong></div>
+            <div><span class="ins-label">BEARING</span><strong class="mono">${escapeHtml(brg)}</strong></div>
+            <div><button type="button" class="btn btn-sm btn-secondary" id="vw-clear-measure">Clear</button></div>
+          </div>
+        `;
+        inspector.querySelector('#vw-clear-measure')?.addEventListener('click', () => {
+          measurePts = [];
+          render();
+        });
+        return;
       }
       inspector.innerHTML = `
         <div class="inspector-empty">
-          <strong>Measure Tool Active:</strong> Tap ${measurePts.length === 0 ? 'first' : 'second'} point on the plot${measurePts.length === 1 ? ` (From Pt ${escapeHtml(measurePts[0])})` : ''}.
+          <strong>Measure Tool Active:</strong> Tap ${measurePts.length === 0 ? 'first' : 'second'} survey point or CAD vertex${measurePts.length === 1 ? ` (From ${escapeHtml(measurePts[0].label)})` : ''}.
         </div>
       `;
       return;
+    }
+
+    if (selectedEntityId) {
+      const ent = cadEnts.find((e) => e.id === selectedEntityId);
+      if (ent) {
+        const len = entityLength(ent);
+        inspector.innerHTML = `
+          <div class="inspector-grid">
+            <div><span class="ins-label">CAD ENTITY</span><strong>${escapeHtml(ent.type)}</strong></div>
+            <div><span class="ins-label">LAYER</span><span class="chip">${escapeHtml(ent.layer || '0')}</span></div>
+            ${ent.type === 'CIRCLE' || ent.type === 'ARC'
+              ? `<div><span class="ins-label">RADIUS</span><strong class="mono">${formatNumber(ent.radius, 3)} ft</strong></div>`
+              : ''}
+            ${len > 0
+              ? `<div><span class="ins-label">LENGTH / PERIM</span><strong class="mono">${formatNumber(len, 2)} ft</strong></div>`
+              : ''}
+            ${ent.text
+              ? `<div><span class="ins-label">TEXT</span><strong>${escapeHtml(ent.text.slice(0, 48))}</strong></div>`
+              : ''}
+            ${ent.blockName
+              ? `<div><span class="ins-label">BLOCK</span><strong>${escapeHtml(ent.blockName)}</strong></div>`
+              : ''}
+            ${ent.label
+              ? `<div><span class="ins-label">SOURCE</span><strong>${escapeHtml(ent.label)}</strong></div>`
+              : ''}
+          </div>
+        `;
+        return;
+      }
     }
 
     const pt = pts.find((p) => Number(p.number) === Number(selectedPtNum));
     if (!pt) {
       inspector.innerHTML = `
         <div class="inspector-empty">
-          <span><strong>${escapeHtml(project?.name || 'Survey Plot')}</strong> — ${pts.length} points, ${(project?.linework || []).length} linework strings. Tap any point to inspect coordinates.</span>
+          <span><strong>${escapeHtml(project?.name || 'Survey Plot')}</strong> — ${pts.length} pts, ${(project?.linework || []).length} linework, ${cadEnts.length} CAD entities. Drop any .DWG/.DXF/LandXML/.TXT file onto the canvas.</span>
           <button type="button" class="btn btn-sm btn-secondary" id="vw-open-lp">Edit Points</button>
         </div>
       `;
@@ -206,6 +402,8 @@ export function renderViewer(container, { store, focusPointNumber = null, naviga
     const project = getProject();
     const pts = project?.points || [];
     const lws = project?.linework || [];
+    const cadEnts = project?.cadEntities || [];
+    const visibleLayers = getVisibleLayerSet(project);
     const byNum = new Map(pts.map((p) => [Number(p.number), p]));
 
     ctx.clearRect(0, 0, canvasWidth, canvasHeight);
@@ -248,7 +446,111 @@ export function renderViewer(container, { store, focusPointNumber = null, naviga
       }
     }
 
-    // Linework
+    // CAD Entities (TIN faces underneath, then vector entities)
+    const isLayerVisible = (lname) => !project?.cadLayers?.length || visibleLayers.has(lname);
+
+    if (layers.tin) {
+      for (const ent of cadEnts) {
+        if (ent.type !== '3DFACE' || !isLayerVisible(ent.layer)) continue;
+        const verts = ent.vertices || [];
+        if (verts.length < 3) continue;
+        const isSel = ent.id === selectedEntityId;
+        const color = isSel ? '#FF6B24' : (ent.color || '#16A34A');
+        ctx.save();
+        ctx.beginPath();
+        verts.forEach((v, idx) => {
+          const sp = worldToScreen(v.x, v.y);
+          if (idx === 0) ctx.moveTo(sp.x, sp.y);
+          else ctx.lineTo(sp.x, sp.y);
+        });
+        ctx.closePath();
+        ctx.fillStyle = `${color}22`;
+        ctx.fill();
+        ctx.strokeStyle = `${color}AA`;
+        ctx.lineWidth = isSel ? 2.4 : 1.0;
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    if (layers.cad) {
+      for (const ent of cadEnts) {
+        if (ent.type === '3DFACE' || !isLayerVisible(ent.layer)) continue;
+        const isSel = ent.id === selectedEntityId;
+        const color = isSel ? '#FF6B24' : (ent.color || '#4E3BC9');
+
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.fillStyle = color;
+        ctx.lineWidth = isSel ? 3.5 : 2.0;
+
+        if (ent.type === 'LINE') {
+          const s1 = worldToScreen(ent.x1, ent.y1);
+          const s2 = worldToScreen(ent.x2, ent.y2);
+          ctx.beginPath();
+          ctx.moveTo(s1.x, s1.y);
+          ctx.lineTo(s2.x, s2.y);
+          ctx.stroke();
+        } else if (ent.type === 'POLYLINE') {
+          const expanded = expandPolylineVertices(ent.vertices || [], ent.closed, 14);
+          if (expanded.length >= 2) {
+            ctx.beginPath();
+            expanded.forEach((v, i) => {
+              const sp = worldToScreen(v.x, v.y);
+              if (i === 0) ctx.moveTo(sp.x, sp.y);
+              else ctx.lineTo(sp.x, sp.y);
+            });
+            if (ent.closed) {
+              ctx.closePath();
+              ctx.fillStyle = `${color}16`;
+              ctx.fill();
+            }
+            ctx.stroke();
+          }
+        } else if (ent.type === 'CIRCLE') {
+          const sp = worldToScreen(ent.cx, ent.cy);
+          const rPx = Math.max(1, Math.abs(ent.radius || 0) * scale);
+          ctx.beginPath();
+          ctx.arc(sp.x, sp.y, rPx, 0, Math.PI * 2);
+          ctx.stroke();
+        } else if (ent.type === 'ARC') {
+          // AutoCAD angles are CCW from East (+X); Canvas Y points down so negate angles & draw anticlockwise=true
+          const sp = worldToScreen(ent.cx, ent.cy);
+          const rPx = Math.max(1, Math.abs(ent.radius || 0) * scale);
+          const a1 = -((ent.startAngle || 0) * Math.PI) / 180;
+          const a2 = -((ent.endAngle || 180) * Math.PI) / 180;
+          ctx.beginPath();
+          ctx.arc(sp.x, sp.y, rPx, a1, a2, true);
+          ctx.stroke();
+        } else if (ent.type === 'TEXT' && layers.labels) {
+          const sp = worldToScreen(ent.x, ent.y);
+          const pxSize = Math.max(10, Math.min(22, (ent.height || 2.5) * scale * 0.9));
+          ctx.translate(sp.x, sp.y);
+          if (ent.rotation) ctx.rotate((-ent.rotation * Math.PI) / 180);
+          ctx.font = `700 ${pxSize.toFixed(1)}px system-ui, -apple-system, sans-serif`;
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'middle';
+          ctx.fillStyle = isSel ? '#FF6B24' : '#181615';
+          ctx.fillText(ent.text || '', 0, 0);
+        } else if (ent.type === 'INSERT') {
+          const sp = worldToScreen(ent.x, ent.y);
+          ctx.strokeRect(sp.x - 5, sp.y - 5, 10, 10);
+          ctx.beginPath();
+          ctx.moveTo(sp.x - 7, sp.y);
+          ctx.lineTo(sp.x + 7, sp.y);
+          ctx.moveTo(sp.x, sp.y - 7);
+          ctx.lineTo(sp.x, sp.y + 7);
+          ctx.stroke();
+          if (layers.labels && ent.blockName) {
+            ctx.font = '700 9.5px ui-monospace, monospace';
+            ctx.fillText(ent.blockName, sp.x + 8, sp.y + 3);
+          }
+        }
+        ctx.restore();
+      }
+    }
+
+    // Project Linework
     if (layers.linework) {
       for (const lw of lws) {
         const resolved = (lw.pointNumbers || []).map((num) => byNum.get(Number(num))).filter(Boolean);
@@ -279,42 +581,39 @@ export function renderViewer(container, { store, focusPointNumber = null, naviga
 
     // Measure rubber line
     if (measurePts.length === 2) {
-      const p1 = byNum.get(measurePts[0]);
-      const p2 = byNum.get(measurePts[1]);
-      if (p1 && p2) {
-        const s1 = worldToScreen(p1.easting, p1.northing);
-        const s2 = worldToScreen(p2.easting, p2.northing);
-        ctx.save();
-        ctx.strokeStyle = '#FF6B24';
-        ctx.lineWidth = 3;
-        ctx.setLineDash([8, 4]);
-        ctx.beginPath();
-        ctx.moveTo(s1.x, s1.y);
-        ctx.lineTo(s2.x, s2.y);
-        ctx.stroke();
+      const [p1, p2] = measurePts;
+      const s1 = worldToScreen(p1.easting, p1.northing);
+      const s2 = worldToScreen(p2.easting, p2.northing);
+      ctx.save();
+      ctx.strokeStyle = '#FF6B24';
+      ctx.lineWidth = 3;
+      ctx.setLineDash([8, 4]);
+      ctx.beginPath();
+      ctx.moveTo(s1.x, s1.y);
+      ctx.lineTo(s2.x, s2.y);
+      ctx.stroke();
 
-        const mx = (s1.x + s2.x) / 2;
-        const my = (s1.y + s2.y) / 2;
-        const label = `${formatNumber(computeDistance2D(p1, p2), 2)} ft`;
-        ctx.font = '800 11px system-ui, sans-serif';
-        const tw = ctx.measureText(label).width;
-        ctx.fillStyle = '#181615';
-        ctx.fillRect(mx - tw / 2 - 6, my - 11, tw + 12, 20);
-        ctx.fillStyle = '#FFF8EB';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(label, mx, my - 1);
-        ctx.restore();
-      }
+      const mx = (s1.x + s2.x) / 2;
+      const my = (s1.y + s2.y) / 2;
+      const label = `${formatNumber(computeDistance2D(p1, p2), 2)} ft`;
+      ctx.font = '800 11px system-ui, sans-serif';
+      const tw = ctx.measureText(label).width;
+      ctx.fillStyle = '#181615';
+      ctx.fillRect(mx - tw / 2 - 6, my - 11, tw + 12, 20);
+      ctx.fillStyle = '#FFF8EB';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, mx, my - 1);
+      ctx.restore();
     }
 
-    // Points & labels
+    // Survey Points & Labels
     if (layers.points) {
       for (const p of pts) {
         const sp = worldToScreen(p.easting, p.northing);
         const color = LAYER_COLORS[p.layer] || '#4E3BC9';
         const isSelected = Number(p.number) === Number(selectedPtNum);
-        const isMeasured = measurePts.includes(Number(p.number));
+        const isMeasured = measurePts.some((m) => m.label === `Pt ${p.number}`);
 
         if (isSelected || isMeasured) {
           ctx.beginPath();
@@ -361,6 +660,7 @@ export function renderViewer(container, { store, focusPointNumber = null, naviga
       }
     }
 
+    drawCadBar();
     drawInspector();
   }
 
@@ -400,6 +700,156 @@ export function renderViewer(container, { store, focusPointNumber = null, naviga
     }
     return best;
   }
+
+  function findNearestCadVertex(sx, sy, maxRadius = 18) {
+    const project = getProject();
+    const visibleLayers = getVisibleLayerSet(project);
+    let best = null;
+    let bestDist = maxRadius;
+
+    const test = (x, y, z, label) => {
+      const sp = worldToScreen(x, y);
+      const d = Math.hypot(sp.x - sx, sp.y - sy);
+      if (d <= bestDist) {
+        bestDist = d;
+        best = { label, easting: x, northing: y, elevation: z || 0 };
+      }
+    };
+
+    for (const ent of project?.cadEntities || []) {
+      if (project?.cadLayers?.length && !visibleLayers.has(ent.layer)) continue;
+      if (ent.type === 'LINE') {
+        test(ent.x1, ent.y1, ent.z1, 'Line Start');
+        test(ent.x2, ent.y2, ent.z2, 'Line End');
+      } else if (ent.type === 'POLYLINE' || ent.type === '3DFACE') {
+        (ent.vertices || []).forEach((v, i) => test(v.x, v.y, v.z, `${ent.type} V${i + 1}`));
+      } else if (ent.type === 'CIRCLE' || ent.type === 'ARC') {
+        test(ent.cx, ent.cy, ent.cz, `${ent.type} Center`);
+      } else if (ent.type === 'INSERT') {
+        test(ent.x, ent.y, ent.z, ent.blockName || 'Block');
+      }
+    }
+    return best;
+  }
+
+  function findNearestCadEntity(sx, sy, maxRadius = 12) {
+    const project = getProject();
+    const visibleLayers = getVisibleLayerSet(project);
+    let best = null;
+    let bestDist = maxRadius;
+
+    for (const ent of project?.cadEntities || []) {
+      if (project?.cadLayers?.length && !visibleLayers.has(ent.layer)) continue;
+      if (ent.type === 'LINE') {
+        const s1 = worldToScreen(ent.x1, ent.y1);
+        const s2 = worldToScreen(ent.x2, ent.y2);
+        const d = pointToSegmentDist(sx, sy, s1.x, s1.y, s2.x, s2.y);
+        if (d < bestDist) { bestDist = d; best = ent; }
+      } else if (ent.type === 'POLYLINE') {
+        const pts = expandPolylineVertices(ent.vertices || [], ent.closed, 10);
+        const count = ent.closed ? pts.length : pts.length - 1;
+        for (let i = 0; i < count; i++) {
+          const s1 = worldToScreen(pts[i].x, pts[i].y);
+          const s2 = worldToScreen(pts[(i + 1) % pts.length].x, pts[(i + 1) % pts.length].y);
+          const d = pointToSegmentDist(sx, sy, s1.x, s1.y, s2.x, s2.y);
+          if (d < bestDist) { bestDist = d; best = ent; }
+        }
+      } else if (ent.type === 'CIRCLE' || ent.type === 'ARC') {
+        const sp = worldToScreen(ent.cx, ent.cy);
+        const rPx = Math.abs(ent.radius || 0) * scale;
+        const d = Math.abs(Math.hypot(sx - sp.x, sy - sp.y) - rPx);
+        if (d < bestDist) { bestDist = d; best = ent; }
+      } else if (ent.type === 'TEXT' || ent.type === 'INSERT') {
+        const sp = worldToScreen(ent.x, ent.y);
+        const d = Math.hypot(sx - sp.x, sy - sp.y);
+        if (d < bestDist + 10) { bestDist = d; best = ent; }
+      }
+    }
+    return best;
+  }
+
+  async function loadFileIntoViewer(file) {
+    if (!file) return;
+    const lower = file.name.toLowerCase();
+    try {
+      setLoading(`Loading ${file.name}…`);
+      let result;
+
+      if (lower.endsWith('.dwg')) {
+        const buf = await file.arrayBuffer();
+        result = await parseDwgFile(buf, file.name);
+      } else {
+        const text = await file.text();
+        if (lower.endsWith('.json') || lower.endsWith('.geojson')) {
+          const parsed = JSON.parse(text);
+          if (parsed.format === 'fieldops-project-bundle' && parsed.project) {
+            store.importProjectBundle(parsed);
+            toast(`Opened project backup: ${file.name}`);
+            setLoading('');
+            fitToExtents();
+            return;
+          }
+          const gj = parseGeoJson(text);
+          result = {
+            points: gj.points,
+            linework: gj.linework,
+            cadEntities: [],
+            cadLayers: [],
+            metadata: { format: 'GeoJSON', version: '', units: '' },
+            errors: gj.errors
+          };
+        } else {
+          result = parseCadOrSurveyFile({ name: file.name, text });
+        }
+      }
+
+      const res = store.bulkImportData({
+        points: result.points || [],
+        linework: result.linework || [],
+        cadEntities: result.cadEntities || [],
+        cadLayers: result.cadLayers || [],
+        cadOverlay: {
+          filename: file.name,
+          format: result.metadata?.format || 'CAD',
+          version: result.metadata?.version || '',
+          units: result.metadata?.units || '',
+          thumbnailDataUrl: result.thumbnailDataUrl || null
+        }
+      });
+
+      toast(
+        `Loaded ${file.name}: ${res.addedPoints + res.updatedPoints} pts, ${res.addedEntities} CAD ent`
+      );
+      if (result.errors?.length) {
+        toast(result.errors[0]);
+      }
+      fitToExtents();
+    } catch (err) {
+      toast(`Failed to open ${file.name}: ${err.message}`);
+    } finally {
+      setLoading('');
+    }
+  }
+
+  // Open file & drag-and-drop onto Viewer stage
+  container.querySelector('#vw-open-btn')?.addEventListener('click', () => fileInput?.click());
+  fileInput?.addEventListener('change', (e) => {
+    const f = e.target.files?.[0];
+    if (f) loadFileIntoViewer(f);
+    e.target.value = '';
+  });
+
+  stage.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    stage.classList.add('dragover');
+  });
+  stage.addEventListener('dragleave', () => stage.classList.remove('dragover'));
+  stage.addEventListener('drop', (e) => {
+    e.preventDefault();
+    stage.classList.remove('dragover');
+    const f = e.dataTransfer?.files?.[0];
+    if (f) loadFileIntoViewer(f);
+  });
 
   // Pointer Events (smooth mouse + touch drag vs tap)
   let dragging = false;
@@ -442,20 +892,28 @@ export function renderViewer(container, { store, focusPointNumber = null, naviga
       const rect = canvas.getBoundingClientRect();
       const sx = e.clientX - rect.left;
       const sy = e.clientY - rect.top;
-      const hit = findNearestPoint(sx, sy);
-      if (hit) {
-        if (measureMode) {
-          const num = Number(hit.number);
-          if (measurePts.length >= 2) {
-            measurePts = [num];
-          } else if (!measurePts.includes(num)) {
-            measurePts = [...measurePts, num];
-          }
-        } else {
-          selectedPtNum = Number(hit.number);
+      const hitPt = findNearestPoint(sx, sy);
+
+      if (measureMode) {
+        let pick = hitPt
+          ? { label: `Pt ${hitPt.number}`, easting: hitPt.easting, northing: hitPt.northing, elevation: hitPt.elevation || 0 }
+          : findNearestCadVertex(sx, sy);
+        if (pick) {
+          if (measurePts.length >= 2) measurePts = [pick];
+          else measurePts = [...measurePts, pick];
         }
-      } else if (!measureMode) {
-        selectedPtNum = null;
+      } else if (hitPt) {
+        selectedPtNum = Number(hitPt.number);
+        selectedEntityId = null;
+      } else {
+        const hitEnt = findNearestCadEntity(sx, sy);
+        if (hitEnt) {
+          selectedEntityId = hitEnt.id;
+          selectedPtNum = null;
+        } else {
+          selectedPtNum = null;
+          selectedEntityId = null;
+        }
       }
       render();
     }
@@ -468,19 +926,19 @@ export function renderViewer(container, { store, focusPointNumber = null, naviga
     const sy = e.clientY - rect.top;
     const before = screenToWorld(sx, sy);
     const factor = e.deltaY < 0 ? 1.18 : 1 / 1.18;
-    scale = Math.min(Math.max(scale * factor, 0.2), 40);
+    scale = Math.min(Math.max(scale * factor, 0.05), 60);
     centerE = before.e - (sx - canvasWidth / 2) / scale;
     centerN = before.n + (sy - canvasHeight / 2) / scale;
     render();
   }, { passive: false });
 
-  // Controls
+  // Toolbar controls
   container.querySelector('#vw-zoom-in')?.addEventListener('click', () => {
-    scale = Math.min(scale * 1.3, 40);
+    scale = Math.min(scale * 1.3, 60);
     render();
   });
   container.querySelector('#vw-zoom-out')?.addEventListener('click', () => {
-    scale = Math.max(scale / 1.3, 0.2);
+    scale = Math.max(scale / 1.3, 0.05);
     render();
   });
   container.querySelector('#vw-fit')?.addEventListener('click', fitToExtents);
@@ -501,7 +959,6 @@ export function renderViewer(container, { store, focusPointNumber = null, naviga
     });
   });
 
-  // Safe sizing after tab switch
   const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => resizeCanvas()) : null;
   if (ro) ro.observe(stage);
   requestAnimationFrame(() => resizeCanvas());
