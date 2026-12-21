@@ -84,8 +84,8 @@ export function renderMessenger(container, { store, openViewer, toast }) {
     const canConfirmDraft = isValidAvatarForRole(draftRole, draftAvatar);
     const rolePrompt =
       draftRole === AVATAR_ROLES.CAD
-        ? 'CAD team — pick a minimal line art plant avatar.'
-        : 'Field crew — pick a minimal line art animal avatar.';
+        ? `CAD team — pick from ${draftOptions.length} minimal line art plant avatars.`
+        : `Field crew — pick from ${draftOptions.length} minimal line art animal avatars.`;
 
     container.innerHTML = `
       <div class="messenger-shell panel">
@@ -172,7 +172,7 @@ export function renderMessenger(container, { store, openViewer, toast }) {
                     class="avatar-role-btn ${draftRole === AVATAR_ROLES.FIELD ? 'active' : ''}"
                     data-avatar-role="${AVATAR_ROLES.FIELD}"
                   >
-                    Field <span>Animals</span>
+                    Field <span>${getAvatarsForRole(AVATAR_ROLES.FIELD).length} Animals</span>
                   </button>
                   <button
                     type="button"
@@ -181,7 +181,7 @@ export function renderMessenger(container, { store, openViewer, toast }) {
                     class="avatar-role-btn ${draftRole === AVATAR_ROLES.CAD ? 'active' : ''}"
                     data-avatar-role="${AVATAR_ROLES.CAD}"
                   >
-                    CAD <span>Plants</span>
+                    CAD <span>${getAvatarsForRole(AVATAR_ROLES.CAD).length} Plants</span>
                   </button>
                 </div>
 
