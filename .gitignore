@@ -12,3 +12,8 @@ DerivedData/
 .cache/
 .DS_Store
 *.log
+www/
+desktop/dist/
+desktop/node_modules/
+ios/
+android/

@@ -2,12 +2,14 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>JSI FieldOps — Johnstons Surveying Inc</title>
   <meta name="theme-color" content="#4E3BC9" />
   <meta name="application-name" content="JSI FieldOps" />
+  <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-title" content="JSI FieldOps" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta property="og:title" content="JSI FieldOps — Johnstons Surveying Inc" />
   <meta property="og:image" content="./assets/jsi-logo.jpg" />
   <link rel="manifest" href="./manifest.webmanifest" />
@@ -60,5 +62,15 @@
   <div id="toast-container" class="toast-container" aria-live="status"></div>
 
   <script type="module" src="./src/dashboard/main.js"></script>
+  <script>
+    if (
+      'serviceWorker' in navigator &&
+      (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')
+    ) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js').catch(() => {});
+      });
+    }
+  </script>
 </body>
 </html>

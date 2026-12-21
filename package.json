@@ -4,7 +4,10 @@
   "description": "Responsive Field Surveying & Geospatial Dashboard with Field Notes, Projects, Messenger, Import/Export, 2D CAD Viewer, and Linework/Points.",
   "type": "module",
   "scripts": {
-    "test": "node --test tests/*.test.mjs"
+    "test": "node --test tests/*.test.mjs",
+    "build:web": "node scripts/build-web.mjs",
+    "desktop:dev": "node scripts/build-web.mjs && npm --prefix desktop start",
+    "desktop:build": "node scripts/build-web.mjs && npm --prefix desktop run build"
   },
   "engines": {
     "node": ">=20.0.0"

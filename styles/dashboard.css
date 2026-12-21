@@ -2974,3 +2974,37 @@ textarea {
     display: none !important;
   }
 }
+
+/* =========================================================
+ * iOS Safe-Area Insets & Standalone / Desktop Polish
+ * ========================================================= */
+.nav-rail {
+  padding-top: max(18px, env(safe-area-inset-top));
+  padding-bottom: max(28px, env(safe-area-inset-bottom));
+  padding-left: max(16px, env(safe-area-inset-left));
+  padding-right: max(16px, env(safe-area-inset-right));
+}
+
+.workspace-header {
+  padding-top: max(14px, env(safe-area-inset-top));
+  padding-left: max(20px, env(safe-area-inset-left));
+  padding-right: max(20px, env(safe-area-inset-right));
+}
+
+.workspace-body {
+  padding-bottom: max(24px, env(safe-area-inset-bottom));
+  padding-left: max(20px, env(safe-area-inset-left));
+  padding-right: max(20px, env(safe-area-inset-right));
+}
+
+.toast-container {
+  bottom: max(18px, env(safe-area-inset-bottom));
+}
+
+/* Smooth momentum scrolling & tap polish on iOS */
+.workspace,
+.nav-rail,
+.fb-table-wrap,
+.sk-walls-list {
+  -webkit-overflow-scrolling: touch;
+}
