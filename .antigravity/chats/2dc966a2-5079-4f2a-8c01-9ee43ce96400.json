@@ -484,6 +484,18 @@
       "created_at": "2026-12-21T21:16:50.466Z",
       "sender": "ios",
       "is_cancelled": false
+    },
+    {
+      "id": "74ab6e5d-bffc-4870-81b4-6c25744a5cdb",
+      "role": "agent",
+      "content": "The assistant is now renamed **Terminus** and runs **100% offline** with all external Ditfa cloud tabs, API calls, iframes, and webviews removed.\n\n### What Changed\n- **New Offline Assistant View** ([src/dashboard/views/terminus.js](https://github.com/Brainus-tentacles/my-project-2/blob/main/src/dashboard/views/terminus.js)):\n  - Single, clean **100% OFFLINE • TERMINUS** workspace — no sign-in, no API key, no external servers.\n  - Keeps the **2-tap Inverse Calculator**, quick survey chips (*Metes & Bounds*, *Traverse & Closure QA*, *Area & Perimeter*, *Setbacks & Staking*, *Field Book Summary*, *Elevations & Grade*, *Control Points*, *Commands / Help*), **Copy Project Data**, **Export CAD** (`.CSV`, `.DXF`, `.GeoJSON`), **Expand**, **Clear Chat**, and 1-click **Copy / Save to Field Notes / Share to Messenger** on every reply.\n- **Renamed & Self-Contained Engine** ([src/dashboard/surveyHelper.js](https://github.com/Brainus-tentacles/my-project-2/blob/main/src/dashboard/surveyHelper.js)):\n  - Updated branding to **Terminus** and moved `buildProjectContextSummary` and `renderMarkdownSafe` directly into `surveyHelper.js`.\n- **Removed External Ditfa Cloud Code & Permissions**:\n  - Deleted `src/dashboard/ditfa.js`, `src/dashboard/views/ditfaAi.js`, and `tests/ditfa.test.mjs`.\n  - Cleared `ditfa.com` default URLs from [src/dashboard/store.js](https://github.com/Brainus-tentacles/my-project-2/blob/main/src/dashboard/store.js) and removed `ditfa.com` from `server.allowNavigation` in [capacitor.config.json](https://github.com/Brainus-tentacles/my-project-2/blob/main/capacitor.config.json), [android-app/capacitor.config.json](https://github.com/Brainus-tentacles/my-project-2/blob/main/android-app/capacitor.config.json), and [ios-app/capacitor.config.json](https://github.com/Brainus-tentacles/my-project-2/blob/main/ios-app/capacitor.config.json).\n  - Removed `<webview>` embedding and Ditfa OAuth popups from [desktop/main.cjs](https://github.com/Brainus-tentacles/my-project-2/blob/main/desktop/main.cjs) and [desktop/preload.cjs](https://github.com/Brainus-tentacles/my-project-2/blob/main/desktop/preload.cjs) (`supportsWebview: false`).\n- **Updated Floating Launcher & Routing** ([index.html](https://github.com/Brainus-tentacles/my-project-2/blob/main/index.html), [src/dashboard/main.js](https://github.com/Brainus-tentacles/my-project-2/blob/main/src/dashboard/main.js), [sw.js](https://github.com/Brainus-tentacles/my-project-2/blob/main/sw.js), [BUILD.md](https://github.com/Brainus-tentacles/my-project-2/blob/main/BUILD.md)):\n  - Bottom-right floating button now reads **✦ TERMINUS** (still kept off the main dashboard card & Overview banner).\n  - Bumped offline Service Worker cache to `jsi-fieldops-v12`.\n\n### Verification\n- `npm test`: **40/40 passing** (updated [tests/surveyHelper.test.mjs](https://github.com/Brainus-tentacles/my-project-2/blob/main/tests/surveyHelper.test.mjs)).\n- `npm run build:all`: rebuilt `www/`, `dist/desktop`, `dist/android`, and `dist/ios`.\n- Verified **0** external `ditfa.com` references remain across app source and platform configs.\n\nPreview the updated app here: https://antigravity.luch.dev/site/f7661516-3350-4c18-a296-739209d96769/d43034b2c447ab84ac26f9ab/",
+      "status": "completed",
+      "model": "gemini-helium-high",
+      "client_type": "gemini-bridge",
+      "parent_message_id": "acff9866-2919-4c13-aaa6-fe4860031b07",
+      "created_at": "2026-12-21T21:18:21.129Z",
+      "sender": "macOS",
+      "is_cancelled": false
     }
   ]
 }
