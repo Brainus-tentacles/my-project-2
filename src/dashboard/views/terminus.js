@@ -35,6 +35,192 @@ async function copyToClipboard(text) {
 }
 
 const TERMINUS_ICON_SRC = './assets/terminus-icon.jpg';
+const CHAIN_SWING_MIN_MS = 950;
+
+function getProcessingLabel(query) {
+  const q = String(query || '').trim();
+  if (/\b(inverse|dist(?:ance)?|bearing|azimuth|inv)\b/i.test(q)) return 'Computing inverse…';
+  if (/\b(metes|bounds|legal|deed)\b/i.test(q)) return 'Drafting metes & bounds…';
+  if (/\b(traverse|closure|courses?|qa|check|loop)\b/i.test(q)) return 'Checking traverse closure…';
+  if (/\b(area|acres?|sq\s*ft|perimeter|size|dimensions?)\b/i.test(q)) return 'Measuring area & perimeter…';
+  if (/\b(setbacks?|staking|stake|offsets?|envelope|buildable)\b/i.test(q)) return 'Calculating setbacks…';
+  if (/\b(summary|summarize|handoff|memo|field\s*book|notes|report|status)\b/i.test(q)) return 'Summarizing field book…';
+  if (/\b(elev\w*|grade|slope|relief|high|low|level|bench\w*)\b/i.test(q)) return 'Checking elevations…';
+  if (/\b(convert|to|in|as)\b.*\d|\d.*\b(ft|usft|ift|m|meters?|acres?|ha|sqft|chains?)\b/i.test(q)) return 'Converting units…';
+  if (/\b(pt|point|control|boundary|road|utility|topo|#\d+)\b/i.test(q)) return 'Looking up survey points…';
+  if (/\b(magnet|rw5|mxl|civil\s*3d|landxml|fbk|dwg|dxf)\b/i.test(q)) return 'Loading workflow guide…';
+  return 'Swinging the chain…';
+}
+
+function renderChainSwingAnimationHtml() {
+  const link = (cx, cy, rot = 0, w = 13, h = 7.5) => `
+    <g transform="translate(${cx} ${cy}) rotate(${rot})">
+      <rect x="${-w / 2}" y="${-h / 2}" width="${w}" height="${h}" rx="${h / 2}" fill="none" stroke="#07070c" stroke-width="4.4"/>
+      <rect x="${-w / 2}" y="${-h / 2}" width="${w}" height="${h}" rx="${h / 2}" fill="none" stroke="url(#term-chain-metal)" stroke-width="2.2"/>
+      <path d="M${-w / 4} ${-h / 2 + 0.5} H${w / 4}" stroke="#ffffff" stroke-width="0.9" stroke-linecap="round" opacity="0.8"/>
+    </g>
+  `;
+
+  return `
+    <div class="terminus-swing-stage" aria-hidden="true">
+      <svg class="terminus-swing-svg" viewBox="0 0 248 160" width="186" height="120" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <radialGradient id="term-aura" cx="46%" cy="46%" r="52%">
+            <stop offset="0%" stop-color="#facc15" stop-opacity="0.24"/>
+            <stop offset="55%" stop-color="#4e3bc9" stop-opacity="0.16"/>
+            <stop offset="100%" stop-color="#07070c" stop-opacity="0"/>
+          </radialGradient>
+          <linearGradient id="term-stone" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="#9ca3a8"/>
+            <stop offset="55%" stop-color="#6c7276"/>
+            <stop offset="100%" stop-color="#454a4e"/>
+          </linearGradient>
+          <linearGradient id="term-tunic" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="#3c4146"/>
+            <stop offset="100%" stop-color="#1d2023"/>
+          </linearGradient>
+          <linearGradient id="term-brass" x1="0%" y1="0%" x2="100%" y2="0%">
+            <stop offset="0%" stop-color="#fde68a"/>
+            <stop offset="48%" stop-color="#eab308"/>
+            <stop offset="100%" stop-color="#9a6700"/>
+          </linearGradient>
+          <linearGradient id="term-chain-metal" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="#f8fafc"/>
+            <stop offset="50%" stop-color="#94a3b8"/>
+            <stop offset="100%" stop-color="#475569"/>
+          </linearGradient>
+        </defs>
+
+        <rect width="248" height="160" rx="12" fill="#07070c"/>
+        <ellipse cx="116" cy="78" rx="96" ry="66" fill="url(#term-aura)"/>
+
+        <!-- Subtle sweeping kinetic trail arcs behind the swinging chain -->
+        <g class="t-swing-trails">
+          <ellipse cx="164" cy="70" rx="64" ry="44" transform="rotate(-14 164 70)" fill="none" stroke="#e2e8f0" stroke-width="2" stroke-dasharray="48 160" stroke-linecap="round" opacity="0.55" class="t-trail-arc t-trail-1"/>
+          <ellipse cx="164" cy="70" rx="56" ry="38" transform="rotate(-14 164 70)" fill="none" stroke="#facc15" stroke-width="1.6" stroke-dasharray="30 148" stroke-linecap="round" opacity="0.65" class="t-trail-arc t-trail-2"/>
+        </g>
+
+        <!-- Rock plinth -->
+        <g stroke="#050507" stroke-width="2" stroke-linejoin="round">
+          <path d="M32 135 L134 133 L123 149 L92 153 L50 148 Z" fill="#6b4423"/>
+          <path d="M32 135 L84 134 L72 146 L50 148 Z" fill="#8d5d33"/>
+          <path d="M84 134 L134 133 L123 149 L92 153 Z" fill="#523217"/>
+          <path d="M40 135 L126 133" stroke="#b9834b" stroke-width="1.5" opacity="0.7"/>
+        </g>
+
+        <!-- Grounded chain loop coiled at edge of plinth -->
+        <g opacity="0.9">
+          ${link(43, 134, 14, 11, 6.2)}
+          ${link(52, 136, -8, 11, 6.2)}
+          ${link(37, 142, 76, 10, 6)}
+          ${link(122, 135, -18, 10, 6)}
+        </g>
+
+        <!-- Terminus figure -->
+        <g class="t-body">
+          <!-- Brass range pole held in right hand (counterbalance) -->
+          <g class="t-pole">
+            <line x1="70" y1="108" x2="17" y2="21" stroke="#050507" stroke-width="5.2" stroke-linecap="round"/>
+            <line x1="70" y1="108" x2="17" y2="21" stroke="url(#term-brass)" stroke-width="2.7" stroke-linecap="round"/>
+            <circle cx="17" cy="21" r="2.6" fill="#fde68a" stroke="#050507" stroke-width="1"/>
+          </g>
+
+          <!-- Legs -->
+          <g stroke="#050507" stroke-width="1.8" stroke-linejoin="round">
+            <path d="M70 100 L82 100 L80 132 L64 133 L64 128 L69 124 Z" fill="url(#term-stone)"/>
+            <path d="M89 100 L103 100 L108 124 L112 129 L111 133 L95 132 Z" fill="url(#term-stone)"/>
+          </g>
+          <!-- Glowing golden leg fissures -->
+          <g class="t-cracks" fill="none" stroke="#facc15" stroke-width="1.25" stroke-linecap="round">
+            <path d="M73 105 L76 113 L71 120 L74 127"/>
+            <path d="M76 113 L80 116"/>
+            <path d="M96 105 L99 114 L104 119 L101 128"/>
+            <path d="M99 114 L94 118"/>
+          </g>
+
+          <!-- Tunic skirt -->
+          <g stroke="#050507" stroke-width="1.8" stroke-linejoin="round">
+            <path d="M63 76 L109 76 L114 112 L94 106 L82 106 L58 112 Z" fill="url(#term-tunic)"/>
+            <path d="M74 78 L71 109 M87 78 L93 106 M100 78 L104 108" stroke="#111316" stroke-width="1.2"/>
+          </g>
+
+          <!-- Torso & tunic wrap -->
+          <g stroke="#050507" stroke-width="1.9" stroke-linejoin="round">
+            <path d="M62 43 L86 38 L110 43 L108 77 L64 77 Z" fill="url(#term-tunic)"/>
+            <path d="M74 41 L97 73 M98 41 L78 65" stroke="#111316" stroke-width="1.5"/>
+          </g>
+
+          <!-- Diagonal leather strap, belt, brass buckle & calipers -->
+          <path d="M72 41 L107 72" stroke="#050507" stroke-width="6.2" stroke-linecap="round"/>
+          <path d="M72 41 L107 72" stroke="#8c5229" stroke-width="3.6" stroke-linecap="round"/>
+          <rect x="78" y="47" width="8" height="4" rx="1" transform="rotate(41 82 49)" fill="url(#term-brass)" stroke="#050507" stroke-width="0.9"/>
+          <rect x="63" y="70" width="46" height="7.5" rx="1.5" fill="#7c4722" stroke="#050507" stroke-width="1.5"/>
+          <rect x="73" y="69.2" width="10" height="9" rx="1.2" fill="url(#term-brass)" stroke="#050507" stroke-width="1.2"/>
+          <!-- Brass calipers on belt -->
+          <path d="M92 70 L89 83 M92 70 L95 82" stroke="#facc15" stroke-width="1.4" stroke-linecap="round"/>
+          <rect x="99" y="72" width="8.5" height="9.5" rx="2" fill="#9a5d2f" stroke="#050507" stroke-width="1.2"/>
+
+          <!-- Right arm (holding pole) -->
+          <g stroke="#050507" stroke-width="1.8" stroke-linejoin="round">
+            <path d="M62 45 L49 62 L52 80 L59 81 L58 65 L68 52 Z" fill="url(#term-stone)"/>
+            <circle cx="55" cy="82" r="4.8" fill="#7b8287"/>
+          </g>
+          <path class="t-cracks" d="M55 60 L54 69 L57 76" fill="none" stroke="#facc15" stroke-width="1.15" stroke-linecap="round"/>
+
+          <!-- Head & neck -->
+          <rect x="81" y="34" width="11" height="7" fill="url(#term-stone)" stroke="#050507" stroke-width="1.4"/>
+          <path class="t-cracks" d="M84 35 L86 40 M89 35 L88 40" fill="none" stroke="#facc15" stroke-width="1.1"/>
+          <ellipse cx="86.5" cy="24.5" rx="9.5" ry="11.5" fill="url(#term-stone)" stroke="#050507" stroke-width="1.9"/>
+          <!-- Stern brow & jaw -->
+          <path d="M80 22 H93 M81.5 28 H91.5 M86.5 22 V26" stroke="#181a1d" stroke-width="1.4" stroke-linecap="round"/>
+          <path d="M82.5 24 H84.5 M88.5 24 H90.5" stroke="#050507" stroke-width="1.7" stroke-linecap="round"/>
+          <path class="t-cracks" d="M80 18 L83 21 M92 19 L90 21" fill="none" stroke="#facc15" stroke-width="0.95" opacity="0.85"/>
+
+          <!-- Articulated left arm gripping & swinging the heavy surveyor's chain -->
+          <g class="t-swing-arm">
+            <path d="M108 46 L126 39 L139 32 L143 39 L129 48 L110 55 Z" fill="url(#term-stone)" stroke="#050507" stroke-width="1.8" stroke-linejoin="round"/>
+            <path class="t-cracks" d="M117 47 L126 42 L134 39" fill="none" stroke="#facc15" stroke-width="1.2" stroke-linecap="round"/>
+            <!-- Fist -->
+            <circle cx="141" cy="34" r="5.2" fill="#8c9296" stroke="#050507" stroke-width="1.7"/>
+
+            <!-- Segment 1 of articulated chain (attached directly to fist) -->
+            <g class="t-chain-seg-1">
+              ${link(141, 41, 90, 13, 7.2)}
+              ${link(141, 52, 82, 13, 7.2)}
+              ${link(142, 63, 76, 13, 7.2)}
+
+              <!-- Segment 2 (whip lag) -->
+              <g class="t-chain-seg-2">
+                ${link(144, 74, 72, 13.5, 7.4)}
+                ${link(147, 85, 68, 13.5, 7.4)}
+                ${link(151, 96, 65, 13.5, 7.4)}
+
+                <!-- Segment 3 (tip whip + heavy brass surveyor handle/weight) -->
+                <g class="t-chain-seg-3">
+                  ${link(156, 107, 62, 14, 7.6)}
+                  ${link(161, 118, 58, 14, 7.6)}
+                  <!-- Brass surveyor's chain end handle / bob -->
+                  <g transform="translate(166 128) rotate(-28)">
+                    <path d="M-5 0 H5 L7 10 H-7 Z" fill="url(#term-brass)" stroke="#050507" stroke-width="1.6" stroke-linejoin="round"/>
+                    <path d="M-2 10 L0 16 L2 10" fill="#fde68a" stroke="#050507" stroke-width="1.1" stroke-linejoin="round"/>
+                  </g>
+                </g>
+              </g>
+            </g>
+          </g>
+        </g>
+
+        <!-- Kinetic golden sparks -->
+        <g class="t-sparks" fill="#fde047">
+          <circle cx="198" cy="40" r="2.2" class="t-spark t-spark-1"/>
+          <circle cx="212" cy="86" r="1.8" class="t-spark t-spark-2"/>
+          <circle cx="152" cy="140" r="2" class="t-spark t-spark-3"/>
+          <circle cx="182" cy="24" r="1.6" class="t-spark t-spark-4"/>
+        </g>
+      </svg>
+    </div>
+  `;
+}
 
 function renderBenchmarkCardsHtml(result, msgId) {
   const { origin, benchmarks = [], searchRadiusMi = 0, skippedMissingCount = 0 } = result || {};
@@ -157,6 +343,7 @@ function renderBenchmarkFallbackHtml(message) {
  */
 export function mountTerminus(container, { store, toast }) {
   let pendingStatus = '';
+  let pendingTimer = null;
 
   container.innerHTML = `
     <div class="ditfa-shell" id="terminus-shell">
@@ -309,13 +496,16 @@ export function mountTerminus(container, { store, toast }) {
 
     const pendingHtml = pendingStatus
       ? `
-        <article class="ditfa-msg is-assistant bm-loading-msg">
+        <article class="ditfa-msg is-assistant terminus-processing-msg" role="status" aria-live="polite">
           <div class="ditfa-msg-head">
             <span class="terminus-msg-author"><img class="terminus-msg-icon" src="${TERMINUS_ICON_SRC}" alt="" /><strong>Terminus</strong></span>
           </div>
-          <div class="ditfa-msg-body bm-loading-body">
-            <span class="bm-spinner" aria-hidden="true"></span>
-            <span>${escapeHtml(pendingStatus)}</span>
+          <div class="terminus-processing-body">
+            ${renderChainSwingAnimationHtml()}
+            <div class="terminus-processing-meta">
+              <span class="terminus-processing-label">${escapeHtml(pendingStatus)}</span>
+              <span class="terminus-processing-dots" aria-hidden="true"><span></span><span></span><span></span></span>
+            </div>
           </div>
         </article>
       `
@@ -471,7 +661,7 @@ export function mountTerminus(container, { store, toast }) {
 
   function runQuery(promptText) {
     const text = String(promptText || '').trim();
-    if (!text) return;
+    if (!text || pendingStatus) return;
     if (inputEl) inputEl.value = '';
 
     if (isBenchmarkQuery(text)) {
@@ -483,9 +673,30 @@ export function mountTerminus(container, { store, toast }) {
 
     const project = store.getActiveProject();
     store.appendHelperMessage({ role: 'user', content: text }, project?.id);
-    const reply = runOfflineSurveyHelper(text, project);
-    store.appendHelperMessage({ role: 'assistant', content: reply }, project?.id);
+
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+    if (prefersReducedMotion) {
+      const reply = runOfflineSurveyHelper(text, project);
+      store.appendHelperMessage({ role: 'assistant', content: reply }, project?.id);
+      renderMessages();
+      return;
+    }
+
+    pendingStatus = getProcessingLabel(text);
     renderMessages();
+
+    if (pendingTimer) clearTimeout(pendingTimer);
+    pendingTimer = setTimeout(() => {
+      pendingTimer = null;
+      const latestProject = store.getActiveProject() || project;
+      const reply = runOfflineSurveyHelper(text, latestProject);
+      pendingStatus = '';
+      store.appendHelperMessage({ role: 'assistant', content: reply }, project?.id);
+      renderMessages();
+    }, CHAIN_SWING_MIN_MS);
   }
 
   container.querySelector('#terminus-inv-run-btn')?.addEventListener('click', () => {
@@ -500,6 +711,10 @@ export function mountTerminus(container, { store, toast }) {
 
   container.querySelector('#terminus-clear-btn')?.addEventListener('click', () => {
     const project = store.getActiveProject();
+    if (pendingTimer) {
+      clearTimeout(pendingTimer);
+      pendingTimer = null;
+    }
     pendingStatus = '';
     store.clearHelperMessages(project?.id);
     toast('Cleared Terminus chat');
@@ -541,6 +756,10 @@ export function mountTerminus(container, { store, toast }) {
       renderMessages();
     },
     destroy() {
+      if (pendingTimer) {
+        clearTimeout(pendingTimer);
+        pendingTimer = null;
+      }
       unsubscribe();
     }
   };
