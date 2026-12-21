@@ -12,21 +12,20 @@ import { completeOneDriveOAuth, fetchMicrosoftProfile } from './onedrive.js';
 import { createAutoSyncController } from './autoSync.js';
 
 /**
- * Exact 6 orange pill navigation items on the purple JSI FieldOps dashboard card.
+ * Core navigation items on the sleek JSI FieldOps sidebar.
  */
 const NAV_ITEMS = [
-  { id: 'field-notes', labelHtml: 'FIELD<br>NOTES', title: 'FIELD NOTES', subtitle: 'Field book observations, stations & crew logs' },
-  { id: 'projects', labelHtml: 'PROJECTS', title: 'PROJECTS', subtitle: 'Manage jobs, datums, crews & active project' },
-  { id: 'messenger', labelHtml: 'MESSENGER', title: 'MESSENGER', subtitle: 'Live crew & office CAD coordination channels' },
-  { id: 'import-export', labelHtml: 'IMPORT/<br>EXPORT', title: 'IMPORT / EXPORT', subtitle: 'OneDrive, Topcon MAGNET Field, Civil 3D, AutoCAD .DWG/.DXF, LandXML, .RW5, .MXL & .FBK' },
-  { id: 'viewer', labelHtml: 'VIEWER', title: 'VIEWER', subtitle: 'Interactive 2D CAD & survey plot (.DWG, .DXF, LandXML, .FBK, .TXT)' },
-  { id: 'linework-points', labelHtml: 'LINEWORK/<br>POINTS', title: 'LINEWORK / POINTS', subtitle: 'Coordinates, polylines, closure length & area' }
+  { id: 'field-notes', labelHtml: 'Field Notes', title: 'Field Notes', subtitle: 'Observations, stations, sketches & field book logs' },
+  { id: 'projects', labelHtml: 'Projects', title: 'Projects', subtitle: 'Jobs, datums, active project & Field/CAD roster' },
+  { id: 'messenger', labelHtml: 'Messenger', title: 'Messenger', subtitle: 'Field & office CAD coordination channels' },
+  { id: 'import-export', labelHtml: 'Import / Export', title: 'Import / Export', subtitle: 'OneDrive Auto Sync, MAGNET Field, Civil 3D, DWG/DXF & LandXML' },
+  { id: 'viewer', labelHtml: 'CAD Viewer', title: 'CAD Viewer', subtitle: 'Interactive 2D plot & CAD layer inspection' },
+  { id: 'linework-points', labelHtml: 'Linework & Points', title: 'Linework & Points', subtitle: 'Coordinates, polylines, closure & parcel area' }
 ];
 
-const DOUBLE_CHEVRON_SVG = `
-  <svg viewBox="0 0 32 32" fill="none" aria-hidden="true">
-    <path d="M7.5 6.5L17 16L7.5 25.5L11.8 25.5L21.3 16L11.8 6.5Z" fill="#FF6B24" stroke="#181615" stroke-width="1.6" stroke-linejoin="round"/>
-    <path d="M15.2 6.5L24.7 16L15.2 25.5L19.5 25.5L29 16L19.5 6.5Z" fill="#FF6B24" stroke="#181615" stroke-width="1.6" stroke-linejoin="round"/>
+const CHEVRON_SVG = `
+  <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+    <path d="M7.5 4.5L13 10L7.5 15.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
   </svg>
 `;
 
@@ -104,9 +103,9 @@ function renderNavRail() {
       : '';
     return `
       <button type="button" class="dash-pill ${isActive ? 'is-active' : ''}" data-view="${item.id}" aria-current="${isActive ? 'page' : 'false'}">
-        ${badge}
         <span class="dash-pill-label">${item.labelHtml}</span>
-        <span class="dash-pill-badge">${DOUBLE_CHEVRON_SVG}</span>
+        ${badge}
+        <span class="dash-pill-badge">${CHEVRON_SVG}</span>
       </button>
     `;
   }).join('');
@@ -117,6 +116,9 @@ function renderNavRail() {
     });
   });
 
+  if (railOverviewBtn) {
+    railOverviewBtn.classList.toggle('is-active', activeView === 'overview');
+  }
   if (wsProjectBtn) {
     wsProjectBtn.textContent = project
       ? `${project.jobNumber} • ${project.name}`
@@ -152,11 +154,11 @@ function navigate(viewId, options = {}) {
 
   const meta = NAV_ITEMS.find((i) => i.id === viewId);
   if (viewId === 'overview') {
-    wsTitle.textContent = 'DASHBOARD OVERVIEW';
-    wsSubtitle.textContent = 'Active project KPIs, site plot preview & recent activity';
+    wsTitle.textContent = 'Overview';
+    wsSubtitle.textContent = 'Project summary, plot preview & recent activity';
   } else if (viewId === 'terminus') {
-    wsTitle.textContent = 'TERMINUS';
-    wsSubtitle.textContent = '100% offline surveying & CAD assistant — no login, no API key';
+    wsTitle.textContent = 'Terminus';
+    wsSubtitle.textContent = 'Offline surveying & CAD assistant';
   } else if (meta) {
     wsTitle.textContent = meta.title;
     wsSubtitle.textContent = meta.subtitle;
