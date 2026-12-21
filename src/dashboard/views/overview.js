@@ -159,6 +159,7 @@ export function renderOverview(container, { store, navigate, openViewer }) {
       </div>
       <div class="banner-actions">
         <span class="status-badge status-${escapeHtml(project.status.toLowerCase().replace(/\s+/g, '-'))}">${escapeHtml(project.status)}</span>
+        <button class="btn btn-primary" data-nav="ditfa-ai" type="button">✦ Open Ditfa AI</button>
         <button class="btn btn-secondary" data-action="switch-project">Switch Project</button>
       </div>
     </div>

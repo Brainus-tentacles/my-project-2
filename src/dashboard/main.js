@@ -7,9 +7,10 @@ import { renderMessenger } from './views/messenger.js';
 import { renderImportExport } from './views/importExport.js';
 import { renderViewer } from './views/viewer.js';
 import { renderLineworkPoints } from './views/lineworkPoints.js';
+import { mountDitfaAi } from './views/ditfaAi.js';
 
 /**
- * Exact 6 orange pill navigation items matching the uploaded dashboard image.
+ * Iconic orange pill navigation items on the purple JSI FieldOps dashboard card.
  */
 const NAV_ITEMS = [
   { id: 'field-notes', labelHtml: 'FIELD<br>NOTES', title: 'FIELD NOTES', subtitle: 'Field book observations, stations & crew logs' },
@@ -17,7 +18,8 @@ const NAV_ITEMS = [
   { id: 'messenger', labelHtml: 'MESSENGER', title: 'MESSENGER', subtitle: 'Live crew & office CAD coordination channels' },
   { id: 'import-export', labelHtml: 'IMPORT/<br>EXPORT', title: 'IMPORT / EXPORT', subtitle: 'Topcon MAGNET Field, Civil 3D, AutoCAD .DWG/.DXF, LandXML, .RW5, .MXL & .FBK' },
   { id: 'viewer', labelHtml: 'VIEWER', title: 'VIEWER', subtitle: 'Interactive 2D CAD & survey plot (.DWG, .DXF, LandXML, .FBK, .TXT)' },
-  { id: 'linework-points', labelHtml: 'LINEWORK/<br>POINTS', title: 'LINEWORK / POINTS', subtitle: 'Coordinates, polylines, closure length & area' }
+  { id: 'linework-points', labelHtml: 'LINEWORK/<br>POINTS', title: 'LINEWORK / POINTS', subtitle: 'Coordinates, polylines, closure length & area' },
+  { id: 'ditfa-ai', labelHtml: 'DITFA<br>AI', title: 'DITFA AI', subtitle: 'In-app Ditfa AI Workspace, CAD Studio & Survey Assistant' }
 ];
 
 const DOUBLE_CHEVRON_SVG = `
@@ -34,13 +36,16 @@ const mobileStrip = document.getElementById('mobile-project-strip');
 const wsTitle = document.getElementById('ws-title');
 const wsSubtitle = document.getElementById('ws-subtitle');
 const wsProjectBtn = document.getElementById('ws-project-btn');
+const wsDitfaBtn = document.getElementById('ws-ditfa-btn');
 const wsBody = document.getElementById('workspace-body');
+const ditfaHost = document.getElementById('ditfa-workspace-host');
 const backBtn = document.getElementById('back-btn');
 const railOverviewBtn = document.getElementById('rail-overview-btn');
 const toastContainer = document.getElementById('toast-container');
 
 let activeView = window.innerWidth >= 900 ? 'overview' : 'home';
 let currentCleanup = null;
+let ditfaController = null;
 
 function toast(message) {
   const el = document.createElement('div');
@@ -85,6 +90,10 @@ function renderNavRail() {
   if (wsProjectBtn && project) {
     wsProjectBtn.textContent = `${project.jobNumber} • ${project.name}`;
   }
+
+  if (wsDitfaBtn) {
+    wsDitfaBtn.classList.toggle('is-active', activeView === 'ditfa-ai');
+  }
 }
 
 function runCleanup() {
@@ -100,6 +109,8 @@ function navigate(viewId, options = {}) {
 
   if (viewId === 'home') {
     appShell.classList.remove('in-module');
+    if (ditfaHost) ditfaHost.hidden = true;
+    if (wsBody) wsBody.hidden = false;
     renderNavRail();
     return;
   }
@@ -123,6 +134,27 @@ function navigate(viewId, options = {}) {
     toast
   };
 
+  // Persistent host for Ditfa AI so the live Ditfa workspace never reloads across tab switches
+  if (viewId === 'ditfa-ai') {
+    if (wsBody) {
+      wsBody.innerHTML = '';
+      wsBody.hidden = true;
+    }
+    if (ditfaHost) {
+      ditfaHost.hidden = false;
+      if (!ditfaController) {
+        ditfaController = mountDitfaAi(ditfaHost, ctx);
+      } else {
+        ditfaController.onActivate();
+      }
+    }
+    const workspaceEl = document.querySelector('.workspace');
+    if (workspaceEl) workspaceEl.scrollTop = 0;
+    return;
+  }
+
+  if (ditfaHost) ditfaHost.hidden = true;
+  if (wsBody) wsBody.hidden = false;
   wsBody.innerHTML = '';
 
   switch (viewId) {
@@ -165,6 +197,7 @@ function navigate(viewId, options = {}) {
 backBtn?.addEventListener('click', () => navigate('home'));
 railOverviewBtn?.addEventListener('click', () => navigate('overview'));
 wsProjectBtn?.addEventListener('click', () => navigate('projects'));
+wsDitfaBtn?.addEventListener('click', () => navigate('ditfa-ai'));
 
 // Keep pill badges & active project header synchronized
 store.subscribe(() => {
