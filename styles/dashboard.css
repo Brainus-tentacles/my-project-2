@@ -3008,3 +3008,54 @@ textarea {
 .sk-walls-list {
   -webkit-overflow-scrolling: touch;
 }
+
+/* =========================================================
+ * Topcon MAGNET Field & Autodesk Civil 3D Integration Panels
+ * ========================================================= */
+.ie-top-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.int-note {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #FBF6E6;
+  border: 1.5px solid #DFD3B0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #3D3629;
+}
+
+.int-note code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(24, 22, 21, 0.08);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.int-code-table {
+  max-height: 240px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.int-handoff-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #FAF9FE;
+  border: 1px solid var(--border);
+  font-size: 12px;
+}
