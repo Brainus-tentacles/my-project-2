@@ -190,8 +190,8 @@ function mergeFieldBook(existing, project) {
 function createDefaultDitfaState() {
   return {
     mode: 'helper',
-    workspaceUrl: 'https://chat.ditfa.com/',
-    gatewayUrl: 'https://gateway.ditfa.com/v1',
+    workspaceUrl: '',
+    gatewayUrl: '',
     apiKey: '',
     model: '',
     freeModelsOnly: false,
