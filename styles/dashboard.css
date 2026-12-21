@@ -2894,3 +2894,83 @@ textarea {
     grid-template-columns: 1fr !important;
   }
 }
+
+/* =========================================================
+ * Brand Logo Lockup (JSI — Johnstons Surveying Inc)
+ * ========================================================= */
+.brand-lockup {
+  width: 100%;
+  max-width: 320px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+  padding: 6px 10px;
+  border-radius: 16px;
+  background: #FAF9FE;
+  border: 1.5px solid #E2E0EC;
+}
+
+.brand-logo-img {
+  width: 56px;
+  height: 56px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  object-fit: cover;
+  display: block;
+  background: #181615;
+  box-shadow: 0 3px 10px rgba(24, 22, 21, 0.22);
+}
+
+.brand-lockup-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.brand-name {
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 900;
+  letter-spacing: 0.03em;
+  color: var(--ink);
+  line-height: 1.1;
+}
+
+.brand-sub {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--card-purple);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ws-brand-logo {
+  width: 38px;
+  height: 38px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  object-fit: cover;
+  display: block;
+  background: #181615;
+  box-shadow: 0 2px 6px rgba(24, 22, 21, 0.2);
+}
+
+@media (max-width: 899px) {
+  .brand-lockup {
+    max-width: 340px;
+  }
+
+  .ws-brand-logo {
+    width: 32px;
+    height: 32px;
+  }
+}
+
+@media print {
+  .ws-brand-logo,
+  .brand-lockup {
+    display: none !important;
+  }
+}

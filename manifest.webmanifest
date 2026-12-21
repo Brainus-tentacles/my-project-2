@@ -1,0 +1,25 @@
+{
+  "name": "JSI FieldOps — Johnstons Surveying Inc",
+  "short_name": "JSI FieldOps",
+  "description": "Field surveying dashboard for Johnstons Surveying Inc — Field Notes, Building Sketch Pad, Projects, Messenger, Import/Export, 2D CAD Viewer & Linework.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "theme_color": "#4E3BC9",
+  "background_color": "#FFFFFF",
+  "icons": [
+    {
+      "src": "./assets/jsi-logo.jpg",
+      "sizes": "1181x1181",
+      "type": "image/jpeg",
+      "purpose": "any"
+    },
+    {
+      "src": "./assets/jsi-logo.jpg",
+      "sizes": "1181x1181",
+      "type": "image/jpeg",
+      "purpose": "maskable"
+    }
+  ]
+}
