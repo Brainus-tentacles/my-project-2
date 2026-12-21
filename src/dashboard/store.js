@@ -317,6 +317,8 @@ export function createSeedState() {
     activeProjectId: null,
     activeChannelId: null,
     senderIdentity: '',
+    senderRole: '',
+    senderAvatar: '',
     crewMembers: [],
     ditfa: createDefaultDitfaState(),
     onedrive: createDefaultOneDriveState(),
@@ -376,6 +378,8 @@ export function createStore(storageAdapter = null) {
             fieldBook: mergeFieldBook(p.fieldBook, p)
           }));
           parsed.crewMembers = Array.isArray(parsed.crewMembers) ? parsed.crewMembers : [];
+          parsed.senderRole = parsed.senderRole === 'field' || parsed.senderRole === 'cad' ? parsed.senderRole : '';
+          parsed.senderAvatar = typeof parsed.senderAvatar === 'string' ? parsed.senderAvatar : '';
           parsed.channels = Array.isArray(parsed.channels) ? parsed.channels : [];
           parsed.messages = Array.isArray(parsed.messages) ? parsed.messages : [];
           parsed.ditfa = mergeDitfaState(parsed.ditfa);
@@ -989,6 +993,25 @@ export function createStore(storageAdapter = null) {
     notify();
   }
 
+  function setSenderProfile({ identity, role, avatar } = {}) {
+    if (identity !== undefined) {
+      state.senderIdentity = String(identity || '').trim();
+    }
+    if (role !== undefined) {
+      const nextRole = role === 'field' || role === 'cad' ? role : '';
+      const prevRole = state.senderRole;
+      state.senderRole = nextRole;
+      if (avatar === undefined && prevRole !== nextRole) {
+        state.senderAvatar = '';
+      }
+    }
+    if (avatar !== undefined) {
+      state.senderAvatar = String(avatar || '').trim();
+    }
+    save();
+    notify();
+  }
+
   function addChannel(name, topic = '') {
     const raw = String(name || '').trim().toLowerCase().replace(/^#+/, '').replace(/[^a-z0-9-]+/g, '-');
     if (!raw) return null;
@@ -1011,13 +1034,22 @@ export function createStore(storageAdapter = null) {
     return ch;
   }
 
-  function sendMessage({ channelId = state.activeChannelId, sender = state.senderIdentity, text, pointRef = null }) {
+  function sendMessage({
+    channelId = state.activeChannelId,
+    sender = state.senderIdentity,
+    senderRole = state.senderRole,
+    senderAvatar = state.senderAvatar,
+    text,
+    pointRef = null
+  }) {
     const cleanText = String(text || '').trim();
     if (!cleanText) return null;
     const msg = {
       id: makeId('msg'),
       channelId,
       sender: String(sender || state.senderIdentity).trim(),
+      senderRole: senderRole === 'field' || senderRole === 'cad' ? senderRole : '',
+      senderAvatar: String(senderAvatar || '').trim(),
       text: cleanText,
       pointRef: pointRef !== null && pointRef !== '' && pointRef !== undefined ? Number(pointRef) : null,
       createdAt: Date.now()
@@ -1288,6 +1320,8 @@ export function createStore(storageAdapter = null) {
         id: String(incomingMsg.id),
         channelId: String(incomingMsg.channelId || state.activeChannelId || 'ch_field_crew'),
         sender: String(incomingMsg.sender || 'Crew'),
+        senderRole: incomingMsg.senderRole === 'field' || incomingMsg.senderRole === 'cad' ? incomingMsg.senderRole : '',
+        senderAvatar: String(incomingMsg.senderAvatar || '').trim(),
         text: String(incomingMsg.text || ''),
         pointRef:
           incomingMsg.pointRef !== null && incomingMsg.pointRef !== undefined && incomingMsg.pointRef !== ''
@@ -1463,6 +1497,7 @@ export function createStore(storageAdapter = null) {
     setActiveChannel,
     markChannelRead,
     setSenderIdentity,
+    setSenderProfile,
     getCrewMembers,
     addCrewMember,
     deleteCrewMember,

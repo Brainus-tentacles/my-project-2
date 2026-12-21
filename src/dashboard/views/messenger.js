@@ -1,7 +1,66 @@
 import { escapeHtml, formatRelativeTime } from '../geo.js';
+import {
+  AVATAR_ROLES,
+  getAvatarsForRole,
+  getAvatarById,
+  isValidAvatarForRole,
+  inferRoleFromText,
+  renderAvatarSvg
+} from '../avatars.js';
+
+function getInitials(name) {
+  const parts = String(name || '')
+    .replace(/\(.*?\)/g, '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (parts.length === 0) return '?';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+function renderMessageAvatar(msg) {
+  const avatar = getAvatarById(msg.senderAvatar);
+  if (avatar) {
+    const roleLabel = avatar.role === AVATAR_ROLES.CAD ? 'CAD' : 'Field';
+    return `
+      <div class="msg-avatar" title="${escapeHtml(`${avatar.label} · ${roleLabel}`)}" aria-label="${escapeHtml(`${avatar.label} avatar`)}">
+        ${avatar.svg}
+      </div>
+    `;
+  }
+  return `
+    <div class="msg-avatar msg-avatar-fallback" aria-hidden="true">
+      <span>${escapeHtml(getInitials(msg.sender))}</span>
+    </div>
+  `;
+}
 
 export function renderMessenger(container, { store, openViewer, toast }) {
   let showAddChannel = false;
+  let editingProfile = false;
+
+  const initState = store.getState();
+  let draftRole =
+    initState.senderRole === AVATAR_ROLES.CAD || initState.senderRole === AVATAR_ROLES.FIELD
+      ? initState.senderRole
+      : inferRoleFromText(initState.senderIdentity) || AVATAR_ROLES.FIELD;
+  let draftAvatar = isValidAvatarForRole(draftRole, initState.senderAvatar)
+    ? initState.senderAvatar
+    : '';
+  let draftName = initState.senderIdentity || '';
+
+  function openProfileEditor() {
+    const st = store.getState();
+    draftRole =
+      st.senderRole === AVATAR_ROLES.CAD || st.senderRole === AVATAR_ROLES.FIELD
+        ? st.senderRole
+        : inferRoleFromText(st.senderIdentity) || AVATAR_ROLES.FIELD;
+    draftAvatar = isValidAvatarForRole(draftRole, st.senderAvatar) ? st.senderAvatar : '';
+    draftName = st.senderIdentity || '';
+    editingProfile = true;
+    draw();
+  }
 
   function draw() {
     const state = store.getState();
@@ -16,6 +75,17 @@ export function renderMessenger(container, { store, openViewer, toast }) {
           .sort((a, b) => a.createdAt - b.createdAt)
       : [];
     const pts = project?.points || [];
+
+    const hasValidAvatar = isValidAvatarForRole(state.senderRole, state.senderAvatar);
+    const activeAvatar = hasValidAvatar ? getAvatarById(state.senderAvatar) : null;
+    const showAvatarGate = !hasValidAvatar || editingProfile;
+
+    const draftOptions = getAvatarsForRole(draftRole);
+    const canConfirmDraft = isValidAvatarForRole(draftRole, draftAvatar);
+    const rolePrompt =
+      draftRole === AVATAR_ROLES.CAD
+        ? 'CAD team — pick a minimal line art plant avatar.'
+        : 'Field crew — pick a minimal line art animal avatar.';
 
     container.innerHTML = `
       <div class="messenger-shell panel">
@@ -48,25 +118,106 @@ export function renderMessenger(container, { store, openViewer, toast }) {
           </div>
 
           <div class="identity-box">
-            <label class="field">
-              <span>Sending as (manual entry)</span>
-              <input
-                class="input"
-                id="msg-identity"
-                list="msg-crew-datalist"
-                value="${escapeHtml(state.senderIdentity || '')}"
-                placeholder="Type your name / role"
-              />
-              <datalist id="msg-crew-datalist">
-                ${crewMembers.map((m) => `<option value="${escapeHtml(m.role ? `${m.name} (${m.role})` : m.name)}"></option>`).join('')}
-              </datalist>
-            </label>
-            <p class="muted-small">Add roster members under Projects, or type any name above.</p>
+            ${activeAvatar ? `
+              <div class="identity-profile-card">
+                <div class="identity-avatar-circle" aria-hidden="true">${renderAvatarSvg(activeAvatar.id)}</div>
+                <div class="identity-profile-info">
+                  <strong>${escapeHtml(state.senderIdentity || (state.senderRole === AVATAR_ROLES.CAD ? 'CAD' : 'Field'))}</strong>
+                  <span class="identity-role-line">${escapeHtml(state.senderRole === AVATAR_ROLES.CAD ? 'CAD' : 'Field')} · ${escapeHtml(activeAvatar.label)}</span>
+                </div>
+                <button type="button" class="btn btn-sm btn-secondary" id="msg-change-avatar">Change</button>
+              </div>
+            ` : `
+              <div class="identity-required-note">
+                <strong>Avatar required</strong>
+                <span class="muted-small">Field picks an animal. CAD picks a plant.</span>
+              </div>
+            `}
           </div>
         </aside>
 
         <section class="messenger-main">
-          ${!activeChannel ? `
+          ${showAvatarGate ? `
+            <div class="avatar-gate-wrap">
+              <form class="avatar-gate-card" id="msg-avatar-form">
+                <div class="avatar-gate-head">
+                  <div>
+                    <h3>${hasValidAvatar ? 'Change Messenger Avatar' : 'Choose Your Messenger Avatar'}</h3>
+                    <p class="panel-sub">${escapeHtml(rolePrompt)}</p>
+                  </div>
+                  ${hasValidAvatar ? `<button type="button" class="btn btn-sm btn-secondary" id="msg-avatar-cancel">Cancel</button>` : ''}
+                </div>
+
+                <label class="field">
+                  <span>Your name</span>
+                  <input
+                    class="input"
+                    id="msg-identity"
+                    name="identity"
+                    list="msg-crew-datalist"
+                    value="${escapeHtml(draftName)}"
+                    placeholder="Type your name (optional)"
+                    autocomplete="off"
+                  />
+                  <datalist id="msg-crew-datalist">
+                    ${crewMembers.map((m) => `<option value="${escapeHtml(m.role ? `${m.name} (${m.role})` : m.name)}"></option>`).join('')}
+                  </datalist>
+                </label>
+
+                <div class="avatar-role-toggle" role="tablist" aria-label="Select team">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected="${draftRole === AVATAR_ROLES.FIELD ? 'true' : 'false'}"
+                    class="avatar-role-btn ${draftRole === AVATAR_ROLES.FIELD ? 'active' : ''}"
+                    data-avatar-role="${AVATAR_ROLES.FIELD}"
+                  >
+                    Field <span>Animals</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected="${draftRole === AVATAR_ROLES.CAD ? 'true' : 'false'}"
+                    class="avatar-role-btn ${draftRole === AVATAR_ROLES.CAD ? 'active' : ''}"
+                    data-avatar-role="${AVATAR_ROLES.CAD}"
+                  >
+                    CAD <span>Plants</span>
+                  </button>
+                </div>
+
+                <div class="avatar-grid" role="radiogroup" aria-label="${draftRole === AVATAR_ROLES.CAD ? 'Plant avatars' : 'Animal avatars'}">
+                  ${draftOptions
+                    .map((opt) => {
+                      const selected = opt.id === draftAvatar;
+                      return `
+                        <button
+                          type="button"
+                          role="radio"
+                          aria-checked="${selected ? 'true' : 'false'}"
+                          class="avatar-option ${selected ? 'selected' : ''}"
+                          data-avatar-id="${escapeHtml(opt.id)}"
+                        >
+                          <span class="avatar-option-art">${opt.svg}</span>
+                          <span class="avatar-option-label">${escapeHtml(opt.label)}</span>
+                        </button>
+                      `;
+                    })
+                    .join('')}
+                </div>
+
+                <div class="avatar-gate-actions">
+                  <span class="muted-small">
+                    ${canConfirmDraft
+                      ? `Selected: <strong>${escapeHtml(getAvatarById(draftAvatar)?.label || '')}</strong> (${draftRole === AVATAR_ROLES.CAD ? 'CAD' : 'Field'})`
+                      : `Select ${draftRole === AVATAR_ROLES.CAD ? 'a plant' : 'an animal'} to continue.`}
+                  </span>
+                  <button type="submit" class="btn btn-primary" ${canConfirmDraft ? '' : 'disabled'}>
+                    ${hasValidAvatar ? 'Save Avatar' : 'Continue to Chat'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          ` : !activeChannel ? `
             <div class="empty-state" style="margin:auto;">
               No channels created yet. Add a channel on the left (e.g. <strong>field-crew</strong> or <strong>office-cad</strong>) to start coordinating.
             </div>
@@ -85,18 +236,30 @@ export function renderMessenger(container, { store, openViewer, toast }) {
                 : messages
                     .map((m) => {
                       const isMine = Boolean(state.senderIdentity) && m.sender === state.senderIdentity;
+                      const roleTag =
+                        m.senderRole === AVATAR_ROLES.CAD
+                          ? 'CAD'
+                          : m.senderRole === AVATAR_ROLES.FIELD
+                            ? 'Field'
+                            : '';
                       return `
-                        <div class="msg-bubble ${isMine ? 'is-mine' : ''}">
-                          <div class="msg-meta">
-                            <strong>${escapeHtml(m.sender)}</strong>
-                            <span>${escapeHtml(formatRelativeTime(m.createdAt))}</span>
+                        <div class="msg-row ${isMine ? 'is-mine' : ''}">
+                          ${renderMessageAvatar(m)}
+                          <div class="msg-bubble ${isMine ? 'is-mine' : ''}">
+                            <div class="msg-meta">
+                              <span class="msg-author-group">
+                                <strong>${escapeHtml(m.sender)}</strong>
+                                ${roleTag ? `<span class="msg-role-tag">${escapeHtml(roleTag)}</span>` : ''}
+                              </span>
+                              <span>${escapeHtml(formatRelativeTime(m.createdAt))}</span>
+                            </div>
+                            <p class="msg-text">${escapeHtml(m.text)}</p>
+                            ${m.pointRef !== null && m.pointRef !== undefined
+                              ? `<div class="msg-attach">
+                                  <button type="button" class="pt-ref-btn" data-view-pt="${escapeHtml(m.pointRef)}">📍 View Pt ${escapeHtml(m.pointRef)} in Viewer &raquo;</button>
+                                </div>`
+                              : ''}
                           </div>
-                          <p class="msg-text">${escapeHtml(m.text)}</p>
-                          ${m.pointRef !== null && m.pointRef !== undefined
-                            ? `<div class="msg-attach">
-                                <button type="button" class="pt-ref-btn" data-view-pt="${escapeHtml(m.pointRef)}">📍 View Pt ${escapeHtml(m.pointRef)} in Viewer &raquo;</button>
-                              </div>`
-                            : ''}
                         </div>
                       `;
                     })
@@ -104,12 +267,12 @@ export function renderMessenger(container, { store, openViewer, toast }) {
             </div>
 
             <form class="message-composer" id="msg-composer">
-              <select class="input composer-pt" name="pointRef" title="Attach survey point reference">
+              <select class="input composer-pt" name="pointRef" title="Attach survey point reference" ${hasValidAvatar ? '' : 'disabled'}>
                 <option value="">No Pt#</option>
                 ${pts.map((p) => `<option value="${escapeHtml(p.number)}">Pt ${escapeHtml(p.number)}</option>`).join('')}
               </select>
-              <input class="input composer-input" name="text" placeholder="Message ${escapeHtml(activeChannel.name)}…" required autocomplete="off" />
-              <button type="submit" class="btn btn-primary">Send</button>
+              <input class="input composer-input" name="text" placeholder="Message ${escapeHtml(activeChannel.name)}…" required autocomplete="off" ${hasValidAvatar ? '' : 'disabled'} />
+              <button type="submit" class="btn btn-primary" ${hasValidAvatar ? '' : 'disabled'}>Send</button>
             </form>
           `}
         </section>
@@ -144,26 +307,93 @@ export function renderMessenger(container, { store, openViewer, toast }) {
       });
     });
 
-    container.querySelector('#msg-identity')?.addEventListener('change', (e) => {
-      const val = String(e.target.value || '').trim();
-      store.setSenderIdentity(val);
-      if (val) toast(`Sending as ${val}`);
+    container.querySelector('#msg-change-avatar')?.addEventListener('click', () => {
+      openProfileEditor();
+    });
+
+    container.querySelector('#msg-avatar-cancel')?.addEventListener('click', () => {
+      editingProfile = false;
+      draw();
+    });
+
+    container.querySelector('#msg-identity')?.addEventListener('input', (e) => {
+      draftName = String(e.target.value || '');
+      const inferred = inferRoleFromText(draftName);
+      if (inferred && inferred !== draftRole) {
+        draftRole = inferred;
+        if (!isValidAvatarForRole(draftRole, draftAvatar)) {
+          draftAvatar = '';
+        }
+        draw();
+        const input = container.querySelector('#msg-identity');
+        if (input) {
+          input.focus();
+          const len = input.value.length;
+          input.setSelectionRange(len, len);
+        }
+      }
+    });
+
+    container.querySelectorAll('[data-avatar-role]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextRole = btn.getAttribute('data-avatar-role');
+        if (nextRole !== AVATAR_ROLES.FIELD && nextRole !== AVATAR_ROLES.CAD) return;
+        draftRole = nextRole;
+        if (!isValidAvatarForRole(draftRole, draftAvatar)) {
+          draftAvatar = '';
+        }
+        draw();
+      });
+    });
+
+    container.querySelectorAll('[data-avatar-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.getAttribute('data-avatar-id');
+        if (!isValidAvatarForRole(draftRole, id)) return;
+        draftAvatar = id;
+        draw();
+      });
+    });
+
+    container.querySelector('#msg-avatar-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (!isValidAvatarForRole(draftRole, draftAvatar)) {
+        toast(`Please select ${draftRole === AVATAR_ROLES.CAD ? 'a plant' : 'an animal'} avatar`);
+        return;
+      }
+      const typedName = String(container.querySelector('#msg-identity')?.value || draftName || '').trim();
+      const defaultName = draftRole === AVATAR_ROLES.CAD ? 'CAD' : 'Field';
+      const finalName = typedName || defaultName;
+      store.setSenderProfile({
+        identity: finalName,
+        role: draftRole,
+        avatar: draftAvatar
+      });
+      editingProfile = false;
+      const chosen = getAvatarById(draftAvatar);
+      toast(`Ready as ${finalName} (${chosen?.label || draftRole})`);
+      draw();
     });
 
     container.querySelector('#msg-composer')?.addEventListener('submit', (e) => {
       e.preventDefault();
+      const st = store.getState();
+      if (!isValidAvatarForRole(st.senderRole, st.senderAvatar)) {
+        editingProfile = true;
+        toast('Choose your Field animal or CAD plant avatar first');
+        draw();
+        return;
+      }
       const fd = new FormData(e.target);
       const text = String(fd.get('text') || '').trim();
       if (!text || !activeChannel) return;
-      const typedSender = String(container.querySelector('#msg-identity')?.value || '').trim();
-      const sender = typedSender || store.getState().senderIdentity || 'Crew Member';
-      if (typedSender && typedSender !== store.getState().senderIdentity) {
-        store.setSenderIdentity(typedSender);
-      }
+      const sender = st.senderIdentity || (st.senderRole === AVATAR_ROLES.CAD ? 'CAD' : 'Field');
       const ptVal = fd.get('pointRef');
       store.sendMessage({
         channelId: activeChannel.id,
         sender,
+        senderRole: st.senderRole,
+        senderAvatar: st.senderAvatar,
         text,
         pointRef: ptVal === '' ? null : Number(ptVal)
       });
