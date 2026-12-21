@@ -191,6 +191,39 @@ function mergeFieldBook(existing, project) {
   };
 }
 
+function createDefaultDitfaState() {
+  return {
+    mode: 'workspace',
+    workspaceUrl: 'https://chat.ditfa.com/',
+    gatewayUrl: 'https://gateway.ditfa.com/v1',
+    apiKey: '',
+    model: '',
+    includeProjectContext: true,
+    chatsByProject: {}
+  };
+}
+
+function mergeDitfaState(existing) {
+  const def = createDefaultDitfaState();
+  if (!existing || typeof existing !== 'object') return def;
+  return {
+    mode: existing.mode === 'assistant' ? 'assistant' : 'workspace',
+    workspaceUrl: typeof existing.workspaceUrl === 'string' && existing.workspaceUrl.trim()
+      ? existing.workspaceUrl.trim()
+      : def.workspaceUrl,
+    gatewayUrl: typeof existing.gatewayUrl === 'string' && existing.gatewayUrl.trim()
+      ? existing.gatewayUrl.trim()
+      : def.gatewayUrl,
+    apiKey: typeof existing.apiKey === 'string' ? existing.apiKey : '',
+    model: typeof existing.model === 'string' ? existing.model : '',
+    includeProjectContext: existing.includeProjectContext !== false,
+    chatsByProject:
+      existing.chatsByProject && typeof existing.chatsByProject === 'object' && !Array.isArray(existing.chatsByProject)
+        ? existing.chatsByProject
+        : {}
+  };
+}
+
 function createMemoryStorage() {
   const map = new Map();
   return {
@@ -219,6 +252,7 @@ export function createSeedState() {
     activeProjectId: projOakridgeId,
     activeChannelId: 'ch_field_crew',
     senderIdentity: CREW_IDENTITIES[0],
+    ditfa: createDefaultDitfaState(),
     projects: [
       {
         id: projOakridgeId,
@@ -625,6 +659,7 @@ export function createStore(storageAdapter = null) {
             cadOverlays: Array.isArray(p.cadOverlays) ? p.cadOverlays : [],
             fieldBook: mergeFieldBook(p.fieldBook, p)
           }));
+          parsed.ditfa = mergeDitfaState(parsed.ditfa);
           return parsed;
         }
       }
@@ -1326,6 +1361,66 @@ export function createStore(storageAdapter = null) {
     return (state.channels || []).reduce((sum, c) => sum + (c.unread || 0), 0);
   }
 
+  // --- Ditfa AI (Local Workspace & Survey Assistant) ---
+  function getDitfaConfig() {
+    state.ditfa = mergeDitfaState(state.ditfa);
+    return state.ditfa;
+  }
+
+  function updateDitfaConfig(patch = {}) {
+    const current = getDitfaConfig();
+    state.ditfa = mergeDitfaState({
+      ...current,
+      ...patch,
+      chatsByProject: current.chatsByProject
+    });
+    save();
+    notify();
+    return state.ditfa;
+  }
+
+  function getDitfaMessages(projectId = state.activeProjectId) {
+    const cfg = getDitfaConfig();
+    const key = String(projectId || 'global');
+    return Array.isArray(cfg.chatsByProject[key]) ? cfg.chatsByProject[key] : [];
+  }
+
+  function appendDitfaMessage(data, projectId = state.activeProjectId) {
+    const cfg = getDitfaConfig();
+    const key = String(projectId || 'global');
+    const role = data?.role === 'assistant' ? 'assistant' : 'user';
+    const content = String(data?.content || '').trim();
+    if (!content) return null;
+    const msg = {
+      id: makeId('ai'),
+      role,
+      content,
+      model: data?.model ? String(data.model) : cfg.model || '',
+      createdAt: Date.now()
+    };
+    const prev = Array.isArray(cfg.chatsByProject[key]) ? cfg.chatsByProject[key] : [];
+    cfg.chatsByProject = {
+      ...cfg.chatsByProject,
+      [key]: [...prev, msg]
+    };
+    state.ditfa = cfg;
+    save();
+    notify();
+    return msg;
+  }
+
+  function clearDitfaMessages(projectId = state.activeProjectId) {
+    const cfg = getDitfaConfig();
+    const key = String(projectId || 'global');
+    cfg.chatsByProject = {
+      ...cfg.chatsByProject,
+      [key]: []
+    };
+    state.ditfa = cfg;
+    save();
+    notify();
+  }
+
   return {
     subscribe,
     getState,
@@ -1358,6 +1453,11 @@ export function createStore(storageAdapter = null) {
     addChannel,
     sendMessage,
     getUnreadMessageCount,
+    getDitfaConfig,
+    updateDitfaConfig,
+    getDitfaMessages,
+    appendDitfaMessage,
+    clearDitfaMessages,
     exportProjectBundle,
     importProjectBundle,
     resetDemoData
