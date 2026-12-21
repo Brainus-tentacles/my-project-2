@@ -3857,6 +3857,46 @@ textarea {
   border: 1.5px solid var(--border);
 }
 
+.od-device-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.od-fleet-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+}
+
+.od-fleet-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1.5px solid var(--border);
+  background: #FAF9FE;
+}
+
+.od-fleet-card.is-self {
+  border-color: var(--card-purple);
+  background: #F4F1FD;
+}
+
+.od-fleet-icon {
+  font-size: 22px;
+  line-height: 1;
+}
+
+.od-fleet-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
 .od-autosync-toggle {
   background: #FFFFFF;
 }

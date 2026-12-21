@@ -50,6 +50,7 @@ import {
   saveFileToLocalFolder,
   uploadOneDriveFile
 } from '../onedrive.js';
+import { PLATFORM_META, getPlatformInfo, saveDeviceLabel } from '../platform.js';
 
 function triggerDownload(filename, content, mimeType) {
   const blob = content instanceof Blob ? content : new Blob([content], { type: mimeType });
@@ -1351,10 +1352,13 @@ export function renderImportExport(container, { store, openViewer, toast, autoSy
   function renderOneDriveTab(host, project, fb, slug) {
     const cfg = store.getOneDriveConfig();
     const connected = isOneDriveConnected();
+    const hasRelay = Boolean(String(cfg.syncEndpointUrl || '').trim());
     const redirectUri = getDefaultRedirectUri();
     const canPickLocal = isLocalFolderPickerSupported();
     const pathSegments = odCurrentPath.split('/').filter(Boolean);
     const parentPath = pathSegments.length > 1 ? `/${pathSegments.slice(0, -1).join('/')}` : '/';
+    const selfInfo = getPlatformInfo();
+    const fleetDevices = store.getSyncedDevices();
 
     if (connected && !odLoaded && !odLoading && !odError) {
       loadOneDriveListing(odCurrentPath);
@@ -1362,6 +1366,48 @@ export function renderImportExport(container, { store, openViewer, toast, autoSy
 
     host.innerHTML = `
       <div class="od-stack">
+        <!-- Cross-Platform Fleet Identity (Desktop / Android / iOS / Web) -->
+        <section class="panel ie-card">
+          <div class="panel-header">
+            <div>
+              <h3>${escapeHtml(selfInfo.icon)} ${escapeHtml(selfInfo.name)} — Shared Sync Fleet</h3>
+              <p class="panel-sub">
+                App ID: <code class="mono">${escapeHtml(selfInfo.appId)}</code> •
+                Sync Group: <code class="mono">${escapeHtml(selfInfo.syncGroupId)}</code>
+              </p>
+            </div>
+            <span class="chip od-chip-connected">${escapeHtml(fleetDevices.length || 1)} device${fleetDevices.length === 1 ? '' : 's'}</span>
+          </div>
+
+          <form class="od-device-form" id="od-device-form">
+            <label class="ditfa-inline-field" style="flex:1; min-width:200px;">
+              <span>Device Name</span>
+              <input class="input" name="deviceLabel" id="od-device-label-input" value="${escapeHtml(selfInfo.deviceLabel)}" placeholder="e.g. Field Phone (Android)" style="flex:1;" />
+            </label>
+            <span class="mono muted-small">${escapeHtml(selfInfo.deviceId)}</span>
+            <button type="submit" class="btn btn-sm btn-secondary">Save Name</button>
+          </form>
+
+          <div class="od-fleet-grid">
+            ${(fleetDevices.length > 0 ? fleetDevices : [selfInfo]).map((d) => {
+              const pMeta = PLATFORM_META[d.platform] || PLATFORM_META.web;
+              const isSelf = d.deviceId === selfInfo.deviceId;
+              return `
+                <div class="od-fleet-card ${isSelf ? 'is-self' : ''}">
+                  <div class="od-fleet-icon">${escapeHtml(pMeta.icon)}</div>
+                  <div class="od-fleet-meta">
+                    <strong>${escapeHtml(d.deviceLabel || pMeta.name)}${isSelf ? ' <span class="active-tag">THIS APP</span>' : ''}</strong>
+                    <span class="muted-small">${escapeHtml(pMeta.shortName)} • ${d.lastSeenAt ? escapeHtml(formatRelativeTime(d.lastSeenAt)) : 'Active'}</span>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+          <p class="muted-small" style="margin-top:8px;">
+            Syncs <strong>all projects</strong>, <strong>field notes</strong>, <strong>sketches</strong>, <strong>Messenger channels/messages</strong>, and <strong>connected devices</strong> between independent Desktop, Android, iOS, and Web apps.
+          </p>
+        </section>
+
         <!-- Connection & Account Panel -->
         <section class="panel ie-card">
           <div class="panel-header">
@@ -1395,7 +1441,7 @@ export function renderImportExport(container, { store, openViewer, toast, autoSy
                   <option value="300" ${Number(cfg.autoSyncIntervalSec) === 300 ? 'selected' : ''}>5 min</option>
                 </select>
               </label>
-              <button type="button" class="btn btn-sm btn-primary" id="od-sync-now-btn" ${!connected && !odLocalDirHandle ? 'disabled' : ''}>Sync Now</button>
+              <button type="button" class="btn btn-sm btn-primary" id="od-sync-now-btn" ${!connected && !odLocalDirHandle && !hasRelay ? 'disabled' : ''}>Sync Now</button>
             </div>
           </div>
 
@@ -1429,6 +1475,10 @@ export function renderImportExport(container, { store, openViewer, toast, autoSy
                 <label class="field">
                   <span>Default OneDrive Folder</span>
                   <input class="input mono" name="folderPath" value="${escapeHtml(cfg.folderPath || DEFAULT_ONEDRIVE_FOLDER)}" placeholder="/JSI-FieldOps" />
+                </label>
+                <label class="field field-span-2">
+                  <span>Optional Custom HTTPS Sync Relay URL (syncs Desktop, Android &amp; iOS without OneDrive)</span>
+                  <input class="input mono" type="url" name="syncEndpointUrl" value="${escapeHtml(cfg.syncEndpointUrl || '')}" placeholder="https://sync.yourcompany.com/jsi-fieldops-sync-v1" />
                 </label>
               </div>
 
@@ -1616,6 +1666,20 @@ export function renderImportExport(container, { store, openViewer, toast, autoSy
     `;
 
     // Wire events
+    host.querySelector('#od-device-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const nextLabel = String(host.querySelector('#od-device-label-input')?.value || '').trim();
+      const updated = saveDeviceLabel(nextLabel);
+      store.upsertSyncedDevice({
+        ...getPlatformInfo(),
+        deviceLabel: updated.deviceLabel,
+        lastSeenAt: Date.now()
+      });
+      autoSync?.refreshStatus?.();
+      toast(`Device name saved: ${updated.deviceLabel}`);
+      draw();
+    });
+
     host.querySelector('#od-toggle-setup')?.addEventListener('click', () => {
       odShowSetup = !odShowSetup;
       draw();
@@ -1638,10 +1702,12 @@ export function renderImportExport(container, { store, openViewer, toast, autoSy
         clientId: String(fd.get('clientId') || '').trim(),
         tenant: String(fd.get('tenant') || 'common').trim() || 'common',
         mode: fd.get('mode') === 'approot' ? 'approot' : 'folder',
-        folderPath: nextFolder
+        folderPath: nextFolder,
+        syncEndpointUrl: String(fd.get('syncEndpointUrl') || '').trim()
       });
       odCurrentPath = nextFolder;
-      toast('OneDrive settings saved');
+      autoSync?.refreshStatus?.();
+      toast('Sync settings saved');
       draw();
     });
 
