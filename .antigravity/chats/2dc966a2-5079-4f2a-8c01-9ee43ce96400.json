@@ -724,6 +724,18 @@
       "created_at": "2026-12-21T22:50:03.036Z",
       "sender": "ios",
       "is_cancelled": false
+    },
+    {
+      "id": "e51a3159-c827-4621-9b69-21a7c4493a38",
+      "role": "agent",
+      "content": "Expanded Messenger avatars to **32 Field animals** and **32 CAD plants** (64 total), all in the same minimal single-weight black-and-white line art style (`48×48`, `fill=\"none\"`, `stroke=\"currentColor\"`):\n\n### Updated sets\n- **Field — 32 Animals** ([avatars.js](https://github.com/Brainus-tentacles/my-project-2/blob/main/src/dashboard/avatars.js)): Fox, Owl, Bear, Deer, Hare, Hawk, Turtle, Heron, Wolf, Cat, Dog, Otter, Beaver, Raccoon, Squirrel, Hedgehog, Bat, Swan, Duck, Crow, Crane, Pelican, Fish, Whale, Dolphin, Octopus, Crab, Snail, Frog, Butterfly, Bee, Dragonfly\n- **CAD — 32 Plants** ([avatars.js](https://github.com/Brainus-tentacles/my-project-2/blob/main/src/dashboard/avatars.js)): Fern, Monstera, Tulip, Cactus, Pine, Ginkgo, Sprout, Olive, Palm, Oak, Maple, Willow, Bamboo, Bonsai, Lotus, Daisy, Sunflower, Rose, Lavender, Poppy, Clover, Eucalyptus, Ivy, Aloe, Agave, Mushroom, Acorn, Wheat, Reed, Thistle, Fig Leaf, Dandelion\n\n### UI & cache updates\n- **[messenger.js](https://github.com/Brainus-tentacles/my-project-2/blob/main/src/dashboard/views/messenger.js)** — Role toggle and prompt now dynamically display the counts (`32 Animals` / `32 Plants`).\n- **[dashboard.css](https://github.com/Brainus-tentacles/my-project-2/blob/main/styles/dashboard.css)** — Made `.avatar-grid` cleanly scrollable (`max-height: 292px; overflow-y: auto;`) so the picker stays compact on both desktop and mobile while keeping the confirm button visible.\n- **[sw.js](https://github.com/Brainus-tentacles/my-project-2/blob/main/sw.js)** — Bumped cache to `jsi-fieldops-v18`.\n- **[avatars.test.mjs](https://github.com/Brainus-tentacles/my-project-2/blob/main/tests/avatars.test.mjs)** — Updated test assertions to verify `>= 30` options per team and unique IDs across all 64 avatars.\n\n### Verification\n- All **64 SVGs** parsed cleanly as valid XML.\n- `node --check` passed on [avatars.js](https://github.com/Brainus-tentacles/my-project-2/blob/main/src/dashboard/avatars.js), [messenger.js](https://github.com/Brainus-tentacles/my-project-2/blob/main/src/dashboard/views/messenger.js), and [sw.js](https://github.com/Brainus-tentacles/my-project-2/blob/main/sw.js).\n- `npm test` — **49/49 passed**.\n\nPreview the site here: https://antigravity.luch.dev/site/f7661516-3350-4c18-a296-739209d96769/d43034b2c447ab84ac26f9ab/\n\nOnce saved, GitHub Actions will also automatically rebuild and update the live Android APK at https://github.com/Brainus-tentacles/my-project-2/releases/download/latest/JSI-FieldOps-Android.apk (~2 minutes).",
+      "status": "completed",
+      "model": "gemini-helium-high",
+      "client_type": "gemini-bridge",
+      "parent_message_id": "f724b3f2-2a2a-49e8-ba0a-0dba7439b3d4",
+      "created_at": "2026-12-21T22:51:33.653Z",
+      "sender": "macOS",
+      "is_cancelled": false
     }
   ]
 }
