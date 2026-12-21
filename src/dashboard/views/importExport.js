@@ -574,7 +574,7 @@ export function renderImportExport(container, { store, openViewer, toast, autoSy
           <div class="panel-divider"></div>
           <div class="ie-quick-actions">
             <button type="button" class="btn btn-secondary" id="ie-view-btn">Open Plot in Viewer &raquo;</button>
-            <button type="button" class="btn btn-danger" id="ie-reset-btn">Reset Demo Data</button>
+            <button type="button" class="btn btn-danger" id="ie-reset-btn">Clear Local Data</button>
           </div>
         </section>
       </div>
@@ -748,7 +748,7 @@ export function renderImportExport(container, { store, openViewer, toast, autoSy
       store.resetDemoData();
       pasteText = '';
       preview = null;
-      toast('Demo data restored');
+      toast('Local data cleared — ready for manual entry');
       draw();
     });
   }

@@ -12,6 +12,7 @@ export function renderProjects(container, { store, navigate, toast }) {
     const projects = state.projects.filter(
       (p) => statusFilter === 'All' || p.status === statusFilter
     );
+    const crewMembers = store.getCrewMembers();
     const editProj = editingId ? state.projects.find((p) => p.id === editingId) : null;
 
     container.innerHTML = `
@@ -57,8 +58,11 @@ export function renderProjects(container, { store, navigate, toast }) {
               <input class="input" name="datum" value="${escapeHtml(editProj?.datum || 'NAD83 / State Plane (US ft)')}" />
             </label>
             <label class="field">
-              <span>Assigned Crew</span>
-              <input class="input" name="crew" value="${escapeHtml(editProj?.crew || 'A. Rivera, M. Chen')}" />
+              <span>Assigned Crew / CAD</span>
+              <input class="input" name="crew" list="proj-crew-datalist" value="${escapeHtml(editProj?.crew || '')}" placeholder="Enter crew / CAD names" />
+              <datalist id="proj-crew-datalist">
+                ${crewMembers.map((m) => `<option value="${escapeHtml(m.role ? `${m.name} (${m.role})` : m.name)}"></option>`).join('')}
+              </datalist>
             </label>
           </div>
           <div class="form-actions">
@@ -70,7 +74,7 @@ export function renderProjects(container, { store, navigate, toast }) {
 
       <div class="projects-grid">
         ${projects.length === 0
-          ? `<div class="empty-state">No projects in this status.</div>`
+          ? `<div class="empty-state">No projects yet. Click <strong>+ New Project</strong> above to create one manually.</div>`
           : projects
               .map((p) => {
                 const isActive = p.id === activeId;
@@ -100,13 +104,43 @@ export function renderProjects(container, { store, navigate, toast }) {
                         ? `<button type="button" class="btn btn-sm btn-primary" data-open-overview="${escapeHtml(p.id)}">Open Overview</button>`
                         : `<button type="button" class="btn btn-sm btn-primary" data-set-active="${escapeHtml(p.id)}">Set Active</button>`}
                       <button type="button" class="btn btn-sm btn-secondary" data-edit="${escapeHtml(p.id)}">Edit</button>
-                      <button type="button" class="btn btn-sm btn-danger" data-delete="${escapeHtml(p.id)}" ${state.projects.length <= 1 ? 'disabled title="At least one project is required"' : ''}>Delete</button>
+                      <button type="button" class="btn btn-sm btn-danger" data-delete="${escapeHtml(p.id)}">Delete</button>
                     </div>
                   </article>
                 `;
               })
               .join('')}
       </div>
+
+      <section class="panel" style="margin-top:16px;">
+        <div class="panel-header">
+          <div>
+            <h3>Field &amp; CAD Team Roster</h3>
+            <p class="panel-sub">Manually add your crew chiefs, field techs, and office CAD staff for quick selection across Projects, Field Notes &amp; Messenger.</p>
+          </div>
+          <span class="chip">${crewMembers.length} member${crewMembers.length === 1 ? '' : 's'}</span>
+        </div>
+
+        <form id="crew-add-form" class="od-device-form">
+          <input class="input" name="name" placeholder="Full name or initials (e.g. J. Smith)" required style="flex:1; min-width:180px;" />
+          <input class="input" name="role" placeholder="Role (e.g. Field, Crew Chief, Office CAD, PLS)" style="flex:1; min-width:180px;" />
+          <button type="submit" class="btn btn-sm btn-primary">+ Add Member</button>
+        </form>
+
+        ${crewMembers.length === 0
+          ? `<p class="muted-text">No team members added yet. Add your Field &amp; CAD staff above.</p>`
+          : `<div class="od-file-list">
+              ${crewMembers.map((m) => `
+                <div class="od-file-row">
+                  <div class="od-file-info">
+                    <strong>${escapeHtml(m.name)}</strong>
+                    ${m.role ? `<span class="muted-small">${escapeHtml(m.role)}</span>` : ''}
+                  </div>
+                  <button type="button" class="btn btn-sm btn-danger" data-del-crew="${escapeHtml(m.id)}">Remove</button>
+                </div>
+              `).join('')}
+            </div>`}
+      </section>
     `;
 
     container.querySelectorAll('[data-status]').forEach((btn) => {
@@ -181,6 +215,25 @@ export function renderProjects(container, { store, navigate, toast }) {
         const id = btn.getAttribute('data-delete');
         if (store.deleteProject(id)) {
           toast('Project deleted');
+          draw();
+        }
+      });
+    });
+
+    container.querySelector('#crew-add-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const added = store.addCrewMember(fd.get('name'), fd.get('role'));
+      if (added) {
+        toast(`Added ${added.name} to team roster`);
+        draw();
+      }
+    });
+
+    container.querySelectorAll('[data-del-crew]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (store.deleteCrewMember(btn.getAttribute('data-del-crew'))) {
+          toast('Removed team member');
           draw();
         }
       });

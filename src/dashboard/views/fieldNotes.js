@@ -401,7 +401,7 @@ export function renderFieldNotes(container, { store, openViewer, toast }) {
                     </label>
                     <label class="fb-field">
                       <span>TIE 1 TO</span>
-                      <input class="fb-input" data-arr="boundary.monuments" data-idx="${i}" data-key="tie1To" value="${escapeHtml(m.tie1To)}" placeholder="Oakridge Rd CL" />
+                      <input class="fb-input" data-arr="boundary.monuments" data-idx="${i}" data-key="tie1To" value="${escapeHtml(m.tie1To)}" placeholder="Road CL / feature" />
                     </label>
                     <label class="fb-field">
                       <span>TIE 2 DIST (ft)</span>
@@ -700,7 +700,7 @@ export function renderFieldNotes(container, { store, openViewer, toast }) {
             <div class="fb-grid">
               <label class="fb-field">
                 <span>SIGNED BY (INITIALS / NAME)</span>
-                <input class="fb-input" data-fb-path="signOff.signedBy" value="${escapeHtml(so.signedBy)}" placeholder="A. Rivera" />
+                <input class="fb-input" data-fb-path="signOff.signedBy" value="${escapeHtml(so.signedBy)}" placeholder="Crew / PLS name" />
               </label>
               <label class="fb-field">
                 <span>DATE</span>
@@ -960,7 +960,7 @@ export function renderFieldNotes(container, { store, openViewer, toast }) {
             </label>
             <label class="field">
               <span>Crew Member</span>
-              <input class="input" name="crew" value="${escapeHtml(editNote?.crew || 'A. Rivera')}" placeholder="Crew initials / name" />
+              <input class="input" name="crew" value="${escapeHtml(editNote?.crew || '')}" placeholder="Crew initials / name" />
             </label>
             <label class="field">
               <span>Weather</span>
