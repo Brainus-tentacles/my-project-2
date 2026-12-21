@@ -70,8 +70,11 @@ function safeSlug(name) {
     .replace(/^-+|-+$/g, '') || 'project';
 }
 
-export function renderImportExport(container, { store, openViewer, toast }) {
-  let activeTab = 'general'; // 'general' | 'magnet' | 'civil3d'
+export function renderImportExport(container, { store, openViewer, toast, initialTab = 'general' }) {
+  let activeTab =
+    initialTab === 'magnet' || initialTab === 'civil3d' || initialTab === 'onedrive'
+      ? initialTab
+      : 'general';
   let pasteText = '';
   let pointFormat = 'auto';
   let exportOrder = 'pnezd';
@@ -80,6 +83,18 @@ export function renderImportExport(container, { store, openViewer, toast }) {
   let preview = null;
   let translatorInput = '500,5080.00,5060.00,413.20,EOP1 ST\n501,5082.50,5110.00,413.50,EOP1\n502,5085.00,5165.00,413.90,EOP1 END\n503,5100.00,5100.00,414.00,BLDG1 ST\n504,5100.00,5140.00,414.00,BLDG1\n505,5128.00,5140.00,414.00,BLDG1 CLOSE';
   let translatorOutput = '';
+
+  // OneDrive UI state
+  let odCurrentPath = normalizeOneDriveFolderPath(store.getOneDriveConfig().folderPath || DEFAULT_ONEDRIVE_FOLDER);
+  let odFiles = [];
+  let odLoaded = false;
+  let odLoading = false;
+  let odError = '';
+  let odBusyText = '';
+  let odLocalDirHandle = null;
+  let odLocalFiles = [];
+  let odLocalSubfolder = '';
+  let odShowSetup = !isOneDriveConnected();
 
   function markFieldBookExport(flagKey) {
     const fb = store.getFieldBook();
@@ -273,6 +288,7 @@ export function renderImportExport(container, { store, openViewer, toast }) {
           <button type="button" role="tab" aria-selected="${activeTab === 'general'}" class="subtab-btn ${activeTab === 'general' ? 'active' : ''}" data-ie-tab="general">⇄ All Formats</button>
           <button type="button" role="tab" aria-selected="${activeTab === 'magnet'}" class="subtab-btn ${activeTab === 'magnet' ? 'active' : ''}" data-ie-tab="magnet">📡 Topcon MAGNET Field</button>
           <button type="button" role="tab" aria-selected="${activeTab === 'civil3d'}" class="subtab-btn ${activeTab === 'civil3d' ? 'active' : ''}" data-ie-tab="civil3d">📐 Autodesk Civil 3D</button>
+          <button type="button" role="tab" aria-selected="${activeTab === 'onedrive'}" class="subtab-btn ${activeTab === 'onedrive' ? 'active' : ''}" data-ie-tab="onedrive">☁ OneDrive</button>
         </div>
         <span class="chip">${escapeHtml(project.points.length)} pts • ${escapeHtml(project.linework.length)} lines</span>
       </div>
@@ -291,6 +307,8 @@ export function renderImportExport(container, { store, openViewer, toast }) {
       renderMagnetTab(host, project, fb, slug);
     } else if (activeTab === 'civil3d') {
       renderCivil3dTab(host, project, fb, slug);
+    } else if (activeTab === 'onedrive') {
+      renderOneDriveTab(host, project, fb, slug);
     } else {
       renderGeneralTab(host, project, fb, slug);
     }
@@ -1113,6 +1131,736 @@ export function renderImportExport(container, { store, openViewer, toast }) {
       pasteText = translatorOutput;
       activeTab = 'general';
       parseTextInput(translatorOutput, 'translated-f2f.txt');
+    });
+  }
+
+  /* =========================================================
+   * TAB 4: Microsoft OneDrive Cloud & Local Sync Hub
+   * ========================================================= */
+  async function loadOneDriveListing(targetPath = odCurrentPath) {
+    const cfg = store.getOneDriveConfig();
+    odLoading = true;
+    odError = '';
+    odCurrentPath = normalizeOneDriveFolderPath(targetPath);
+    draw();
+    try {
+      const accessToken = await getValidOneDriveToken();
+      if (!accessToken) {
+        odError = 'Not connected to Microsoft OneDrive.';
+        odFiles = [];
+        return;
+      }
+      if (!cfg.accountName && !cfg.accountEmail) {
+        try {
+          const prof = await fetchMicrosoftProfile(accessToken);
+          store.updateOneDriveConfig({
+            accountName: prof.displayName || '',
+            accountEmail: prof.mail || prof.userPrincipalName || ''
+          });
+        } catch {
+          // Non-fatal profile fetch
+        }
+      }
+      const res = await listOneDriveFiles({
+        folderPath: odCurrentPath,
+        mode: cfg.mode,
+        createIfMissing: true,
+        accessToken
+      });
+      odCurrentPath = res.path;
+      odFiles = res.items;
+      odLoaded = true;
+    } catch (err) {
+      odError = err?.message || 'Could not load OneDrive files.';
+    } finally {
+      odLoading = false;
+      draw();
+    }
+  }
+
+  async function importContentIntoProject(fileName, content, isBinary = false) {
+    const lower = String(fileName || '').toLowerCase();
+    if (isBinary && lower.endsWith('.dwg')) {
+      busyMessage = `Decoding AutoCAD DWG from OneDrive (${fileName})…`;
+      draw();
+      try {
+        const parsed = await parseDwgFile(content, fileName);
+        preview = {
+          kind: 'dwg',
+          filename: fileName,
+          label: `${fileName} (${parsed.metadata?.version || 'DWG'})`,
+          points: parsed.points || [],
+          linework: parsed.linework || [],
+          cadEntities: parsed.cadEntities || [],
+          cadLayers: parsed.cadLayers || [],
+          codes: [],
+          metadata: parsed.metadata || {},
+          thumbnailDataUrl: parsed.thumbnailDataUrl || null,
+          errors: parsed.errors || []
+        };
+        activeTab = 'general';
+        toast(`Loaded ${fileName} from OneDrive — review & click Import`);
+      } catch (err) {
+        toast(`Could not parse DWG: ${err.message}`);
+      } finally {
+        busyMessage = '';
+        draw();
+      }
+      return;
+    }
+
+    const text = typeof content === 'string' ? content : new TextDecoder('utf-8').decode(content);
+    pasteText = text.length <= 40000 ? text : '';
+    activeTab = 'general';
+    parseTextInput(text, fileName);
+    toast(`Loaded ${fileName} from OneDrive — review & click Import`);
+  }
+
+  async function uploadProjectDeliverable(kind, project, fb, slug) {
+    const cfg = store.getOneDriveConfig();
+    let fileName = '';
+    let content = '';
+    let mime = 'text/plain;charset=utf-8';
+
+    switch (kind) {
+      case 'backup': {
+        odBusyText = 'Backing up full project to OneDrive…';
+        draw();
+        try {
+          const accessToken = await getValidOneDriveToken();
+          if (!accessToken) throw new Error('Connect Microsoft OneDrive first.');
+          const bundle = store.exportProjectBundle(project.id);
+          const uploaded = await backupProjectToOneDrive({
+            bundle,
+            projectSlug: `${project.jobNumber}-${slug}`,
+            folderPath: cfg.folderPath,
+            mode: cfg.mode,
+            accessToken
+          });
+          store.updateOneDriveConfig({
+            lastSyncAt: Date.now(),
+            lastSyncStatus: `Backed up ${uploaded.name}`
+          });
+          toast(`Backed up to OneDrive: ${uploaded.path}`);
+          odLoaded = false;
+        } catch (err) {
+          toast(err?.message || 'Backup failed');
+        } finally {
+          odBusyText = '';
+          draw();
+        }
+        return;
+      }
+      case 'csv':
+        fileName = `${slug}-points-pnezd.csv`;
+        content = serializeCsvPoints(project.points || []);
+        mime = 'text/csv;charset=utf-8';
+        break;
+      case 'dxf':
+        fileName = `${slug}.dxf`;
+        content = serializeDxf(project);
+        mime = 'application/dxf';
+        break;
+      case 'landxml':
+        fileName = `${slug}-civil3d.xml`;
+        content = serializeCivil3dLandXmlEnhanced(project, fb);
+        mime = 'application/xml';
+        break;
+      case 'fbk':
+        fileName = `${slug}-civil3d.fbk`;
+        content = serializeCivil3dFbkEnhanced(project, fb);
+        break;
+      case 'rw5':
+        fileName = `${slug}-magnet.rw5`;
+        content = serializeMagnetRawRw5(project, fb);
+        break;
+      case 'mxl':
+        fileName = `${slug}-codes.mxl`;
+        content = serializeMagnetCodeLibraryMxl(project);
+        mime = 'application/xml';
+        break;
+      case 'geojson':
+        fileName = `${slug}.geojson`;
+        content = JSON.stringify(serializeGeoJson(project), null, 2);
+        mime = 'application/geo+json';
+        break;
+      case 'scr':
+        fileName = `${slug}.scr`;
+        content = serializeAutoCadScript(project);
+        break;
+      default:
+        return;
+    }
+
+    const targetFolder = odCurrentPath || cfg.folderPath || DEFAULT_ONEDRIVE_FOLDER;
+
+    // If local OneDrive folder is active and cloud isn't connected, write directly to local folder
+    if (!isOneDriveConnected() && odLocalDirHandle) {
+      odBusyText = `Saving ${fileName} to local OneDrive folder…`;
+      draw();
+      try {
+        const saved = await saveFileToLocalFolder({
+          dirHandle: odLocalDirHandle,
+          subfolder: odLocalSubfolder,
+          fileName,
+          content
+        });
+        odLocalFiles = await listLocalFolderFiles({ dirHandle: odLocalDirHandle, subfolder: odLocalSubfolder });
+        store.updateOneDriveConfig({
+          lastSyncAt: Date.now(),
+          lastSyncStatus: `Saved ${saved.name} locally`
+        });
+        toast(`Saved ${saved.path} to local OneDrive folder`);
+      } catch (err) {
+        toast(err?.message || 'Could not save to local folder');
+      } finally {
+        odBusyText = '';
+        draw();
+      }
+      return;
+    }
+
+    odBusyText = `Uploading ${fileName} to OneDrive…`;
+    draw();
+    try {
+      const accessToken = await getValidOneDriveToken();
+      if (!accessToken) throw new Error('Connect Microsoft OneDrive (or pick a Local OneDrive folder) first.');
+      const uploaded = await uploadOneDriveFile({
+        folderPath: targetFolder,
+        mode: cfg.mode,
+        fileName,
+        content,
+        contentType: mime,
+        accessToken
+      });
+      if (kind === 'dxf') markFieldBookExport('exportedDxf');
+      if (kind === 'csv') markFieldBookExport('exportedPnezd');
+      store.updateOneDriveConfig({
+        lastSyncAt: Date.now(),
+        lastSyncStatus: `Uploaded ${uploaded.name}`
+      });
+      toast(`Uploaded to OneDrive: ${uploaded.path}`);
+      await loadOneDriveListing(targetFolder);
+    } catch (err) {
+      toast(err?.message || 'OneDrive upload failed');
+      odBusyText = '';
+      draw();
+    }
+  }
+
+  function renderOneDriveTab(host, project, fb, slug) {
+    const cfg = store.getOneDriveConfig();
+    const connected = isOneDriveConnected();
+    const redirectUri = getDefaultRedirectUri();
+    const canPickLocal = isLocalFolderPickerSupported();
+    const pathSegments = odCurrentPath.split('/').filter(Boolean);
+    const parentPath = pathSegments.length > 1 ? `/${pathSegments.slice(0, -1).join('/')}` : '/';
+
+    if (connected && !odLoaded && !odLoading && !odError) {
+      loadOneDriveListing(odCurrentPath);
+    }
+
+    host.innerHTML = `
+      <div class="od-stack">
+        <!-- Connection & Account Panel -->
+        <section class="panel ie-card">
+          <div class="panel-header">
+            <div>
+              <h3>☁ Microsoft OneDrive Connection</h3>
+              <p class="panel-sub">
+                ${connected
+                  ? `Connected${cfg.accountName ? ` as <strong>${escapeHtml(cfg.accountName)}</strong>` : ''}${cfg.accountEmail ? ` (${escapeHtml(cfg.accountEmail)})` : ''}`
+                  : 'Sync JSI FieldOps backups, .DWG/.DXF drawings, LandXML, .FBK, and MAGNET files directly with OneDrive.'}
+              </p>
+            </div>
+            <div class="od-head-badges">
+              <span class="chip ${connected ? 'od-chip-connected' : ''}">${connected ? '● Connected' : '○ Not connected'}</span>
+              <button type="button" class="btn btn-sm btn-secondary" id="od-toggle-setup">${odShowSetup ? 'Hide Setup' : 'Configure'}</button>
+              ${connected ? `<button type="button" class="btn btn-sm btn-danger" id="od-disconnect-btn">Disconnect</button>` : ''}
+            </div>
+          </div>
+
+          ${cfg.lastSyncAt ? `
+            <div class="od-sync-strip">
+              <span>Last sync: <strong>${escapeHtml(formatRelativeTime(cfg.lastSyncAt))}</strong></span>
+              ${cfg.lastSyncStatus ? `<span>• ${escapeHtml(cfg.lastSyncStatus)}</span>` : ''}
+            </div>
+          ` : ''}
+
+          ${odBusyText ? `<div class="od-busy-banner">${escapeHtml(odBusyText)}</div>` : ''}
+
+          ${odShowSetup ? `
+            <form class="od-setup-form" id="od-setup-form">
+              <div class="form-grid">
+                <label class="field">
+                  <span>Microsoft Entra (Azure) App Client ID *</span>
+                  <input class="input mono" name="clientId" required value="${escapeHtml(cfg.clientId)}" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" />
+                </label>
+                <label class="field">
+                  <span>Tenant</span>
+                  <input class="input mono" name="tenant" value="${escapeHtml(cfg.tenant || 'common')}" placeholder="common | organizations | consumers | tenant-id" />
+                </label>
+                <label class="field">
+                  <span>Access Scope Mode</span>
+                  <select class="input" name="mode">
+                    <option value="folder" ${cfg.mode === 'folder' ? 'selected' : ''}>Full OneDrive Folder (Files.ReadWrite)</option>
+                    <option value="approot" ${cfg.mode === 'approot' ? 'selected' : ''}>Private App Folder only (Files.ReadWrite.AppFolder)</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span>Default OneDrive Folder</span>
+                  <input class="input mono" name="folderPath" value="${escapeHtml(cfg.folderPath || DEFAULT_ONEDRIVE_FOLDER)}" placeholder="/JSI-FieldOps" />
+                </label>
+              </div>
+
+              <div class="od-redirect-box">
+                <div>
+                  <strong>SPA Redirect URI</strong> (add this exact URL under <em>Authentication → Single-page application</em> in Azure Entra ID):
+                  <div class="mono od-redirect-uri">${escapeHtml(redirectUri)}</div>
+                </div>
+                <button type="button" class="btn btn-sm btn-secondary" id="od-copy-redirect">Copy URI</button>
+              </div>
+
+              <div class="form-actions">
+                <button type="submit" class="btn btn-secondary">Save Settings</button>
+                <button type="button" class="btn btn-primary" id="od-connect-btn">Sign in with Microsoft OneDrive</button>
+              </div>
+            </form>
+          ` : ''}
+        </section>
+
+        <div class="ie-grid">
+          <!-- Send / Backup to OneDrive -->
+          <section class="panel ie-card">
+            <div class="panel-header">
+              <div>
+                <h3>Send Project to OneDrive</h3>
+                <p class="panel-sub">Active job: <strong>${escapeHtml(project.jobNumber)} • ${escapeHtml(project.name)}</strong></p>
+              </div>
+            </div>
+
+            <div class="export-list">
+              <div class="export-row">
+                <div>
+                  <strong>Full Project Backup (.json)</strong>
+                  <p class="muted-small">Saves all points, linework, notes, field book &amp; sketch to <code>/Backups</code></p>
+                </div>
+                <button type="button" class="btn btn-sm btn-primary" data-od-upload="backup" ${!connected ? 'disabled' : ''}>Backup Now</button>
+              </div>
+
+              <div class="export-row">
+                <div>
+                  <strong>Survey Points &amp; CAD</strong>
+                  <p class="muted-small">Upload straight to <code>${escapeHtml(odCurrentPath)}</code></p>
+                </div>
+                <div class="export-btns">
+                  <button type="button" class="btn btn-sm btn-secondary" data-od-upload="csv" ${!connected && !odLocalDirHandle ? 'disabled' : ''}>.csv</button>
+                  <button type="button" class="btn btn-sm btn-secondary" data-od-upload="dxf" ${!connected && !odLocalDirHandle ? 'disabled' : ''}>.dxf</button>
+                  <button type="button" class="btn btn-sm btn-secondary" data-od-upload="geojson" ${!connected && !odLocalDirHandle ? 'disabled' : ''}>.geojson</button>
+                  <button type="button" class="btn btn-sm btn-secondary" data-od-upload="scr" ${!connected && !odLocalDirHandle ? 'disabled' : ''}>.scr</button>
+                </div>
+              </div>
+
+              <div class="export-row">
+                <div>
+                  <strong>Civil 3D &amp; MAGNET Deliverables</strong>
+                  <p class="muted-small">LandXML 1.2, Field Book, Raw RW5 &amp; Code Library</p>
+                </div>
+                <div class="export-btns">
+                  <button type="button" class="btn btn-sm btn-secondary" data-od-upload="landxml" ${!connected && !odLocalDirHandle ? 'disabled' : ''}>.xml</button>
+                  <button type="button" class="btn btn-sm btn-secondary" data-od-upload="fbk" ${!connected && !odLocalDirHandle ? 'disabled' : ''}>.fbk</button>
+                  <button type="button" class="btn btn-sm btn-secondary" data-od-upload="rw5" ${!connected && !odLocalDirHandle ? 'disabled' : ''}>.rw5</button>
+                  <button type="button" class="btn btn-sm btn-secondary" data-od-upload="mxl" ${!connected && !odLocalDirHandle ? 'disabled' : ''}>.mxl</button>
+                </div>
+              </div>
+
+              <div class="export-row">
+                <div>
+                  <strong>Upload Local File to OneDrive</strong>
+                  <p class="muted-small">Push any <code>.dwg</code>, <code>.dxf</code>, PDF, or photo to <code>${escapeHtml(odCurrentPath)}</code></p>
+                </div>
+                <label class="btn btn-sm btn-secondary od-file-label ${!connected && !odLocalDirHandle ? 'is-disabled' : ''}">
+                  Choose File
+                  <input type="file" id="od-local-upload-input" hidden ${!connected && !odLocalDirHandle ? 'disabled' : ''} />
+                </label>
+              </div>
+            </div>
+          </section>
+
+          <!-- Zero-setup Local OneDrive Sync Folder -->
+          <section class="panel ie-card">
+            <div class="panel-header">
+              <div>
+                <h3>Local OneDrive Sync Folder</h3>
+                <p class="panel-sub">No Azure setup needed — uses your synced OneDrive desktop folder directly</p>
+              </div>
+              <span class="chip">${odLocalDirHandle ? 'Folder Active' : 'Desktop'}</span>
+            </div>
+
+            ${canPickLocal ? `
+              <div class="od-local-actions">
+                <button type="button" class="btn btn-sm btn-primary" id="od-pick-local-btn">
+                  ${odLocalDirHandle ? 'Switch Local Folder' : 'Pick OneDrive Folder'}
+                </button>
+                ${odLocalDirHandle ? `<button type="button" class="btn btn-sm btn-secondary" id="od-refresh-local-btn">Refresh</button>` : ''}
+                ${odLocalDirHandle && odLocalSubfolder ? `<button type="button" class="btn btn-sm btn-secondary" id="od-local-up-btn">↑ Up</button>` : ''}
+              </div>
+
+              ${odLocalDirHandle ? `
+                <div class="od-path-bar mono">
+                  📁 ${escapeHtml(odLocalDirHandle.name)}${odLocalSubfolder ? `/${escapeHtml(odLocalSubfolder)}` : ''}
+                </div>
+                <div class="od-file-list">
+                  ${odLocalFiles.length === 0
+                    ? `<div class="muted-text" style="padding:12px;">Empty folder. Use the export buttons on the left to save files here.</div>`
+                    : odLocalFiles.map((item) => `
+                        <div class="od-file-row">
+                          <div class="od-file-info">
+                            <strong>${item.isFolder ? '📁' : '📄'} ${escapeHtml(item.name)}</strong>
+                            ${!item.isFolder ? `<span class="muted-small">${escapeHtml(formatFileSize(item.size))}</span>` : ''}
+                          </div>
+                          <div class="od-file-actions">
+                            ${item.isFolder
+                              ? `<button type="button" class="btn btn-sm btn-secondary" data-local-open-dir="${escapeHtml(item.name)}">Open</button>`
+                              : `<button type="button" class="btn btn-sm btn-primary" data-local-import="${escapeHtml(item.name)}">Import</button>`}
+                          </div>
+                        </div>
+                      `).join('')}
+                </div>
+              ` : `
+                <div class="int-note">
+                  <strong>Tip:</strong> On Windows or macOS with the Microsoft OneDrive app installed, click <strong>Pick OneDrive Folder</strong> and select your local OneDrive folder (e.g. <code>OneDrive/JSI-FieldOps</code>). Files saved there sync automatically to the cloud across your crews.
+                </div>
+              `}
+            ` : `
+              <div class="int-note">
+                Your browser doesn’t support direct folder picking (File System Access API). Use <strong>Microsoft OneDrive Cloud sign-in</strong> above — it works on every browser, iPad, iPhone, and desktop.
+              </div>
+            `}
+          </section>
+        </div>
+
+        <!-- Cloud OneDrive Browser -->
+        <section class="panel ie-card">
+          <div class="panel-header">
+            <div>
+              <h3>OneDrive Cloud Files</h3>
+              <p class="panel-sub">Browse, import straight into <strong>${escapeHtml(project.name)}</strong>, share links, or manage files</p>
+            </div>
+            <div class="od-browser-controls">
+              <button type="button" class="btn btn-sm btn-secondary" id="od-up-btn" ${!connected || odCurrentPath === '/' ? 'disabled' : ''}>↑ Up</button>
+              <button type="button" class="btn btn-sm btn-secondary" id="od-root-btn" ${!connected ? 'disabled' : ''}>Home Folder</button>
+              <button type="button" class="btn btn-sm btn-secondary" id="od-refresh-btn" ${!connected || odLoading ? 'disabled' : ''}>Refresh</button>
+            </div>
+          </div>
+
+          <div class="od-path-bar mono">
+            <span>${cfg.mode === 'approot' ? 'AppFolder:' : 'OneDrive:'}</span>
+            <strong>${escapeHtml(odCurrentPath)}</strong>
+          </div>
+
+          ${!connected ? `
+            <div class="empty-state">Sign in with Microsoft OneDrive above to browse and sync your cloud survey files inside JSI FieldOps.</div>
+          ` : odLoading ? `
+            <div class="empty-state">Loading files from Microsoft OneDrive…</div>
+          ` : odError ? `
+            <div class="od-error-box">${escapeHtml(odError)}</div>
+          ` : odFiles.length === 0 ? `
+            <div class="empty-state">This OneDrive folder is empty. Use <strong>Backup Now</strong> or the export buttons above to upload files here.</div>
+          ` : `
+            <div class="od-file-list">
+              ${odFiles.map((item) => `
+                <div class="od-file-row">
+                  <div class="od-file-info">
+                    <strong>${item.isFolder ? '📁' : '📄'} ${escapeHtml(item.name)}</strong>
+                    <span class="muted-small">
+                      ${item.isFolder ? `${item.childCount} item${item.childCount === 1 ? '' : 's'}` : escapeHtml(formatFileSize(item.size))}
+                      ${item.lastModified ? ` • ${escapeHtml(formatRelativeTime(Date.parse(item.lastModified)))}` : ''}
+                    </span>
+                  </div>
+                  <div class="od-file-actions">
+                    ${item.isFolder
+                      ? `<button type="button" class="btn btn-sm btn-secondary" data-od-open-dir="${escapeHtml(item.name)}">Open</button>`
+                      : `
+                        <button type="button" class="btn btn-sm btn-primary" data-od-import="${escapeHtml(item.id)}">Import</button>
+                        <button type="button" class="btn btn-sm btn-secondary" data-od-dl="${escapeHtml(item.id)}">Download</button>
+                        <button type="button" class="btn btn-sm btn-secondary" data-od-share="${escapeHtml(item.id)}">Share Link</button>
+                        <button type="button" class="btn btn-sm btn-danger" data-od-del="${escapeHtml(item.id)}">Delete</button>
+                      `}
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          `}
+        </section>
+      </div>
+    `;
+
+    // Wire events
+    host.querySelector('#od-toggle-setup')?.addEventListener('click', () => {
+      odShowSetup = !odShowSetup;
+      draw();
+    });
+
+    host.querySelector('#od-copy-redirect')?.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(redirectUri);
+        toast('Redirect URI copied to clipboard');
+      } catch {
+        toast('Could not copy URI');
+      }
+    });
+
+    host.querySelector('#od-setup-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const nextFolder = normalizeOneDriveFolderPath(fd.get('folderPath'));
+      store.updateOneDriveConfig({
+        clientId: String(fd.get('clientId') || '').trim(),
+        tenant: String(fd.get('tenant') || 'common').trim() || 'common',
+        mode: fd.get('mode') === 'approot' ? 'approot' : 'folder',
+        folderPath: nextFolder
+      });
+      odCurrentPath = nextFolder;
+      toast('OneDrive settings saved');
+      draw();
+    });
+
+    host.querySelector('#od-connect-btn')?.addEventListener('click', async () => {
+      const form = host.querySelector('#od-setup-form');
+      if (form) {
+        const fd = new FormData(form);
+        const nextFolder = normalizeOneDriveFolderPath(fd.get('folderPath'));
+        store.updateOneDriveConfig({
+          clientId: String(fd.get('clientId') || '').trim(),
+          tenant: String(fd.get('tenant') || 'common').trim() || 'common',
+          mode: fd.get('mode') === 'approot' ? 'approot' : 'folder',
+          folderPath: nextFolder
+        });
+      }
+      const latest = store.getOneDriveConfig();
+      if (!latest.clientId) {
+        toast('Enter your Microsoft Entra (Azure) App Client ID first');
+        return;
+      }
+      try {
+        const { url } = await buildOneDriveAuthUrl({
+          clientId: latest.clientId,
+          tenant: latest.tenant,
+          mode: latest.mode,
+          redirectUri
+        });
+        window.location.assign(url);
+      } catch (err) {
+        toast(err?.message || 'Could not start OneDrive sign-in');
+      }
+    });
+
+    host.querySelector('#od-disconnect-btn')?.addEventListener('click', () => {
+      disconnectOneDrive();
+      store.updateOneDriveConfig({ accountName: '', accountEmail: '' });
+      odFiles = [];
+      odLoaded = false;
+      odError = '';
+      odShowSetup = true;
+      toast('Disconnected from Microsoft OneDrive');
+      draw();
+    });
+
+    host.querySelectorAll('[data-od-upload]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        uploadProjectDeliverable(btn.getAttribute('data-od-upload'), project, fb, slug);
+      });
+    });
+
+    host.querySelector('#od-local-upload-input')?.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      odBusyText = `Uploading ${file.name}…`;
+      draw();
+      try {
+        const buf = await file.arrayBuffer();
+        if (!isOneDriveConnected() && odLocalDirHandle) {
+          await saveFileToLocalFolder({
+            dirHandle: odLocalDirHandle,
+            subfolder: odLocalSubfolder,
+            fileName: file.name,
+            content: buf
+          });
+          odLocalFiles = await listLocalFolderFiles({ dirHandle: odLocalDirHandle, subfolder: odLocalSubfolder });
+          toast(`Saved ${file.name} to local OneDrive folder`);
+        } else {
+          const accessToken = await getValidOneDriveToken();
+          if (!accessToken) throw new Error('Connect Microsoft OneDrive first.');
+          const uploaded = await uploadOneDriveFile({
+            folderPath: odCurrentPath,
+            mode: cfg.mode,
+            fileName: file.name,
+            content: buf,
+            contentType: file.type || 'application/octet-stream',
+            accessToken
+          });
+          store.updateOneDriveConfig({ lastSyncAt: Date.now(), lastSyncStatus: `Uploaded ${uploaded.name}` });
+          toast(`Uploaded ${uploaded.name} to OneDrive`);
+          await loadOneDriveListing(odCurrentPath);
+        }
+      } catch (err) {
+        toast(err?.message || 'File upload failed');
+      } finally {
+        odBusyText = '';
+        draw();
+      }
+    });
+
+    // Cloud browser actions
+    host.querySelector('#od-up-btn')?.addEventListener('click', () => loadOneDriveListing(parentPath));
+    host.querySelector('#od-root-btn')?.addEventListener('click', () => loadOneDriveListing(cfg.folderPath || DEFAULT_ONEDRIVE_FOLDER));
+    host.querySelector('#od-refresh-btn')?.addEventListener('click', () => loadOneDriveListing(odCurrentPath));
+
+    host.querySelectorAll('[data-od-open-dir]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const dirName = btn.getAttribute('data-od-open-dir');
+        const next = odCurrentPath === '/' ? `/${dirName}` : `${odCurrentPath}/${dirName}`;
+        loadOneDriveListing(next);
+      });
+    });
+
+    host.querySelectorAll('[data-od-import]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = btn.getAttribute('data-od-import');
+        const item = odFiles.find((f) => f.id === id);
+        if (!item) return;
+        odBusyText = `Downloading ${item.name} from OneDrive…`;
+        draw();
+        try {
+          const accessToken = await getValidOneDriveToken();
+          const isBin = item.name.toLowerCase().endsWith('.dwg');
+          const file = await downloadOneDriveFile({
+            itemId: item.id,
+            downloadUrl: item.downloadUrl,
+            asArrayBuffer: isBin,
+            accessToken
+          });
+          await importContentIntoProject(item.name, file.content, isBin);
+        } catch (err) {
+          toast(err?.message || 'Could not import file from OneDrive');
+        } finally {
+          odBusyText = '';
+          draw();
+        }
+      });
+    });
+
+    host.querySelectorAll('[data-od-dl]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = btn.getAttribute('data-od-dl');
+        const item = odFiles.find((f) => f.id === id);
+        if (!item) return;
+        try {
+          const accessToken = await getValidOneDriveToken();
+          const file = await downloadOneDriveFile({
+            itemId: item.id,
+            downloadUrl: item.downloadUrl,
+            asArrayBuffer: true,
+            accessToken
+          });
+          triggerDownload(item.name, new Blob([file.content]));
+          toast(`Downloaded ${item.name}`);
+        } catch (err) {
+          toast(err?.message || 'Download failed');
+        }
+      });
+    });
+
+    host.querySelectorAll('[data-od-share]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = btn.getAttribute('data-od-share');
+        const item = odFiles.find((f) => f.id === id);
+        if (!item) return;
+        try {
+          const accessToken = await getValidOneDriveToken();
+          let url = '';
+          try {
+            url = await createOneDriveShareLink({ itemId: item.id, scope: 'organization', accessToken });
+          } catch {
+            url = item.webUrl || '';
+          }
+          if (!url) throw new Error('Share link unavailable for this account');
+          await navigator.clipboard.writeText(url);
+          toast(`Copied OneDrive link for ${item.name}`);
+        } catch (err) {
+          toast(err?.message || 'Could not create share link');
+        }
+      });
+    });
+
+    host.querySelectorAll('[data-od-del]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = btn.getAttribute('data-od-del');
+        const item = odFiles.find((f) => f.id === id);
+        if (!item) return;
+        try {
+          const accessToken = await getValidOneDriveToken();
+          await deleteOneDriveFile({ itemId: item.id, accessToken });
+          toast(`Deleted ${item.name} from OneDrive`);
+          await loadOneDriveListing(odCurrentPath);
+        } catch (err) {
+          toast(err?.message || 'Delete failed');
+        }
+      });
+    });
+
+    // Local OneDrive folder actions
+    host.querySelector('#od-pick-local-btn')?.addEventListener('click', async () => {
+      try {
+        odLocalDirHandle = await window.showDirectoryPicker({ mode: 'readwrite' });
+        odLocalSubfolder = '';
+        odLocalFiles = await listLocalFolderFiles({ dirHandle: odLocalDirHandle });
+        toast(`Connected local folder: ${odLocalDirHandle.name}`);
+        draw();
+      } catch (err) {
+        if (err?.name !== 'AbortError') {
+          toast(err?.message || 'Could not open local folder');
+        }
+      }
+    });
+
+    host.querySelector('#od-refresh-local-btn')?.addEventListener('click', async () => {
+      odLocalFiles = await listLocalFolderFiles({ dirHandle: odLocalDirHandle, subfolder: odLocalSubfolder });
+      draw();
+    });
+
+    host.querySelector('#od-local-up-btn')?.addEventListener('click', async () => {
+      const segs = odLocalSubfolder.split('/').filter(Boolean);
+      segs.pop();
+      odLocalSubfolder = segs.join('/');
+      odLocalFiles = await listLocalFolderFiles({ dirHandle: odLocalDirHandle, subfolder: odLocalSubfolder });
+      draw();
+    });
+
+    host.querySelectorAll('[data-local-open-dir]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const name = btn.getAttribute('data-local-open-dir');
+        odLocalSubfolder = odLocalSubfolder ? `${odLocalSubfolder}/${name}` : name;
+        odLocalFiles = await listLocalFolderFiles({ dirHandle: odLocalDirHandle, subfolder: odLocalSubfolder });
+        draw();
+      });
+    });
+
+    host.querySelectorAll('[data-local-import]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const name = btn.getAttribute('data-local-import');
+        const item = odLocalFiles.find((f) => f.name === name && !f.isFolder);
+        if (!item?.handle) return;
+        try {
+          const f = await item.handle.getFile();
+          const isBin = name.toLowerCase().endsWith('.dwg');
+          const content = isBin ? await f.arrayBuffer() : await f.text();
+          await importContentIntoProject(name, content, isBin);
+        } catch (err) {
+          toast(err?.message || 'Could not read local file');
+        }
+      });
     });
   }
 
