@@ -251,6 +251,36 @@ function mergeDitfaState(existing) {
   };
 }
 
+function createDefaultOneDriveState() {
+  return {
+    clientId: '',
+    tenant: 'common',
+    mode: 'folder',
+    folderPath: '/JSI-FieldOps',
+    accountName: '',
+    accountEmail: '',
+    lastSyncAt: null,
+    lastSyncStatus: ''
+  };
+}
+
+function mergeOneDriveState(existing) {
+  const def = createDefaultOneDriveState();
+  if (!existing || typeof existing !== 'object') return def;
+  return {
+    clientId: typeof existing.clientId === 'string' ? existing.clientId.trim() : '',
+    tenant: typeof existing.tenant === 'string' && existing.tenant.trim() ? existing.tenant.trim() : 'common',
+    mode: existing.mode === 'approot' ? 'approot' : 'folder',
+    folderPath: typeof existing.folderPath === 'string' && existing.folderPath.trim()
+      ? existing.folderPath.trim()
+      : def.folderPath,
+    accountName: typeof existing.accountName === 'string' ? existing.accountName : '',
+    accountEmail: typeof existing.accountEmail === 'string' ? existing.accountEmail : '',
+    lastSyncAt: Number.isFinite(Number(existing.lastSyncAt)) ? Number(existing.lastSyncAt) : null,
+    lastSyncStatus: typeof existing.lastSyncStatus === 'string' ? existing.lastSyncStatus : ''
+  };
+}
+
 function createMemoryStorage() {
   const map = new Map();
   return {
@@ -280,6 +310,7 @@ export function createSeedState() {
     activeChannelId: 'ch_field_crew',
     senderIdentity: CREW_IDENTITIES[0],
     ditfa: createDefaultDitfaState(),
+    onedrive: createDefaultOneDriveState(),
     projects: [
       {
         id: projOakridgeId,
@@ -687,6 +718,7 @@ export function createStore(storageAdapter = null) {
             fieldBook: mergeFieldBook(p.fieldBook, p)
           }));
           parsed.ditfa = mergeDitfaState(parsed.ditfa);
+          parsed.onedrive = mergeOneDriveState(parsed.onedrive);
           return parsed;
         }
       }
@@ -1448,6 +1480,22 @@ export function createStore(storageAdapter = null) {
     notify();
   }
 
+  // --- Microsoft OneDrive Config (non-secret; OAuth tokens stored separately) ---
+  function getOneDriveConfig() {
+    state.onedrive = mergeOneDriveState(state.onedrive);
+    return state.onedrive;
+  }
+
+  function updateOneDriveConfig(patch = {}) {
+    state.onedrive = mergeOneDriveState({
+      ...getOneDriveConfig(),
+      ...patch
+    });
+    save();
+    notify();
+    return state.onedrive;
+  }
+
   return {
     subscribe,
     getState,
@@ -1485,6 +1533,8 @@ export function createStore(storageAdapter = null) {
     getDitfaMessages,
     appendDitfaMessage,
     clearDitfaMessages,
+    getOneDriveConfig,
+    updateOneDriveConfig,
     exportProjectBundle,
     importProjectBundle,
     resetDemoData

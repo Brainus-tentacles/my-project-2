@@ -1,5 +1,6 @@
 import {
   escapeHtml,
+  formatRelativeTime,
   parseGeoJson,
   serializeCsvPoints,
   serializeGeoJson
@@ -29,6 +30,26 @@ import {
   translateF2fCodes
 } from '../integrations.js';
 import { exportDwgFile, parseDwgFile } from '../dwgBridge.js';
+import {
+  DEFAULT_ONEDRIVE_FOLDER,
+  buildOneDriveAuthUrl,
+  backupProjectToOneDrive,
+  createOneDriveShareLink,
+  deleteOneDriveFile,
+  disconnectOneDrive,
+  downloadOneDriveFile,
+  fetchMicrosoftProfile,
+  formatFileSize,
+  getDefaultRedirectUri,
+  getValidOneDriveToken,
+  isLocalFolderPickerSupported,
+  isOneDriveConnected,
+  listLocalFolderFiles,
+  listOneDriveFiles,
+  normalizeOneDriveFolderPath,
+  saveFileToLocalFolder,
+  uploadOneDriveFile
+} from '../onedrive.js';
 
 function triggerDownload(filename, content, mimeType) {
   const blob = content instanceof Blob ? content : new Blob([content], { type: mimeType });
