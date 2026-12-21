@@ -20,6 +20,177 @@ function makeId(prefix = 'id') {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 }
 
+export function createDefaultFieldBook(project = {}) {
+  const today = new Date().toISOString().slice(0, 10);
+  const jobClean = String(project.jobNumber || '').replace(/^#/, '');
+  return {
+    template: 'magnet',
+    header: {
+      jobFile: jobClean ? `${jobClean}.MJF` : '',
+      date: today,
+      site: project.location || '',
+      ref: '',
+      crewInst: '',
+      crewRod: '',
+      tabletDc: '',
+      weather: '',
+      instRover: '',
+      coordSys: project.datum || 'NAD83 / State Plane',
+      geoid: 'GEOID18',
+      units: 'US SURVEY FT',
+      codeLib: '',
+      activeLayerPrefix: '',
+      setupSummary: ''
+    },
+    setup: {
+      mode: 'RTK FIXED',
+      baseNetwork: '',
+      occupyPt: '',
+      hi: '',
+      bsPts: '',
+      hr: '',
+      checkShotPt: '',
+      deltaN: '',
+      deltaE: '',
+      deltaZ: '',
+      status: 'OK',
+      closureCheck: 'OK',
+      levelRows: [
+        { id: makeId('lvl'), pt: '', bs: '', hi: '', fs: '', elev: '', desc: '' },
+        { id: makeId('lvl'), pt: '', bs: '', hi: '', fs: '', elev: '', desc: '' },
+        { id: makeId('lvl'), pt: '', bs: '', hi: '', fs: '', elev: '', desc: '' }
+      ],
+      sketchNote: ''
+    },
+    boundary: {
+      monuments: [
+        {
+          id: makeId('mon'),
+          pt: '',
+          action: 'FND',
+          sizeType: '',
+          cap: '',
+          gradeAmt: '',
+          gradeDir: 'ABOVE',
+          tie1Dist: '',
+          tie1To: '',
+          tie2Dist: '',
+          tie2To: '',
+          bearingDiff: '',
+          notFoundAction: '',
+          note: ''
+        }
+      ],
+      generalNote: ''
+    },
+    lineworkNotes: {
+      quickCodes: 'EOP1, EOP2, FL1, BOC1, FNC1',
+      controlFlags: { start: false, end: false, arc: false, close: false },
+      rangeEntries: [
+        { id: makeId('rng'), pts: '', code: '', strNum: '', every: '', pcPt: '' }
+      ],
+      manualEntries: [
+        { id: makeId('man'), pt: '', hr: '', code: '', offset: '', rodHeldOn: '', desc: '' }
+      ],
+      overrides: [
+        { id: makeId('ovr'), fromPt: '', toPt: '', reason: '' }
+      ],
+      photos: [
+        { id: makeId('pho'), imgId: '', description: '' }
+      ]
+    },
+    staking: {
+      mode: 'LINE',
+      designFile: '',
+      task: '',
+      staFrom: '',
+      staTo: '',
+      entries: [
+        {
+          id: makeId('stk'),
+          sta: '',
+          side: 'LT',
+          setType: 'HUB + TACK',
+          offsetFt: '',
+          offsetFrom: '',
+          cutFill: 'CUT',
+          cutFillAmt: '',
+          toRef: 'FG',
+          exceptionNote: '',
+          notifyWho: 'PM',
+          notifyBefore: ''
+        }
+      ]
+    },
+    signOff: {
+      exportedDwg: false,
+      exportedDxf: false,
+      exportedPnezd: false,
+      linework3dVerified: 'N',
+      backedUp: 'N',
+      signedBy: '',
+      date: today,
+      time: ''
+    },
+    sketch: {
+      unit: 'ft',
+      gridSpacing: 20,
+      unitsPerCell: 2,
+      snapToGrid: true,
+      orthoMode: false,
+      showNorthArrow: true,
+      showDimensions: true,
+      showArea: true,
+      showGrid: true,
+      vertices: [],
+      walls: [],
+      markers: [],
+      caption: ''
+    }
+  };
+}
+
+function mergeFieldBook(existing, project) {
+  const def = createDefaultFieldBook(project);
+  if (!existing || typeof existing !== 'object') return def;
+  return {
+    template: existing.template === 'standard' ? 'standard' : 'magnet',
+    header: { ...def.header, ...(existing.header || {}) },
+    setup: {
+      ...def.setup,
+      ...(existing.setup || {}),
+      levelRows: Array.isArray(existing.setup?.levelRows) ? existing.setup.levelRows : def.setup.levelRows
+    },
+    boundary: {
+      ...def.boundary,
+      ...(existing.boundary || {}),
+      monuments: Array.isArray(existing.boundary?.monuments) ? existing.boundary.monuments : def.boundary.monuments
+    },
+    lineworkNotes: {
+      ...def.lineworkNotes,
+      ...(existing.lineworkNotes || {}),
+      controlFlags: { ...def.lineworkNotes.controlFlags, ...(existing.lineworkNotes?.controlFlags || {}) },
+      rangeEntries: Array.isArray(existing.lineworkNotes?.rangeEntries) ? existing.lineworkNotes.rangeEntries : def.lineworkNotes.rangeEntries,
+      manualEntries: Array.isArray(existing.lineworkNotes?.manualEntries) ? existing.lineworkNotes.manualEntries : def.lineworkNotes.manualEntries,
+      overrides: Array.isArray(existing.lineworkNotes?.overrides) ? existing.lineworkNotes.overrides : def.lineworkNotes.overrides,
+      photos: Array.isArray(existing.lineworkNotes?.photos) ? existing.lineworkNotes.photos : def.lineworkNotes.photos
+    },
+    staking: {
+      ...def.staking,
+      ...(existing.staking || {}),
+      entries: Array.isArray(existing.staking?.entries) ? existing.staking.entries : def.staking.entries
+    },
+    signOff: { ...def.signOff, ...(existing.signOff || {}) },
+    sketch: {
+      ...def.sketch,
+      ...(existing.sketch || {}),
+      vertices: Array.isArray(existing.sketch?.vertices) ? existing.sketch.vertices : [],
+      walls: Array.isArray(existing.sketch?.walls) ? existing.sketch.walls : [],
+      markers: Array.isArray(existing.sketch?.markers) ? existing.sketch.markers : []
+    }
+  };
+}
+
 function createMemoryStorage() {
   const map = new Map();
   return {
@@ -144,7 +315,162 @@ export function createSeedState() {
             body: 'Two-lane asphalt road ~24 ft E-P width with double yellow centerline. Mild rutting near east driveway apron.',
             createdAt: now - 35 * 60 * 1000
           }
-        ]
+        ],
+        fieldBook: {
+          template: 'magnet',
+          header: {
+            jobFile: '2026-104.MJF',
+            date: '2026-12-21',
+            site: '1420 Oakridge Rd, Cedar Creek',
+            ref: 'PLAT BK 12 PG 44 / LOT 7',
+            crewInst: 'A. Rivera',
+            crewRod: 'M. Chen',
+            tabletDc: 'Topcon FC-6000 #2',
+            weather: '68°F, Clear, 5 mph NW',
+            instRover: 'GT-1203 / HiPer VR #4',
+            coordSys: 'NAD83 / State Plane',
+            geoid: 'GEOID18',
+            units: 'US SURVEY FT',
+            codeLib: 'FIELDOPS.MXL',
+            activeLayerPrefix: 'V-',
+            setupSummary: 'PT 100 (BS 101, AZ 00°00\'04")'
+          },
+          setup: {
+            mode: 'BACKSIGHT',
+            baseNetwork: 'Local Base on BM1',
+            occupyPt: '100',
+            hi: '5.18',
+            bsPts: '101',
+            hr: '5.00',
+            checkShotPt: '101',
+            deltaN: '+0.01',
+            deltaE: '-0.01',
+            deltaZ: '+0.02',
+            status: 'OK',
+            closureCheck: 'OK / 0.01 ft',
+            levelRows: [
+              { id: 'lvl_oak_1', pt: 'BM1', bs: '4.82', hi: '417.32', fs: '', elev: '412.50', desc: 'Brass disk SW corner pad' },
+              { id: 'lvl_oak_2', pt: 'TP1', bs: '5.14', hi: '418.96', fs: '3.50', elev: '413.82', desc: 'Hub & tack mid parcel' },
+              { id: 'lvl_oak_3', pt: '103', bs: '', hi: '', fs: '0.76', elev: '418.20', desc: 'Conc mon top center' }
+            ],
+            sketchNote: '[BM1] --(SETUP 1)--> [TP1] --(SETUP 2)--> [103]'
+          },
+          boundary: {
+            monuments: [
+              {
+                id: 'mon_oak_1',
+                pt: '101',
+                action: 'FND',
+                sizeType: '5/8" Rebar',
+                cap: 'LS-4419',
+                gradeAmt: '0.2',
+                gradeDir: 'BELOW',
+                tie1Dist: '18.4',
+                tie1To: 'Oakridge Rd CL',
+                tie2Dist: '42.0',
+                tie2To: 'Main Bldg SW Cor',
+                bearingDiff: '00°01\'12"',
+                notFoundAction: '',
+                note: 'Clean plumb monument in grass shoulder.'
+              },
+              {
+                id: 'mon_oak_2',
+                pt: '103',
+                action: 'FND',
+                sizeType: 'Conc Mon w/ Alum Cap',
+                cap: 'CEDAR 2012',
+                gradeAmt: '0.1',
+                gradeDir: 'ABOVE',
+                tie1Dist: '2.4',
+                tie1To: 'Chainlink fence post',
+                tie2Dist: '31.5',
+                tie2To: 'Power pole #14',
+                bearingDiff: '00°03\'20"',
+                notFoundAction: '',
+                note: 'Leaning ~0.08 ft south; flagged and shot top center.'
+              }
+            ],
+            generalNote: 'All 5 boundary corners recovered and verified against plat.'
+          },
+          lineworkNotes: {
+            quickCodes: 'EOP1, EOP2, FL1, BOC1, FNC1, BLDG1',
+            controlFlags: { start: true, end: true, arc: false, close: true },
+            rangeEntries: [
+              { id: 'rng_oak_1', pts: '106 - 109', code: 'CL RD', strNum: '1', every: '50', pcPt: 'N/A' },
+              { id: 'rng_oak_2', pts: '101 - 105', code: 'BNDRY', strNum: '1', every: 'COR', pcPt: 'CLOSE' }
+            ],
+            manualEntries: [
+              { id: 'man_oak_1', pt: '110', hr: '5.20', code: 'SD MH', offset: '0.0', rodHeldOn: 'RIM', desc: '24" RCP out-invert 5.20 ft down from rim' }
+            ],
+            overrides: [
+              { id: 'ovr_oak_1', fromPt: '110', toPt: '111', reason: 'Subsurface storm pipe connected manually per dip & flow' }
+            ],
+            photos: [
+              { id: 'pho_oak_1', imgId: 'IMG_0412', description: 'NE concrete monument leaning south near fence post (Pt 103)' }
+            ]
+          },
+          staking: {
+            mode: 'LINE',
+            designFile: 'OAKRIDGE-GRADING-R2.DWG',
+            task: 'Building Pad Offset Stakes',
+            staFrom: '0+00',
+            staTo: '1+20',
+            entries: [
+              {
+                id: 'stk_oak_1',
+                sta: '0+40',
+                side: 'LT',
+                setType: 'HUB + TACK',
+                offsetFt: '10.0',
+                offsetFrom: 'BLDG N WALL',
+                cutFill: 'FILL',
+                cutFillAmt: '0.45',
+                toRef: 'FG',
+                exceptionNote: 'Verify utility locate before excavation',
+                notifyWho: 'GC',
+                notifyBefore: 'digging footing'
+              }
+            ]
+          },
+          signOff: {
+            exportedDwg: false,
+            exportedDxf: true,
+            exportedPnezd: true,
+            linework3dVerified: 'Y',
+            backedUp: 'Y',
+            signedBy: 'A. Rivera',
+            date: '2026-12-21',
+            time: '16:45'
+          },
+          sketch: {
+            unit: 'ft',
+            gridSpacing: 20,
+            unitsPerCell: 2,
+            snapToGrid: true,
+            orthoMode: true,
+            showNorthArrow: true,
+            showDimensions: true,
+            showArea: true,
+            showGrid: true,
+            vertices: [
+              { id: 'v_oak_1', x: 180, y: 120 },
+              { id: 'v_oak_2', x: 540, y: 120 },
+              { id: 'v_oak_3', x: 540, y: 340 },
+              { id: 'v_oak_4', x: 180, y: 340 }
+            ],
+            walls: [
+              { id: 'w_oak_1', a: 'v_oak_1', b: 'v_oak_2', dimension: '42', label: 'North Wall', note: '' },
+              { id: 'w_oak_2', a: 'v_oak_2', b: 'v_oak_3', dimension: '28', label: 'East Wall', note: 'Overhead bay door 12\'' },
+              { id: 'w_oak_3', a: 'v_oak_3', b: 'v_oak_4', dimension: '42', label: 'South Wall', note: 'Main entry' },
+              { id: 'w_oak_4', a: 'v_oak_4', b: 'v_oak_1', dimension: '28', label: 'West Wall', note: '' }
+            ],
+            markers: [
+              { id: 'm_oak_1', type: 'benchmark', x: 100, y: 400, label: 'BM1' },
+              { id: 'm_oak_2', type: 'control', x: 600, y: 100, label: 'PT 103' }
+            ],
+            caption: 'Main existing metal building footprint — click Draw Wall to add wings/porch or click any wall to edit dimensions.'
+          }
+        }
       },
       {
         id: projRiverwalkId,
@@ -296,7 +622,8 @@ export function createStore(storageAdapter = null) {
             notes: Array.isArray(p.notes) ? p.notes : [],
             cadLayers: Array.isArray(p.cadLayers) ? p.cadLayers : [],
             cadEntities: Array.isArray(p.cadEntities) ? p.cadEntities : [],
-            cadOverlays: Array.isArray(p.cadOverlays) ? p.cadOverlays : []
+            cadOverlays: Array.isArray(p.cadOverlays) ? p.cadOverlays : [],
+            fieldBook: mergeFieldBook(p.fieldBook, p)
           }));
           return parsed;
         }
@@ -371,7 +698,8 @@ export function createStore(storageAdapter = null) {
       cadLayers: Array.isArray(data.cadLayers) ? data.cadLayers : [],
       cadEntities: Array.isArray(data.cadEntities) ? data.cadEntities : [],
       cadOverlays: Array.isArray(data.cadOverlays) ? data.cadOverlays : [],
-      notes: Array.isArray(data.notes) ? data.notes : []
+      notes: Array.isArray(data.notes) ? data.notes : [],
+      fieldBook: mergeFieldBook(data.fieldBook, data)
     };
     state.projects = [project, ...state.projects];
     if (data.setActive !== false) {
@@ -481,6 +809,71 @@ export function createStore(storageAdapter = null) {
       return true;
     }
     return false;
+  }
+
+  // --- Structured Field Book & Sketch ---
+  function getFieldBook(projectId = state.activeProjectId) {
+    const project = state.projects.find((p) => p.id === projectId);
+    if (!project) return null;
+    if (!project.fieldBook) {
+      project.fieldBook = createDefaultFieldBook(project);
+    } else {
+      project.fieldBook = mergeFieldBook(project.fieldBook, project);
+    }
+    return project.fieldBook;
+  }
+
+  function updateFieldBook(patch, projectId = state.activeProjectId) {
+    const project = state.projects.find((p) => p.id === projectId);
+    if (!project) return null;
+    const current = mergeFieldBook(project.fieldBook, project);
+    const next = {
+      template: patch.template !== undefined ? (patch.template === 'standard' ? 'standard' : 'magnet') : current.template,
+      header: patch.header ? { ...current.header, ...patch.header } : current.header,
+      setup: patch.setup ? {
+        ...current.setup,
+        ...patch.setup,
+        levelRows: Array.isArray(patch.setup.levelRows) ? patch.setup.levelRows : current.setup.levelRows
+      } : current.setup,
+      boundary: patch.boundary ? {
+        ...current.boundary,
+        ...patch.boundary,
+        monuments: Array.isArray(patch.boundary.monuments) ? patch.boundary.monuments : current.boundary.monuments
+      } : current.boundary,
+      lineworkNotes: patch.lineworkNotes ? {
+        ...current.lineworkNotes,
+        ...patch.lineworkNotes,
+        controlFlags: patch.lineworkNotes.controlFlags
+          ? { ...current.lineworkNotes.controlFlags, ...patch.lineworkNotes.controlFlags }
+          : current.lineworkNotes.controlFlags,
+        rangeEntries: Array.isArray(patch.lineworkNotes.rangeEntries) ? patch.lineworkNotes.rangeEntries : current.lineworkNotes.rangeEntries,
+        manualEntries: Array.isArray(patch.lineworkNotes.manualEntries) ? patch.lineworkNotes.manualEntries : current.lineworkNotes.manualEntries,
+        overrides: Array.isArray(patch.lineworkNotes.overrides) ? patch.lineworkNotes.overrides : current.lineworkNotes.overrides,
+        photos: Array.isArray(patch.lineworkNotes.photos) ? patch.lineworkNotes.photos : current.lineworkNotes.photos
+      } : current.lineworkNotes,
+      staking: patch.staking ? {
+        ...current.staking,
+        ...patch.staking,
+        entries: Array.isArray(patch.staking.entries) ? patch.staking.entries : current.staking.entries
+      } : current.staking,
+      signOff: patch.signOff ? { ...current.signOff, ...patch.signOff } : current.signOff,
+      sketch: patch.sketch ? {
+        ...current.sketch,
+        ...patch.sketch,
+        vertices: Array.isArray(patch.sketch.vertices) ? patch.sketch.vertices : current.sketch.vertices,
+        walls: Array.isArray(patch.sketch.walls) ? patch.sketch.walls : current.sketch.walls,
+        markers: Array.isArray(patch.sketch.markers) ? patch.sketch.markers : current.sketch.markers
+      } : current.sketch
+    };
+    project.fieldBook = next;
+    touchProject(projectId);
+    save();
+    notify();
+    return next;
+  }
+
+  function updateFieldBookSketch(sketchPatch, projectId = state.activeProjectId) {
+    return updateFieldBook({ sketch: sketchPatch }, projectId);
   }
 
   // --- Points ---
@@ -916,6 +1309,7 @@ export function createStore(storageAdapter = null) {
       cadEntities: Array.isArray(incoming.cadEntities) ? incoming.cadEntities : [],
       cadOverlays: Array.isArray(incoming.cadOverlays) ? incoming.cadOverlays : [],
       notes: Array.isArray(incoming.notes) ? incoming.notes : [],
+      fieldBook: incoming.fieldBook ? mergeFieldBook(incoming.fieldBook, incoming) : undefined,
       setActive: true
     });
     return project;
@@ -943,6 +1337,9 @@ export function createStore(storageAdapter = null) {
     addNote,
     updateNote,
     deleteNote,
+    getFieldBook,
+    updateFieldBook,
+    updateFieldBookSketch,
     getNextPointNumber,
     addPoint,
     updatePoint,
