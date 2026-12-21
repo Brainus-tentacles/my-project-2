@@ -652,6 +652,18 @@
       "created_at": "2026-12-21T22:38:06.538Z",
       "sender": "ios",
       "is_cancelled": false
+    },
+    {
+      "id": "a25b236a-c129-49a2-ad10-3dbe93a1e88d",
+      "role": "agent",
+      "content": "Your attached image is already byte-identical to [jsi-logo.jpg](https://github.com/Brainus-tentacles/my-project-2/blob/main/assets/jsi-logo.jpg) (which the web app and desktop build already use). When I inspected the released Android APK and iOS Simulator build, however, **both were still shipping Capacitor's default blue grid/X launcher icon** — `@capacitor/assets` had silently skipped replacing the template icon files.\n\n### What I fixed\n1. **Added [generate-app-icons.py](https://github.com/Brainus-tentacles/my-project-2/blob/main/scripts/generate-app-icons.py)** to generate native launcher icons directly from [jsi-logo.jpg](https://github.com/Brainus-tentacles/my-project-2/blob/main/assets/jsi-logo.jpg):\n   - **Android:** Generates crisp circular anti-aliased `ic_launcher.png`, `ic_launcher_round.png` (`mdpi`–`xxxhdpi`), and adaptive `ic_launcher_foreground.png` centered in the safe zone (`0.68×` of the `108dp` canvas on a solid `#FFFFFF` background). Removes Capacitor's default vector `ic_launcher_background.xml` / `ic_launcher_foreground.xml` drawables and rewrites `mipmap-anydpi-v26/ic_launcher*.xml` (plus guards against duplicate `ic_launcher_background` color definitions or competing `.webp` icons).\n   - **iOS:** Reads `AppIcon.appiconset/Contents.json`, generates opaque RGB PNGs for every declared size, and removes stale default Capacitor icons.\n2. **Updated workflows to use it:**\n   - [build-android.yml](https://github.com/Brainus-tentacles/my-project-2/blob/main/.github/workflows/build-android.yml) — also adds a post-build APK check confirming the default Capacitor icon XMLs are gone and all 5 densities contain the custom JSI icon (`xxxhdpi` foreground `>= 30 KB`).\n   - [build-ios.yml](https://github.com/Brainus-tentacles/my-project-2/blob/main/.github/workflows/build-ios.yml)\n   - [build-desktop-ios.yml](https://github.com/Brainus-tentacles/my-project-2/blob/main/.github/workflows/build-desktop-ios.yml)\n\n### Verification\n- `python3 -m py_compile scripts/generate-app-icons.py` — passed.\n- `npm test` — **45/45 passed**.\n- Reviewed `git diff` across all three workflow files (local container does not have `pillow` or `PyYAML`, so the actual icon rendering and APK check run on GitHub Actions).\n\n### Next step\nOnce these changes are saved and pushed, GitHub Actions will automatically rebuild Android (~2 min) and iOS with your JSI sunset icon and update the direct download link:\n\n**https://github.com/Brainus-tentacles/my-project-2/releases/download/latest/JSI-FieldOps-Android.apk**\n\nIf Android shows the old icon after installing over the previous build, uninstalling and reinstalling the APK will clear the launcher's icon cache.",
+      "status": "completed",
+      "model": "gemini-helium-high",
+      "client_type": "gemini-bridge",
+      "parent_message_id": "0b6740ab-44cf-41d3-bc07-59c0612ed144",
+      "created_at": "2026-12-21T22:40:37.198Z",
+      "sender": "macOS",
+      "is_cancelled": false
     }
   ]
 }
