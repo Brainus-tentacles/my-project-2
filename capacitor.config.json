@@ -7,17 +7,20 @@
   "server": {
     "allowNavigation": [
       "ditfa.com",
-      "*.ditfa.com"
+      "*.ditfa.com",
+      "login.microsoftonline.com",
+      "graph.microsoft.com"
     ]
   },
   "ios": {
     "contentInset": "automatic",
     "backgroundColor": "#FFFFFF",
     "preferredContentMode": "mobile",
-    "limitsNavigationsToAppBoundDomains": true
+    "limitsNavigationsToAppBoundDomains": false
   },
   "android": {
-    "backgroundColor": "#FFFFFF"
+    "backgroundColor": "#FFFFFF",
+    "allowMixedContent": false
   },
   "plugins": {
     "SplashScreen": {

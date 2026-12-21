@@ -1,67 +1,82 @@
-# JSI FieldOps — Desktop, iOS & Android Builds
+# JSI FieldOps — Android, iOS & Desktop Builds + Auto Sync
 
-All versions share the same codebase and use the **JSI — Johnstons Surveying Inc** logo (`assets/jsi-logo.jpg`).
+All platforms share the same codebase and use the **JSI — Johnstons Surveying Inc** logo (`assets/jsi-logo.jpg`).
 
-## 1. Instant Install (No Build Required — Works Offline)
+## 1. Live Instant Install (Web / PWA — Works Offline)
 
-The site now includes an offline Service Worker (`sw.js`), Web App Manifest (`manifest.webmanifest`), and iOS safe-area support (`viewport-fit=cover`).
+The app ships with an offline Service Worker (`sw.js`, v7), Web App Manifest (`manifest.webmanifest`), safe-area insets (`viewport-fit=cover`), and automatic background **Auto Sync** when connected to Microsoft OneDrive or a local OneDrive folder.
 
-- **iPhone / iPad (iOS):** Open the app URL in **Safari**, tap **Share**, then **Add to Home Screen**. It launches fullscreen with the JSI icon and works offline.
-- **Desktop (Windows / macOS / Linux / ChromeOS):** Open the app URL in **Chrome** or **Edge** and click the **Install JSI FieldOps** icon in the address bar.
-- **Android:** Open in **Chrome** → menu → **Add to Home screen / Install app**.
+- **iPhone / iPad (iOS):** Open the app URL in **Safari** → **Share** → **Add to Home Screen**.
+- **Android:** Open in **Chrome** → menu → **Install app / Add to Home screen**.
+- **Desktop (Windows / macOS / Linux):** Open in **Chrome** or **Edge** → click **Install JSI FieldOps** in the address bar.
 
 ---
 
-## 2. Native Desktop App (`.exe`, `.dmg`, `.AppImage`)
+## 2. Automatic Builds (GitHub Actions — Every Push to `main`)
 
-Uses Electron (`desktop/`), configured with the JSI icon, offline `app://jsi` protocol (persistent `localStorage`), Print support (`Cmd/Ctrl+P`), and native menus.
+Every push to `main` (or manual click under **Actions → Build Android, iOS & Desktop Apps → Run workflow**) builds ready-to-download artifacts for all platforms:
+
+- **Android:** `JSI-FieldOps-Android-APK` → installable `app-debug.apk`
+- **Windows:** `JSI-FieldOps-Windows` → `.exe` (NSIS installer & portable)
+- **macOS:** `JSI-FieldOps-macOS` → `.dmg` & `.zip` (`arm64` + `x64`)
+- **Linux:** `JSI-FieldOps-Linux` → `.AppImage`
+- **iOS:** `JSI-FieldOps-iOS-Simulator` → unsigned Simulator `App.app` (signed device `.ipa` requires macOS + Xcode signing)
+
+---
+
+## 3. Native Android App (`.apk`)
 
 ```bash
-# Convert logo JPG → PNG (required by electron-builder icons)
-python3 -m pip install pillow
-python3 -c "from PIL import Image; Image.open('assets/jsi-logo.jpg').convert('RGBA').resize((1024, 1024)).save('assets/jsi-logo.png')"
-
-# Bundle web files and run locally
 npm run build:web
-npm --prefix desktop install
-npm --prefix desktop start
-
-# Build installer for your OS (or run build:win / build:mac / build:linux)
-npm --prefix desktop run build
+npm install --no-save @capacitor/core @capacitor/cli @capacitor/android @capacitor/assets
+mkdir -p resources
+python3 -c "from PIL import Image; Image.open('assets/jsi-logo.jpg').convert('RGBA').resize((1024, 1024)).save('resources/icon.png')"
+npx cap add android
+npx capacitor-assets generate --android
+npx cap sync android
+cd android && ./gradlew assembleDebug
 ```
 
-Outputs are written to `desktop/dist/`.
+Output APK: `android/app/build/outputs/apk/debug/app-debug.apk`
 
 ---
 
-## 3. Native iOS App (Xcode / TestFlight / App Store)
+## 4. Native Desktop App (`.exe`, `.dmg`, `.AppImage`)
 
-Uses Capacitor (`capacitor.config.json`). **Compiling a signed `.ipa` requires macOS with Xcode.**
+Uses Electron (`desktop/`) with offline `app://jsi` protocol, persistent `localStorage`, Print (`Cmd/Ctrl+P`), **Sync Now (`Cmd/Ctrl+Shift+S`)**, and persistent `<webview partition="persist:ditfa">` for in-app Ditfa AI.
+
+```bash
+python3 -c "from PIL import Image; Image.open('assets/jsi-logo.jpg').convert('RGBA').resize((1024, 1024)).save('assets/jsi-logo.png')"
+npm run build:web
+npm --prefix desktop install
+npm --prefix desktop start        # Run locally
+npm --prefix desktop run build    # Build installer into desktop/dist/
+```
+
+---
+
+## 5. Native iOS App (Xcode / TestFlight / App Store)
+
+Requires **macOS with Xcode** to produce a signed device `.ipa`:
 
 ```bash
 npm run build:web
 npm install --no-save @capacitor/core @capacitor/cli @capacitor/ios @capacitor/assets
-
-# Prepare 1024x1024 app icon from JSI logo
 mkdir -p resources
 python3 -c "from PIL import Image; Image.open('assets/jsi-logo.jpg').convert('RGBA').resize((1024, 1024)).save('resources/icon.png')"
-
 npx cap add ios
 npx capacitor-assets generate --ios
 npx cap sync ios
 npx cap open ios
 ```
 
-In Xcode, select your Apple Developer Team under **Signing & Capabilities** and run on a device or **Product → Archive** to upload to TestFlight / App Store.
+In Xcode, pick your Apple Developer Team under **Signing & Capabilities**, then run on a device or **Product → Archive** for TestFlight / App Store.
 
 ---
 
-## 4. One-Click Cloud Builds (GitHub Actions)
+## 6. Auto Sync Setup (Microsoft OneDrive / Local Folder)
 
-Open your repository on GitHub → **Actions** → **Build Desktop & iOS Apps** → **Run workflow** (`all`, `desktop`, or `ios`).
+Open **IMPORT / EXPORT → ☁ OneDrive** (or click the **☁ Sync** pill in the top bar):
 
-Artifacts produced:
-- **Windows:** `.exe` (NSIS installer & portable)
-- **macOS:** `.dmg` & `.zip` (`arm64` + `x64`)
-- **Linux:** `.AppImage`
-- **iOS:** Unsigned Simulator `App.app` (for signed device `.ipa`, open the generated project in Xcode as shown above)
+- **Cloud OneDrive (All Devices — Android, iOS, Desktop, Web):** Enter your Microsoft Entra (Azure) SPA Client ID, copy the Redirect URI shown, and sign in. Auto Sync pushes project backups automatically after edits and pulls newer backups every `30s / 1m / 3m / 5m`, on app focus, and when reconnecting from offline.
+- **Local OneDrive Folder (Desktop Chrome / Edge):** Click **Pick OneDrive Folder** — zero Azure setup required. Auto Sync writes/reads backups directly in your synced `Backups/` subfolder.

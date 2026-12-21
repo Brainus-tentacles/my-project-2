@@ -7,7 +7,9 @@
     "test": "node --test tests/*.test.mjs",
     "build:web": "node scripts/build-web.mjs",
     "desktop:dev": "node scripts/build-web.mjs && npm --prefix desktop start",
-    "desktop:build": "node scripts/build-web.mjs && npm --prefix desktop run build"
+    "desktop:build": "node scripts/build-web.mjs && npm --prefix desktop run build",
+    "android:sync": "node scripts/build-web.mjs && npx cap sync android",
+    "ios:sync": "node scripts/build-web.mjs && npx cap sync ios"
   },
   "engines": {
     "node": ">=20.0.0"

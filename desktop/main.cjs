@@ -47,6 +47,11 @@ function createMenu(win) {
       label: 'File',
       submenu: [
         {
+          label: 'Sync Now (OneDrive / Auto Sync)',
+          accelerator: 'CmdOrCtrl+Shift+S',
+          click: () => win.webContents.executeJavaScript("window.dispatchEvent(new Event('jsi:sync-now'))").catch(() => {})
+        },
+        {
           label: 'Print Field Sheet / Sketch',
           accelerator: 'CmdOrCtrl+P',
           click: () => win.webContents.print()
@@ -184,7 +189,10 @@ app.whenReady().then(() => {
     if (!safePath.startsWith(WWW_DIR)) {
       return new Response('Forbidden', { status: 403 });
     }
-    return net.fetch(pathToFileURL(safePath).toString());
+    const resolved = fs.existsSync(safePath) && fs.statSync(safePath).isFile()
+      ? safePath
+      : path.join(WWW_DIR, 'index.html');
+    return net.fetch(pathToFileURL(resolved).toString());
   });
 
   createWindow();
