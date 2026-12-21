@@ -11,6 +11,7 @@ on:
       - 'assets/**'
       - 'index.html'
       - 'scripts/build-web.mjs'
+      - 'scripts/generate-app-icons.py'
       - '.github/workflows/build-ios.yml'
   workflow_dispatch:
 
@@ -34,12 +35,10 @@ jobs:
       - name: Configure & generate independent Capacitor iOS app
         run: |
           cp ios-app/capacitor.config.json ./capacitor.config.json
-          npm install --no-save @capacitor/core @capacitor/cli @capacitor/ios @capacitor/assets
-          mkdir -p resources
-          sips -s format png -z 1024 1024 assets/jsi-logo.jpg --out resources/icon.png
-          cp resources/icon.png resources/icon-only.png
+          npm install --no-save @capacitor/core @capacitor/cli @capacitor/ios
           npx cap add ios
-          npx capacitor-assets generate --ios --iconBackgroundColor '#FFFFFF'
+          python3 -m pip install --break-system-packages --quiet pillow || python3 -m pip install --quiet pillow
+          python3 scripts/generate-app-icons.py --platform ios --source assets/jsi-logo.jpg
           npx cap sync ios
 
       - name: Compile unsigned iOS Simulator app

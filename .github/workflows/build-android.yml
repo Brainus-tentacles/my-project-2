@@ -11,6 +11,7 @@ on:
       - 'assets/**'
       - 'index.html'
       - 'scripts/build-web.mjs'
+      - 'scripts/generate-app-icons.py'
       - '.github/workflows/build-android.yml'
   workflow_dispatch:
 
@@ -39,12 +40,10 @@ jobs:
       - name: Configure & generate independent Capacitor Android app
         run: |
           cp android-app/capacitor.config.json ./capacitor.config.json
-          npm install --no-save @capacitor/core @capacitor/cli @capacitor/android @capacitor/assets
-          mkdir -p resources
-          python3 -m pip install --break-system-packages --quiet pillow || python3 -m pip install --quiet pillow
-          python3 -c "from PIL import Image; src = Image.open('assets/jsi-logo.jpg').convert('RGBA'); full = src.resize((1024, 1024), Image.LANCZOS); full.save('resources/icon.png'); full.save('resources/icon-only.png'); fg = Image.new('RGBA', (1024, 1024), (255, 255, 255, 0)); inner = src.resize((720, 720), Image.LANCZOS); fg.paste(inner, (152, 152), inner); fg.save('resources/icon-foreground.png'); Image.new('RGBA', (1024, 1024), (255, 255, 255, 255)).save('resources/icon-background.png')"
+          npm install --no-save @capacitor/core @capacitor/cli @capacitor/android
           npx cap add android
-          npx capacitor-assets generate --android --iconBackgroundColor '#FFFFFF'
+          python3 -m pip install --break-system-packages --quiet pillow || python3 -m pip install --quiet pillow
+          python3 scripts/generate-app-icons.py --platform android --source assets/jsi-logo.jpg
           npx cap sync android
 
       - name: Compile Android APK
@@ -53,6 +52,29 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
           cp app/build/outputs/apk/debug/app-debug.apk ../JSI-FieldOps-Android.apk
+
+      - name: Verify APK contains custom JSI launcher icon
+        run: |
+          python3 - <<'PY'
+          import sys, zipfile
+          with zipfile.ZipFile('JSI-FieldOps-Android.apk') as z:
+              names = set(z.namelist())
+              forbidden = sorted(n for n in names if 'ic_launcher_background.xml' in n or 'ic_launcher_foreground.xml' in n)
+              if forbidden:
+                  sys.exit(f'ERROR: Default Capacitor icon XML still present in APK: {forbidden}')
+              for density in ('mdpi', 'hdpi', 'xhdpi', 'xxhdpi', 'xxxhdpi'):
+                  for fn in ('ic_launcher.png', 'ic_launcher_round.png', 'ic_launcher_foreground.png'):
+                      candidates = (f'res/mipmap-{density}-v4/{fn}', f'res/mipmap-{density}/{fn}')
+                      if not any(c in names for c in candidates):
+                          sys.exit(f'ERROR: Missing {fn} for {density} in APK')
+              fg_entry = 'res/mipmap-xxxhdpi-v4/ic_launcher_foreground.png'
+              if fg_entry not in names:
+                  fg_entry = 'res/mipmap-xxxhdpi/ic_launcher_foreground.png'
+              fg_size = z.getinfo(fg_entry).file_size
+              print(f'Verified APK launcher icons OK ({fg_entry}: {fg_size} bytes)')
+              if fg_size < 30000:
+                  sys.exit(f'ERROR: xxxhdpi foreground icon looks too small ({fg_size} bytes)')
+          PY
 
       - name: Upload Android APK artifact
         uses: actions/upload-artifact@v4

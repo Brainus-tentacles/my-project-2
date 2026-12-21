@@ -34,12 +34,10 @@ jobs:
       - run: npm run build:android
       - run: |
           cp android-app/capacitor.config.json ./capacitor.config.json
-          npm install --no-save @capacitor/core @capacitor/cli @capacitor/android @capacitor/assets
-          mkdir -p resources
-          python3 -m pip install --break-system-packages --quiet pillow || python3 -m pip install --quiet pillow
-          python3 -c "from PIL import Image; src = Image.open('assets/jsi-logo.jpg').convert('RGBA'); full = src.resize((1024, 1024), Image.LANCZOS); full.save('resources/icon.png'); full.save('resources/icon-only.png'); fg = Image.new('RGBA', (1024, 1024), (255, 255, 255, 0)); inner = src.resize((720, 720), Image.LANCZOS); fg.paste(inner, (152, 152), inner); fg.save('resources/icon-foreground.png'); Image.new('RGBA', (1024, 1024), (255, 255, 255, 255)).save('resources/icon-background.png')"
+          npm install --no-save @capacitor/core @capacitor/cli @capacitor/android
           npx cap add android
-          npx capacitor-assets generate --android --iconBackgroundColor '#FFFFFF'
+          python3 -m pip install --break-system-packages --quiet pillow || python3 -m pip install --quiet pillow
+          python3 scripts/generate-app-icons.py --platform android --source assets/jsi-logo.jpg
           npx cap sync android
       - working-directory: android
         run: |
@@ -124,12 +122,10 @@ jobs:
       - run: npm run build:ios
       - run: |
           cp ios-app/capacitor.config.json ./capacitor.config.json
-          npm install --no-save @capacitor/core @capacitor/cli @capacitor/ios @capacitor/assets
-          mkdir -p resources
-          sips -s format png -z 1024 1024 assets/jsi-logo.jpg --out resources/icon.png
-          cp resources/icon.png resources/icon-only.png
+          npm install --no-save @capacitor/core @capacitor/cli @capacitor/ios
           npx cap add ios
-          npx capacitor-assets generate --ios --iconBackgroundColor '#FFFFFF'
+          python3 -m pip install --break-system-packages --quiet pillow || python3 -m pip install --quiet pillow
+          python3 scripts/generate-app-icons.py --platform ios --source assets/jsi-logo.jpg
           npx cap sync ios
       - run: |
           xcodebuild \

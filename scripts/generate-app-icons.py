@@ -147,10 +147,31 @@ def generate_android_icons(src: Image.Image, res_dir: Path) -> None:
         canvas.save(out_dir / 'ic_launcher_foreground.png', format='PNG')
         print(f'[icons:android] Wrote {density} adaptive foreground ({canvas_size}x{canvas_size}, badge {inner_size}px)')
 
-    # Write clean white adaptive icon background color resource.
+    # Write clean white adaptive icon background color resource (avoid duplicate definitions).
     values_dir = res_dir / 'values'
     values_dir.mkdir(parents=True, exist_ok=True)
-    (values_dir / 'ic_launcher_background.xml').write_text(BACKGROUND_COLOR_XML, encoding='utf-8')
+    bg_xml = values_dir / 'ic_launcher_background.xml'
+    defined_elsewhere = False
+    for other in values_dir.glob('*.xml'):
+        if other == bg_xml:
+            continue
+        text = other.read_text(encoding='utf-8')
+        if 'name="ic_launcher_background"' in text:
+            import re
+            new_text = re.sub(
+                r'(<color\s+name="ic_launcher_background"[^>]*>)[^<]*(</color>)',
+                rf'\1{BACKGROUND_HEX}\2',
+                text,
+            )
+            if new_text != text:
+                other.write_text(new_text, encoding='utf-8')
+            defined_elsewhere = True
+            print(f'[icons:android] Updated ic_launcher_background in {other}')
+    if defined_elsewhere:
+        if bg_xml.exists():
+            bg_xml.unlink()
+    else:
+        bg_xml.write_text(BACKGROUND_COLOR_XML, encoding='utf-8')
 
     # Write adaptive icon XML descriptors (API 26+).
     anydpi_dir = res_dir / 'mipmap-anydpi-v26'
