@@ -1,0 +1,26 @@
+{
+  "appId": "com.johnstonssurveying.fieldops.android",
+  "appName": "JSI FieldOps",
+  "webDir": "../dist/android",
+  "bundledWebRuntime": false,
+  "backgroundColor": "#FFFFFF",
+  "server": {
+    "allowNavigation": [
+      "ditfa.com",
+      "*.ditfa.com",
+      "login.microsoftonline.com",
+      "graph.microsoft.com"
+    ]
+  },
+  "android": {
+    "backgroundColor": "#FFFFFF",
+    "allowMixedContent": false
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchShowDuration": 800,
+      "backgroundColor": "#4E3BC9",
+      "showSpinner": false
+    }
+  }
+}

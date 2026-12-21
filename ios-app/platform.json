@@ -1,0 +1,9 @@
+{
+  "platform": "ios",
+  "appName": "JSI FieldOps iOS",
+  "appId": "com.johnstonssurveying.fieldops.ios",
+  "version": "1.0.0",
+  "syncGroupId": "jsi-fieldops-sync-v1",
+  "syncProtocolVersion": 2,
+  "runtime": "capacitor-ios"
+}

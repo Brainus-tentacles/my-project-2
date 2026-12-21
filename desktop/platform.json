@@ -1,0 +1,9 @@
+{
+  "platform": "desktop",
+  "appName": "JSI FieldOps Desktop",
+  "appId": "com.johnstonssurveying.fieldops.desktop",
+  "version": "1.0.0",
+  "syncGroupId": "jsi-fieldops-sync-v1",
+  "syncProtocolVersion": 2,
+  "runtime": "electron"
+}

@@ -1,0 +1,9 @@
+{
+  "platform": "android",
+  "appName": "JSI FieldOps Android",
+  "appId": "com.johnstonssurveying.fieldops.android",
+  "version": "1.0.0",
+  "syncGroupId": "jsi-fieldops-sync-v1",
+  "syncProtocolVersion": 2,
+  "runtime": "capacitor-android"
+}
