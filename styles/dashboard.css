@@ -4128,7 +4128,7 @@ body {
 
 /* Crisp Sticky Frosted Header */
 .workspace-header {
-  padding: max(12px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-left)) 12px;
+  padding: max(12px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) 12px max(20px, env(safe-area-inset-left));
   background: rgba(255, 255, 255, 0.9);
   backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--border);
