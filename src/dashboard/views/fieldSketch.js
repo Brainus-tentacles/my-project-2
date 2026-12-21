@@ -831,6 +831,16 @@ export function renderFieldSketch(container, { store, toast, onBackToSheet }) {
       }
 
       if (activeTool === 'select') {
+        // Check clicking directly on a wall's dimension pill first
+        const dimEl = e.target?.closest?.('[data-wall-dim]');
+        if (dimEl) {
+          const wallId = dimEl.getAttribute('data-wall-dim');
+          selectedWallId = wallId;
+          selectedMarkerId = null;
+          draw();
+          container.querySelector(`[data-wall-dim-input="${wallId}"]`)?.focus();
+          return;
+        }
         // Check vertex hit first
         const hitVertex = (sk.vertices || []).find((v) => Math.hypot(raw.x - v.x, raw.y - v.y) <= 13);
         if (hitVertex) {
