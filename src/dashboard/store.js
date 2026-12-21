@@ -1159,7 +1159,8 @@ export function createStore(storageAdapter = null) {
       id: makeId('hlp'),
       role,
       content,
-      createdAt: Date.now()
+      createdAt: Date.now(),
+      ...(data?.meta && typeof data.meta === 'object' ? { meta: data.meta } : {})
     };
     const prev = Array.isArray(cfg.helperChatsByProject[key]) ? cfg.helperChatsByProject[key] : [];
     cfg.helperChatsByProject = {

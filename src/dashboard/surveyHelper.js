@@ -28,6 +28,7 @@ import {
 } from './geo.js';
 
 export const OFFLINE_HELPER_QUICK_ACTIONS = [
+  { id: 'closest-benchmark', label: 'Closest Benchmark', prompt: 'Find the closest benchmark or survey marker to my location' },
   { id: 'metes-bounds', label: 'Metes & Bounds', prompt: 'Draft a metes and bounds legal description' },
   { id: 'traverse-qa', label: 'Traverse & Closure QA', prompt: 'Run traverse and closure QA table' },
   { id: 'area', label: 'Area & Perimeter', prompt: 'Compute parcel area and perimeter' },
@@ -497,6 +498,7 @@ function buildHelpText(project) {
     `Active project: **${project?.name || 'your active project'}**`,
     '',
     `### Try asking or tapping a button above:`,
+    `- \`closest benchmark\` (or \`benchmark 28.2919, -81.4076\`) — nearest published NOAA NGS benchmark or survey marker`,
     `- \`inverse ${exA} to ${exB}\` — 2D/3D distance, bearing, azimuth, ΔN/ΔE/ΔZ, grade %`,
     `- \`metes and bounds\` — formal legal description draft from closed boundary`,
     `- \`traverse qa\` — full course table, loop closure check & duplicate/missing flags`,
@@ -666,6 +668,10 @@ export function buildProjectContextSummary(project) {
 
 function formatInlineMarkdown(line) {
   let s = escapeHtml(line);
+  s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, url) => {
+    const safeUrl = url.replace(/"/g, '&quot;');
+    return `<a class="ditfa-md-link" href="${safeUrl}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+  });
   s = s.replace(/`([^`]+)`/g, '<code class="ditfa-inline-code">$1</code>');
   s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
   s = s.replace(/(^|[^*])\*([^*]+)\*(?!\*)/g, '$1<em>$2</em>');
