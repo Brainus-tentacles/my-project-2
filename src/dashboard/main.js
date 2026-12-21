@@ -1,0 +1,182 @@
+import { escapeHtml } from './geo.js';
+import { createStore } from './store.js';
+import { renderOverview } from './views/overview.js';
+import { renderFieldNotes } from './views/fieldNotes.js';
+import { renderProjects } from './views/projects.js';
+import { renderMessenger } from './views/messenger.js';
+import { renderImportExport } from './views/importExport.js';
+import { renderViewer } from './views/viewer.js';
+import { renderLineworkPoints } from './views/lineworkPoints.js';
+
+/**
+ * Exact 6 orange pill navigation items matching the uploaded dashboard image.
+ */
+const NAV_ITEMS = [
+  { id: 'field-notes', labelHtml: 'FIELD<br>NOTES', title: 'FIELD NOTES', subtitle: 'Field book observations, stations & crew logs' },
+  { id: 'projects', labelHtml: 'PROJECTS', title: 'PROJECTS', subtitle: 'Manage jobs, datums, crews & active project' },
+  { id: 'messenger', labelHtml: 'MESSENGER', title: 'MESSENGER', subtitle: 'Live crew & office CAD coordination channels' },
+  { id: 'import-export', labelHtml: 'IMPORT/<br>EXPORT', title: 'IMPORT / EXPORT', subtitle: 'CSV (PNEZD), AutoCAD DXF, GeoJSON & backups' },
+  { id: 'viewer', labelHtml: 'VIEWER', title: 'VIEWER', subtitle: 'Interactive 2D survey plot & inverse measure tool' },
+  { id: 'linework-points', labelHtml: 'LINEWORK/<br>POINTS', title: 'LINEWORK / POINTS', subtitle: 'Coordinates, polylines, closure length & area' }
+];
+
+const DOUBLE_CHEVRON_SVG = `
+  <svg viewBox="0 0 32 32" fill="none" aria-hidden="true">
+    <path d="M7.5 6.5L17 16L7.5 25.5L11.8 25.5L21.3 16L11.8 6.5Z" fill="#FF6B24" stroke="#181615" stroke-width="1.6" stroke-linejoin="round"/>
+    <path d="M15.2 6.5L24.7 16L15.2 25.5L19.5 25.5L29 16L19.5 6.5Z" fill="#FF6B24" stroke="#181615" stroke-width="1.6" stroke-linejoin="round"/>
+  </svg>
+`;
+
+const store = createStore();
+const appShell = document.getElementById('app-shell');
+const dashCard = document.getElementById('dash-card');
+const mobileStrip = document.getElementById('mobile-project-strip');
+const wsTitle = document.getElementById('ws-title');
+const wsSubtitle = document.getElementById('ws-subtitle');
+const wsProjectBtn = document.getElementById('ws-project-btn');
+const wsBody = document.getElementById('workspace-body');
+const backBtn = document.getElementById('back-btn');
+const railOverviewBtn = document.getElementById('rail-overview-btn');
+const toastContainer = document.getElementById('toast-container');
+
+let activeView = window.innerWidth >= 900 ? 'overview' : 'home';
+let currentCleanup = null;
+
+function toast(message) {
+  const el = document.createElement('div');
+  el.className = 'toast';
+  el.textContent = message;
+  toastContainer.appendChild(el);
+  setTimeout(() => el.remove(), 2600);
+}
+
+function renderNavRail() {
+  const unread = store.getUnreadMessageCount();
+  const project = store.getActiveProject();
+
+  if (mobileStrip && project) {
+    mobileStrip.innerHTML = `
+      <strong>${escapeHtml(project.jobNumber)} • ${escapeHtml(project.name)}</strong>
+      <button type="button" class="mobile-strip-btn" id="mobile-overview-btn">Overview</button>
+    `;
+    mobileStrip.querySelector('#mobile-overview-btn')?.addEventListener('click', () => navigate('overview'));
+  }
+
+  dashCard.innerHTML = NAV_ITEMS.map((item) => {
+    const isActive = activeView === item.id;
+    const badge = item.id === 'messenger' && unread > 0
+      ? `<span class="dash-pill-count" aria-label="${unread} unread">${unread}</span>`
+      : '';
+    return `
+      <button type="button" class="dash-pill ${isActive ? 'is-active' : ''}" data-view="${item.id}" aria-current="${isActive ? 'page' : 'false'}">
+        ${badge}
+        <span class="dash-pill-label">${item.labelHtml}</span>
+        <span class="dash-pill-badge">${DOUBLE_CHEVRON_SVG}</span>
+      </button>
+    `;
+  }).join('');
+
+  dashCard.querySelectorAll('[data-view]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      navigate(btn.getAttribute('data-view'));
+    });
+  });
+
+  if (wsProjectBtn && project) {
+    wsProjectBtn.textContent = `${project.jobNumber} • ${project.name}`;
+  }
+}
+
+function runCleanup() {
+  if (typeof currentCleanup === 'function') {
+    currentCleanup();
+    currentCleanup = null;
+  }
+}
+
+function navigate(viewId, options = {}) {
+  runCleanup();
+  activeView = viewId;
+
+  if (viewId === 'home') {
+    appShell.classList.remove('in-module');
+    renderNavRail();
+    return;
+  }
+
+  appShell.classList.add('in-module');
+  renderNavRail();
+
+  const meta = NAV_ITEMS.find((i) => i.id === viewId);
+  if (viewId === 'overview') {
+    wsTitle.textContent = 'DASHBOARD OVERVIEW';
+    wsSubtitle.textContent = 'Active project KPIs, site plot preview & recent activity';
+  } else if (meta) {
+    wsTitle.textContent = meta.title;
+    wsSubtitle.textContent = meta.subtitle;
+  }
+
+  const ctx = {
+    store,
+    navigate,
+    openViewer: (ptNum = null) => navigate('viewer', { focusPointNumber: ptNum }),
+    toast
+  };
+
+  wsBody.innerHTML = '';
+
+  switch (viewId) {
+    case 'overview':
+      renderOverview(wsBody, ctx);
+      break;
+    case 'field-notes':
+      renderFieldNotes(wsBody, ctx);
+      break;
+    case 'projects':
+      renderProjects(wsBody, ctx);
+      break;
+    case 'messenger':
+      currentCleanup = renderMessenger(wsBody, ctx) || null;
+      break;
+    case 'import-export':
+      renderImportExport(wsBody, ctx);
+      break;
+    case 'viewer':
+      currentCleanup = renderViewer(wsBody, {
+        ...ctx,
+        focusPointNumber: options.focusPointNumber ?? null
+      }) || null;
+      break;
+    case 'linework-points':
+      renderLineworkPoints(wsBody, {
+        ...ctx,
+        initialSubTab: options.subTab || 'points'
+      });
+      break;
+    default:
+      renderOverview(wsBody, ctx);
+  }
+
+  // Scroll workspace back to top on navigation
+  const workspaceEl = document.querySelector('.workspace');
+  if (workspaceEl) workspaceEl.scrollTop = 0;
+}
+
+backBtn?.addEventListener('click', () => navigate('home'));
+railOverviewBtn?.addEventListener('click', () => navigate('overview'));
+wsProjectBtn?.addEventListener('click', () => navigate('projects'));
+
+// Keep pill badges & active project header synchronized
+store.subscribe(() => {
+  renderNavRail();
+});
+
+// Handle crossing the desktop/mobile breakpoint gracefully
+window.addEventListener('resize', () => {
+  if (window.innerWidth >= 900 && activeView === 'home') {
+    navigate('overview');
+  }
+});
+
+// Initial mount
+navigate(activeView);

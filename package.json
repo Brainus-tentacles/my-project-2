@@ -1,10 +1,9 @@
 {
-  "name": "closed-aim",
+  "name": "fieldops-dashboard",
   "version": "1.0.0",
-  "description": "Closed-network AOL Instant Messenger style encrypted chat with zero online/offline presence and Microsoft OneDrive sync.",
+  "description": "Responsive Field Surveying & Geospatial Dashboard with Field Notes, Projects, Messenger, Import/Export, 2D CAD Viewer, and Linework/Points.",
   "type": "module",
   "scripts": {
-    "start": "node server.mjs",
     "test": "node --test tests/*.test.mjs"
   },
   "engines": {
