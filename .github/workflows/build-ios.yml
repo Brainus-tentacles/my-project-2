@@ -1,0 +1,60 @@
+name: Build iOS App (Standalone)
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'ios-app/**'
+      - 'src/**'
+      - 'styles/**'
+      - 'assets/**'
+      - 'index.html'
+      - 'scripts/build-web.mjs'
+      - '.github/workflows/build-ios.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ios:
+    name: iOS App (Capacitor Simulator)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Build independent iOS bundle into dist/ios
+        run: npm run build:ios
+
+      - name: Configure & generate independent Capacitor iOS app
+        run: |
+          cp ios-app/capacitor.config.json ./capacitor.config.json
+          npm install --no-save @capacitor/core @capacitor/cli @capacitor/ios @capacitor/assets
+          mkdir -p resources
+          python3 -m pip install --quiet pillow
+          python3 -c "from PIL import Image; Image.open('assets/jsi-logo.jpg').convert('RGBA').resize((1024, 1024)).save('resources/icon.png')"
+          npx cap add ios
+          npx capacitor-assets generate --ios
+          npx cap sync ios
+
+      - name: Compile unsigned iOS Simulator app
+        run: |
+          xcodebuild \
+            -project ios/App/App.xcodeproj \
+            -scheme App \
+            -configuration Release \
+            -sdk iphonesimulator \
+            -derivedDataPath ios/build \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Upload iOS Simulator .app artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: JSI-FieldOps-iOS-Simulator
+          path: ios/build/Build/Products/Release-iphonesimulator/App.app

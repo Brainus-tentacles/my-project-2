@@ -1,0 +1,60 @@
+name: Build Android App (Standalone APK)
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'android-app/**'
+      - 'src/**'
+      - 'styles/**'
+      - 'assets/**'
+      - 'index.html'
+      - 'scripts/build-web.mjs'
+      - '.github/workflows/build-android.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    name: Android App (APK)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Build independent Android bundle into dist/android
+        run: npm run build:android
+
+      - name: Configure & generate independent Capacitor Android app
+        run: |
+          cp android-app/capacitor.config.json ./capacitor.config.json
+          npm install --no-save @capacitor/core @capacitor/cli @capacitor/android @capacitor/assets
+          mkdir -p resources
+          python3 -m pip install --quiet pillow
+          python3 -c "from PIL import Image; Image.open('assets/jsi-logo.jpg').convert('RGBA').resize((1024, 1024)).save('resources/icon.png')"
+          npx cap add android
+          npx capacitor-assets generate --android
+          npx cap sync android
+
+      - name: Compile Android APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: JSI-FieldOps-Android-APK
+          path: android/app/build/outputs/apk/debug/app-debug.apk

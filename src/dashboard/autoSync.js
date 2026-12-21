@@ -1,16 +1,15 @@
 /**
- * Auto Sync Controller for JSI FieldOps.
+ * Cross-Platform Auto Sync Controller for JSI FieldOps.
  *
- * Keeps projects automatically synchronized across:
- * 1. Microsoft OneDrive Cloud (/JSI-FieldOps/Backups) when signed in via OAuth 2.0 + PKCE
- * 2. Local OneDrive Sync Folder (File System Access API) on Desktop Chrome/Edge/Electron
- * 3. Multi-tab live sync awareness when running offline
+ * Keeps independent Desktop, Android, iOS, and Web PWA apps synchronized together:
+ * 1. Microsoft OneDrive Cloud (/JSI-FieldOps/Sync & /JSI-FieldOps/Backups)
+ * 2. Local OneDrive Sync Folder (File System Access API on Desktop)
+ * 3. Optional Custom HTTPS Sync Relay endpoint (syncEndpointUrl)
  *
- * Behavior:
- * - Debounced auto-push after local edits (projects, points, linework, notes, field book, sketches)
- * - Periodic bidirectional sync (push newer local projects, pull newer remote backups)
- * - Automatic retry when coming back online (`online` event) or returning to app focus
- * - Single-flight locking & echo suppression so sync pulls never trigger redundant pushes
+ * Synchronizes:
+ * - All projects (points, linework, CAD entities/layers, field notes, field book, sketches)
+ * - All Messenger channels & messages (union merge by ID, sorted by timestamp)
+ * - Connected device fleet heartbeats (Desktop / Android / iOS / Web)
  */
 
 import {
@@ -22,10 +21,13 @@ import {
   listLocalFolderFiles,
   listOneDriveFiles,
   normalizeOneDriveFolderPath,
-  saveFileToLocalFolder
+  saveFileToLocalFolder,
+  uploadOneDriveFile
 } from './onedrive.js';
+import { getPlatformInfo } from './platform.js';
 
 const DEFAULT_PUSH_DEBOUNCE_MS = 4000;
+const UNIFIED_SYNC_FILENAME = 'jsi-fieldops-sync-envelope.json';
 
 function makeBackupSlug(project) {
   return String(`${project?.jobNumber || ''}-${project?.name || 'project'}`)
@@ -38,6 +40,17 @@ function getBackupFileName(project) {
   return `${makeBackupSlug(project)}-fieldops-backup.json`;
 }
 
+function isValidRelayUrl(url) {
+  const raw = String(url || '').trim();
+  if (!raw) return false;
+  try {
+    const u = new URL(raw);
+    return u.protocol === 'https:' || u.hostname === 'localhost' || u.hostname === '127.0.0.1';
+  } catch {
+    return false;
+  }
+}
+
 export function createAutoSyncController({
   store,
   onStatus = () => {},
@@ -46,7 +59,8 @@ export function createAutoSyncController({
   fetchImpl = globalThis.fetch ? globalThis.fetch.bind(globalThis) : null,
   isOnlineFn = () => (typeof navigator === 'undefined' ? true : navigator.onLine !== false),
   getTokenFn = null,
-  isConnectedFn = null
+  isConnectedFn = null,
+  getDeviceInfoFn = () => getPlatformInfo()
 } = {}) {
   let localDirHandle = null;
   let intervalId = null;
@@ -54,41 +68,65 @@ export function createAutoSyncController({
   let syncing = false;
   let applyingRemote = false;
   let pendingPush = false;
-  let lastSeenVersions = new Map();
+  let lastSeenSignature = '';
+  let lastPushedSignature = '';
   let lastPushedVersions = new Map();
   let destroyed = false;
 
   const checkConnected = () =>
     typeof isConnectedFn === 'function' ? isConnectedFn() : isOneDriveConnected(tokenStorage);
 
+  const checkRelay = () => isValidRelayUrl(store.getOneDriveConfig().syncEndpointUrl);
+
   const resolveToken = () =>
     typeof getTokenFn === 'function'
       ? getTokenFn()
       : getValidOneDriveToken({ tokenStorage, fetchImpl: fetchImpl || undefined });
 
-  function snapshotVersions() {
-    const map = new Map();
-    for (const p of store.getState().projects || []) {
-      map.set(p.id, Number(p.updatedAt) || 0);
-    }
-    return map;
+  function computeStateSignature() {
+    const st = store.getState();
+    const projPart = (st.projects || [])
+      .map((p) => `${p.id}:${Number(p.updatedAt) || 0}`)
+      .sort()
+      .join('|');
+    const msgPart = `ch${(st.channels || []).length}:m${(st.messages || []).length}:${(st.messages || []).at(-1)?.id || ''}`;
+    return `${projPart}#${msgPart}`;
   }
 
-  function emitStatus(state, message = '') {
-    onStatus({
-      state, // 'off' | 'idle' | 'pending' | 'syncing' | 'synced' | 'offline' | 'error'
-      message,
-      hasCloud: checkConnected(),
-      hasLocalFolder: Boolean(localDirHandle),
-      lastSyncAt: store.getOneDriveConfig().lastSyncAt || null
+  function registerSelfDevice() {
+    const info = getDeviceInfoFn();
+    if (!info?.deviceId) return info;
+    applyingRemote = true;
+    store.upsertSyncedDevice({
+      deviceId: info.deviceId,
+      deviceLabel: info.deviceLabel,
+      platform: info.platform,
+      appId: info.appId,
+      version: info.version,
+      lastSeenAt: Date.now()
     });
+    applyingRemote = false;
+    return info;
   }
 
   function getActiveTargets() {
     return {
       cloud: checkConnected(),
-      local: Boolean(localDirHandle)
+      local: Boolean(localDirHandle),
+      relay: checkRelay()
     };
+  }
+
+  function emitStatus(state, message = '') {
+    const t = getActiveTargets();
+    onStatus({
+      state, // 'off' | 'idle' | 'pending' | 'syncing' | 'synced' | 'offline' | 'error'
+      message,
+      hasCloud: t.cloud,
+      hasLocalFolder: t.local,
+      hasRelay: t.relay,
+      lastSyncAt: store.getOneDriveConfig().lastSyncAt || null
+    });
   }
 
   function resetIntervalTimer() {
@@ -99,8 +137,8 @@ export function createAutoSyncController({
     if (destroyed) return;
     const cfg = store.getOneDriveConfig();
     if (!cfg.autoSyncEnabled) return;
-    const targets = getActiveTargets();
-    if (!targets.cloud && !targets.local) return;
+    const t = getActiveTargets();
+    if (!t.cloud && !t.local && !t.relay) return;
 
     const sec = Math.max(15, Number(cfg.autoSyncIntervalSec) || 60);
     intervalId = setInterval(() => {
@@ -108,35 +146,64 @@ export function createAutoSyncController({
     }, sec * 1000);
   }
 
-  async function syncWithLocalFolder() {
+  async function applyIncomingJson(parsed) {
+    if (!parsed || typeof parsed !== 'object') return { projectsChanged: 0, addedMessages: 0 };
+    applyingRemote = true;
+    try {
+      const res = store.applySyncEnvelope(parsed);
+      if (res.projectsChanged > 0) {
+        for (const p of store.getState().projects || []) {
+          lastPushedVersions.set(p.id, Number(p.updatedAt) || 0);
+        }
+      }
+      return res;
+    } finally {
+      applyingRemote = false;
+    }
+  }
+
+  async function syncWithLocalFolder(deviceInfo) {
     if (!localDirHandle) return { pushed: 0, pulled: 0 };
     let pushed = 0;
     let pulled = 0;
 
-    // 1. Pull newer backups from Backups/ subfolder
-    const files = await listLocalFolderFiles({ dirHandle: localDirHandle, subfolder: 'Backups' });
-    for (const item of files) {
-      if (item.isFolder || !item.name.endsWith('-fieldops-backup.json') || !item.handle) continue;
+    // 1. Pull unified sync envelope from Sync/
+    const syncFiles = await listLocalFolderFiles({ dirHandle: localDirHandle, subfolder: 'Sync' });
+    for (const item of syncFiles) {
+      if (item.isFolder || !item.name.endsWith('.json') || !item.handle) continue;
       try {
         const f = await item.handle.getFile();
-        const bundle = JSON.parse(await f.text());
-        if (bundle?.format === 'fieldops-project-bundle' && bundle.project?.id) {
-          applyingRemote = true;
-          const res = store.upsertSyncedProject(bundle.project);
-          applyingRemote = false;
-          if (res.action === 'added' || res.action === 'updated') {
-            pulled += 1;
-            lastPushedVersions.set(bundle.project.id, Number(bundle.project.updatedAt) || 0);
-          }
-        }
+        const res = await applyIncomingJson(JSON.parse(await f.text()));
+        pulled += res.projectsChanged + res.addedMessages;
       } catch {
-        applyingRemote = false;
+        // Ignore malformed files
       }
     }
 
-    // 2. Push locally changed projects
-    const projects = store.getState().projects || [];
-    for (const project of projects) {
+    // 2. Pull individual legacy project backups from Backups/
+    const backupFiles = await listLocalFolderFiles({ dirHandle: localDirHandle, subfolder: 'Backups' });
+    for (const item of backupFiles) {
+      if (item.isFolder || !item.name.endsWith('-fieldops-backup.json') || !item.handle) continue;
+      try {
+        const f = await item.handle.getFile();
+        const res = await applyIncomingJson(JSON.parse(await f.text()));
+        pulled += res.projectsChanged;
+      } catch {
+        // Ignore malformed files
+      }
+    }
+
+    // 3. Push unified cross-platform sync envelope into Sync/
+    const envelope = store.exportSyncEnvelope(deviceInfo);
+    await saveFileToLocalFolder({
+      dirHandle: localDirHandle,
+      subfolder: 'Sync',
+      fileName: UNIFIED_SYNC_FILENAME,
+      content: JSON.stringify(envelope, null, 2)
+    });
+
+    // 4. Push individual per-project backups that changed locally
+    for (const project of store.getState().projects || []) {
       const ver = Number(project.updatedAt) || 0;
       if (lastPushedVersions.get(project.id) === ver) continue;
       const bundle = store.exportProjectBundle(project.id);
@@ -154,13 +221,40 @@ export function createAutoSyncController({
     return { pushed, pulled };
   }
 
-  async function syncWithCloud(accessToken) {
+  async function syncWithCloud(accessToken, deviceInfo) {
     const cfg = store.getOneDriveConfig();
-    const backupsPath = `${normalizeOneDriveFolderPath(cfg.folderPath || DEFAULT_ONEDRIVE_FOLDER)}/Backups`;
+    const baseFolder = normalizeOneDriveFolderPath(cfg.folderPath || DEFAULT_ONEDRIVE_FOLDER);
+    const syncPath = `${baseFolder}/Sync`;
+    const backupsPath = `${baseFolder}/Backups`;
     let pushed = 0;
     let pulled = 0;
 
-    // 1. Pull newer backups from OneDrive /Backups
+    // 1. Pull unified envelope from /Sync
+    const syncListing = await listOneDriveFiles({
+      folderPath: syncPath,
+      mode: cfg.mode,
+      createIfMissing: true,
+      accessToken,
+      fetchImpl: fetchImpl || undefined
+    });
+    for (const item of syncListing.items) {
+      if (item.isFolder || !item.name.endsWith('.json')) continue;
+      try {
+        const dl = await downloadOneDriveFile({
+          itemId: item.id,
+          downloadUrl: item.downloadUrl,
+          asArrayBuffer: false,
+          accessToken,
+          fetchImpl: fetchImpl || undefined
+        });
+        const res = await applyIncomingJson(JSON.parse(dl.content));
+        pulled += res.projectsChanged + res.addedMessages;
+      } catch {
+        // Ignore malformed files
+      }
+    }
+
+    // 2. Pull legacy backups from /Backups
     const listing = await listOneDriveFiles({
       folderPath: backupsPath,
       mode: cfg.mode,
@@ -168,7 +262,6 @@ export function createAutoSyncController({
       accessToken,
       fetchImpl: fetchImpl || undefined
     });
-
     const remoteByName = new Map();
     for (const item of listing.items) {
       if (item.isFolder || !item.name.endsWith('-fieldops-backup.json')) continue;
@@ -181,35 +274,37 @@ export function createAutoSyncController({
           accessToken,
           fetchImpl: fetchImpl || undefined
         });
-        const bundle = JSON.parse(dl.content);
-        if (bundle?.format === 'fieldops-project-bundle' && bundle.project?.id) {
-          applyingRemote = true;
-          const res = store.upsertSyncedProject(bundle.project);
-          applyingRemote = false;
-          if (res.action === 'added' || res.action === 'updated') {
-            pulled += 1;
-            lastPushedVersions.set(bundle.project.id, Number(bundle.project.updatedAt) || 0);
-          }
-        }
+        const res = await applyIncomingJson(JSON.parse(dl.content));
+        pulled += res.projectsChanged;
       } catch {
-        applyingRemote = false;
+        // Ignore malformed files
       }
     }
 
-    // 2. Push locally changed projects (or missing remotely)
-    const projects = store.getState().projects || [];
-    for (const project of projects) {
+    // 3. Push unified cross-platform sync envelope to /Sync
+    const envelope = store.exportSyncEnvelope(deviceInfo);
+    await uploadOneDriveFile({
+      folderPath: syncPath,
+      mode: cfg.mode,
+      fileName: UNIFIED_SYNC_FILENAME,
+      content: JSON.stringify(envelope, null, 2),
+      contentType: 'application/json',
+      accessToken,
+      fetchImpl: fetchImpl || undefined
+    });
+
+    // 4. Push individual changed project backups
+    for (const project of store.getState().projects || []) {
       const ver = Number(project.updatedAt) || 0;
       const expectedName = getBackupFileName(project);
-      const existsRemotely = remoteByName.has(expectedName);
-      if (existsRemotely && lastPushedVersions.get(project.id) === ver) continue;
+      if (remoteByName.has(expectedName) && lastPushedVersions.get(project.id) === ver) continue;
 
       const bundle = store.exportProjectBundle(project.id);
       if (!bundle) continue;
       await backupProjectToOneDrive({
         bundle,
         projectSlug: makeBackupSlug(project),
-        folderPath: cfg.folderPath || DEFAULT_ONEDRIVE_FOLDER,
+        folderPath: baseFolder,
         mode: cfg.mode,
         accessToken,
         fetchImpl: fetchImpl || undefined
@@ -219,6 +314,39 @@ export function createAutoSyncController({
     }
 
     return { pushed, pulled };
+  }
+
+  async function syncWithRelay(deviceInfo) {
+    const relayUrl = String(store.getOneDriveConfig().syncEndpointUrl || '').trim();
+    if (!relayUrl || !fetchImpl) return { pushed: 0, pulled: 0 };
+    let pulled = 0;
+
+    // 1. Pull remote envelope
+    try {
+      const getResp = await fetchImpl(relayUrl, {
+        method: 'GET',
+        headers: { Accept: 'application/json' }
+      });
+      if (getResp.ok) {
+        const remote = await getResp.json();
+        const res = await applyIncomingJson(remote);
+        pulled += res.projectsChanged + res.addedMessages;
+      }
+    } catch {
+      // Allow push attempt below
+    }
+
+    // 2. Push unified envelope
+    const envelope = store.exportSyncEnvelope(deviceInfo);
+    const putResp = await fetchImpl(relayUrl, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(envelope)
+    });
+    if (!putResp.ok) {
+      throw new Error(`Sync relay returned HTTP ${putResp.status}`);
+    }
+    return { pushed: 1, pulled };
   }
 
   async function syncNow({ reason = 'manual', force = false } = {}) {
@@ -231,28 +359,29 @@ export function createAutoSyncController({
     }
 
     const targets = getActiveTargets();
-    if (!targets.cloud && !targets.local) {
-      emitStatus('idle', 'Connect OneDrive or Local Folder to sync');
+    if (!targets.cloud && !targets.local && !targets.relay) {
+      emitStatus('idle', 'Connect OneDrive, Local Folder, or Sync Relay');
       return { ok: false, skipped: true };
     }
 
-    if (targets.cloud && !targets.local && !isOnlineFn()) {
+    if ((targets.cloud || targets.relay) && !targets.local && !isOnlineFn()) {
       pendingPush = true;
       emitStatus('offline', 'Offline — changes queued for auto sync');
       return { ok: false, offline: true };
     }
 
     syncing = true;
-    emitStatus('syncing', reason === 'push' ? 'Auto-syncing changes…' : 'Syncing projects…');
+    emitStatus('syncing', reason === 'push' ? 'Auto-syncing across devices…' : 'Syncing fleet…');
 
     let totalPushed = 0;
     let totalPulled = 0;
     const errors = [];
+    const deviceInfo = registerSelfDevice();
 
     try {
       if (targets.local) {
         try {
-          const localRes = await syncWithLocalFolder();
+          const localRes = await syncWithLocalFolder(deviceInfo);
           totalPushed += localRes.pushed;
           totalPulled += localRes.pulled;
         } catch (err) {
@@ -260,20 +389,26 @@ export function createAutoSyncController({
         }
       }
 
-      if (targets.cloud) {
-        if (!isOnlineFn()) {
-          pendingPush = true;
-        } else {
-          try {
-            const token = await resolveToken();
-            if (token) {
-              const cloudRes = await syncWithCloud(token);
-              totalPushed += cloudRes.pushed;
-              totalPulled += cloudRes.pulled;
-            }
-          } catch (err) {
-            errors.push(`OneDrive: ${err?.message || 'sync error'}`);
+      if (targets.cloud && isOnlineFn()) {
+        try {
+          const token = await resolveToken();
+          if (token) {
+            const cloudRes = await syncWithCloud(token, deviceInfo);
+            totalPushed += cloudRes.pushed;
+            totalPulled += cloudRes.pulled;
           }
+        } catch (err) {
+          errors.push(`OneDrive: ${err?.message || 'sync error'}`);
+        }
+      }
+
+      if (targets.relay && isOnlineFn()) {
+        try {
+          const relayRes = await syncWithRelay(deviceInfo);
+          totalPushed += relayRes.pushed;
+          totalPulled += relayRes.pulled;
+        } catch (err) {
+          errors.push(`Relay: ${err?.message || 'sync error'}`);
         }
       }
 
@@ -299,7 +434,10 @@ export function createAutoSyncController({
               ? 'pull'
               : 'idle';
 
-      lastSeenVersions = snapshotVersions();
+      const sig = computeStateSignature();
+      lastSeenSignature = sig;
+      lastPushedSignature = sig;
+
       store.updateOneDriveConfig({
         lastSyncAt: now,
         lastSyncStatus: summary,
@@ -315,10 +453,10 @@ export function createAutoSyncController({
   function schedulePush() {
     if (destroyed) return;
     const cfg = store.getOneDriveConfig();
-    const targets = getActiveTargets();
-    if (!cfg.autoSyncEnabled || (!targets.cloud && !targets.local)) return;
+    const t = getActiveTargets();
+    if (!cfg.autoSyncEnabled || (!t.cloud && !t.local && !t.relay)) return;
 
-    if (!isOnlineFn() && !targets.local) {
+    if (!isOnlineFn() && !t.local) {
       pendingPush = true;
       emitStatus('offline', 'Offline — changes queued');
       return;
@@ -335,18 +473,9 @@ export function createAutoSyncController({
 
   function handleStoreChange() {
     if (destroyed || applyingRemote) return;
-    const current = snapshotVersions();
-    let changed = false;
-    for (const [id, ver] of current.entries()) {
-      if (lastSeenVersions.get(id) !== ver) {
-        changed = true;
-        break;
-      }
-    }
-    if (!changed && current.size === lastSeenVersions.size) {
-      return;
-    }
-    lastSeenVersions = current;
+    const sig = computeStateSignature();
+    if (sig === lastSeenSignature || sig === lastPushedSignature) return;
+    lastSeenSignature = sig;
     schedulePush();
   }
 
@@ -370,13 +499,13 @@ export function createAutoSyncController({
 
   function refreshStatus() {
     const cfg = store.getOneDriveConfig();
-    const targets = getActiveTargets();
+    const t = getActiveTargets();
     resetIntervalTimer();
     if (!cfg.autoSyncEnabled) {
       emitStatus('off', 'Auto sync paused');
-    } else if (!targets.cloud && !targets.local) {
+    } else if (!t.cloud && !t.local && !t.relay) {
       emitStatus('idle', 'Not connected');
-    } else if (!isOnlineFn() && !targets.local) {
+    } else if (!isOnlineFn() && !t.local) {
       emitStatus('offline', 'Offline — queued');
     } else if (pendingPush) {
       emitStatus('pending', 'Changes queued');
@@ -391,19 +520,18 @@ export function createAutoSyncController({
       syncNow({ reason: 'online' });
     }
   };
-  const onOffline = () => {
-    refreshStatus();
-  };
+  const onOffline = () => refreshStatus();
   const onVisibility = () => {
     if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
-      const targets = getActiveTargets();
-      if (store.getOneDriveConfig().autoSyncEnabled && (targets.cloud || targets.local)) {
+      const t = getActiveTargets();
+      if (store.getOneDriveConfig().autoSyncEnabled && (t.cloud || t.local || t.relay)) {
         syncNow({ reason: 'focus' });
       }
     }
   };
 
-  lastSeenVersions = snapshotVersions();
+  registerSelfDevice();
+  lastSeenSignature = computeStateSignature();
   const unsubscribe = store.subscribe(handleStoreChange);
 
   if (typeof window !== 'undefined') {
@@ -414,7 +542,6 @@ export function createAutoSyncController({
     document.addEventListener('visibilitychange', onVisibility);
   }
 
-  // Initial status & timer setup
   refreshStatus();
 
   return {
