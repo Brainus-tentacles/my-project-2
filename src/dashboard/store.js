@@ -96,6 +96,9 @@ export function createSeedState() {
             pointNumbers: [110, 111]
           }
         ],
+        cadLayers: [],
+        cadEntities: [],
+        cadOverlays: [],
         notes: [
           {
             id: 'note_oak_1',
@@ -169,6 +172,9 @@ export function createSeedState() {
             pointNumbers: [201, 202, 203, 204]
           }
         ],
+        cadLayers: [],
+        cadEntities: [],
+        cadOverlays: [],
         notes: [
           {
             id: 'note_riv_1',
@@ -283,6 +289,15 @@ export function createStore(storageAdapter = null) {
       if (raw) {
         const parsed = JSON.parse(raw);
         if (parsed && Array.isArray(parsed.projects) && parsed.projects.length > 0) {
+          parsed.projects = parsed.projects.map((p) => ({
+            ...p,
+            points: Array.isArray(p.points) ? p.points : [],
+            linework: Array.isArray(p.linework) ? p.linework : [],
+            notes: Array.isArray(p.notes) ? p.notes : [],
+            cadLayers: Array.isArray(p.cadLayers) ? p.cadLayers : [],
+            cadEntities: Array.isArray(p.cadEntities) ? p.cadEntities : [],
+            cadOverlays: Array.isArray(p.cadOverlays) ? p.cadOverlays : []
+          }));
           return parsed;
         }
       }
@@ -353,6 +368,9 @@ export function createStore(storageAdapter = null) {
       updatedAt: Date.now(),
       points: Array.isArray(data.points) ? data.points : [],
       linework: Array.isArray(data.linework) ? data.linework : [],
+      cadLayers: Array.isArray(data.cadLayers) ? data.cadLayers : [],
+      cadEntities: Array.isArray(data.cadEntities) ? data.cadEntities : [],
+      cadOverlays: Array.isArray(data.cadOverlays) ? data.cadOverlays : [],
       notes: Array.isArray(data.notes) ? data.notes : []
     };
     state.projects = [project, ...state.projects];
@@ -557,9 +575,18 @@ export function createStore(storageAdapter = null) {
     return true;
   }
 
-  function bulkImportData({ points = [], linework = [] }, projectId = state.activeProjectId) {
+  function bulkImportData(
+    { points = [], linework = [], cadEntities = [], cadLayers = [], cadOverlay = null },
+    projectId = state.activeProjectId
+  ) {
     const project = state.projects.find((p) => p.id === projectId);
-    if (!project) return { addedPoints: 0, updatedPoints: 0, addedLinework: 0 };
+    if (!project) {
+      return { addedPoints: 0, updatedPoints: 0, addedLinework: 0, addedEntities: 0, addedLayers: 0 };
+    }
+
+    if (!Array.isArray(project.cadEntities)) project.cadEntities = [];
+    if (!Array.isArray(project.cadLayers)) project.cadLayers = [];
+    if (!Array.isArray(project.cadOverlays)) project.cadOverlays = [];
 
     const byNum = new Map(project.points.map((p) => [Number(p.number), p]));
     let addedPoints = 0;
@@ -602,10 +629,126 @@ export function createStore(storageAdapter = null) {
       addedLinework++;
     }
 
+    // Merge CAD layers (deduplicated by name)
+    const layerMap = new Map(project.cadLayers.map((l) => [l.name, l]));
+    let addedLayers = 0;
+    for (const l of cadLayers) {
+      const name = String(l?.name || '').trim();
+      if (!name) continue;
+      if (!layerMap.has(name)) {
+        layerMap.set(name, {
+          name,
+          color: l.color || '#4E3BC9',
+          visible: l.visible !== false
+        });
+        addedLayers++;
+      }
+    }
+
+    const overlayId = (cadOverlay || cadEntities.length > 0) ? makeId('ovl') : null;
+    const taggedEntities = (cadEntities || []).map((e) => {
+      const lname = String(e.layer || '0').trim() || '0';
+      if (!layerMap.has(lname)) {
+        layerMap.set(lname, { name: lname, color: e.color || '#4E3BC9', visible: true });
+        addedLayers++;
+      }
+      return {
+        ...e,
+        id: e.id || makeId('ent'),
+        overlayId
+      };
+    });
+
+    project.cadLayers = Array.from(layerMap.values());
+    if (taggedEntities.length > 0) {
+      project.cadEntities = [...project.cadEntities, ...taggedEntities];
+    }
+
+    if (overlayId) {
+      project.cadOverlays = [
+        ...project.cadOverlays,
+        {
+          id: overlayId,
+          filename: String(cadOverlay?.filename || 'CAD Import'),
+          format: String(cadOverlay?.format || 'CAD'),
+          version: String(cadOverlay?.version || ''),
+          units: String(cadOverlay?.units || ''),
+          entityCount: taggedEntities.length,
+          pointCount: points.length,
+          thumbnailDataUrl: cadOverlay?.thumbnailDataUrl || null,
+          importedAt: Date.now()
+        }
+      ];
+    }
+
     touchProject(projectId);
     save();
     notify();
-    return { addedPoints, updatedPoints, addedLinework };
+    return {
+      addedPoints,
+      updatedPoints,
+      addedLinework,
+      addedEntities: taggedEntities.length,
+      addedLayers,
+      overlayId
+    };
+  }
+
+  function toggleCadLayer(layerName, projectId = state.activeProjectId) {
+    const project = state.projects.find((p) => p.id === projectId);
+    if (!project || !Array.isArray(project.cadLayers)) return false;
+    let toggled = false;
+    project.cadLayers = project.cadLayers.map((l) => {
+      if (l.name !== layerName) return l;
+      toggled = true;
+      return { ...l, visible: l.visible === false };
+    });
+    if (toggled) {
+      touchProject(projectId);
+      save();
+      notify();
+    }
+    return toggled;
+  }
+
+  function clearCadOverlay(overlayId, projectId = state.activeProjectId) {
+    const project = state.projects.find((p) => p.id === projectId);
+    if (!project) return false;
+    const beforeO = (project.cadOverlays || []).length;
+    project.cadOverlays = (project.cadOverlays || []).filter((o) => o.id !== overlayId);
+    project.cadEntities = (project.cadEntities || []).filter((e) => e.overlayId !== overlayId);
+    // Prune unused CAD layers
+    const usedLayers = new Set(project.cadEntities.map((e) => e.layer));
+    project.cadLayers = (project.cadLayers || []).filter((l) => usedLayers.has(l.name));
+    if (project.cadOverlays.length !== beforeO) {
+      touchProject(projectId);
+      save();
+      notify();
+      return true;
+    }
+    return false;
+  }
+
+  function clearAllCadData(projectId = state.activeProjectId) {
+    const project = state.projects.find((p) => p.id === projectId);
+    if (!project) return false;
+    project.cadEntities = [];
+    project.cadLayers = [];
+    project.cadOverlays = [];
+    touchProject(projectId);
+    save();
+    notify();
+    return true;
+  }
+
+  function getCadSummary(projectId = state.activeProjectId) {
+    const project = state.projects.find((p) => p.id === projectId);
+    if (!project) return { entities: 0, layers: 0, overlays: 0 };
+    return {
+      entities: (project.cadEntities || []).length,
+      layers: (project.cadLayers || []).length,
+      overlays: (project.cadOverlays || []).length
+    };
   }
 
   // --- Linework ---
@@ -769,6 +912,9 @@ export function createStore(storageAdapter = null) {
       crew: incoming.crew || '',
       points: Array.isArray(incoming.points) ? incoming.points : [],
       linework: Array.isArray(incoming.linework) ? incoming.linework : [],
+      cadLayers: Array.isArray(incoming.cadLayers) ? incoming.cadLayers : [],
+      cadEntities: Array.isArray(incoming.cadEntities) ? incoming.cadEntities : [],
+      cadOverlays: Array.isArray(incoming.cadOverlays) ? incoming.cadOverlays : [],
       notes: Array.isArray(incoming.notes) ? incoming.notes : [],
       setActive: true
     });
@@ -802,6 +948,10 @@ export function createStore(storageAdapter = null) {
     updatePoint,
     deletePoint,
     bulkImportData,
+    toggleCadLayer,
+    clearCadOverlay,
+    clearAllCadData,
+    getCadSummary,
     addLinework,
     updateLinework,
     deleteLinework,
