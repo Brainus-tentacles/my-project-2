@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+  <title>ClosedAIM — Closed-Network Messenger (Presence Hidden • OneDrive Sync)</title>
+  <link rel="stylesheet" href="./styles/aim.css" />
+</head>
+<body class="theme-teal">
+  <div id="desktop" class="desktop">
+    <!-- Classic Desktop Shortcuts -->
+    <div id="desktop-icons" class="desktop-icons" aria-label="Desktop shortcuts"></div>
+
+    <!-- Floating / Responsive AIM Windows Container -->
+    <div id="window-layer" class="window-layer"></div>
+
+    <!-- Start / Quick Launch Menu -->
+    <div id="start-menu" class="start-menu hidden" role="menu" aria-label="ClosedAIM Menu"></div>
+
+    <!-- Classic Windows-style Taskbar -->
+    <footer id="taskbar" class="taskbar">
+      <button id="start-btn" class="win-btn start-btn" type="button" aria-haspopup="true" aria-expanded="false">
+        <span class="start-logo" id="start-btn-icon"></span>
+        <span>ClosedAIM</span>
+      </button>
+      <div class="taskbar-divider"></div>
+      <div id="taskbar-windows" class="taskbar-windows" role="tablist"></div>
+      <div id="taskbar-tray" class="taskbar-tray">
+        <button id="tray-presence-btn" class="tray-pill" type="button" title="Zero Presence Mode: No online/offline/typing indicators">
+          <span id="tray-lock-icon"></span>
+          <span>No Presence</span>
+        </button>
+        <button id="tray-onedrive-btn" class="tray-pill" type="button" title="Microsoft OneDrive Sync">
+          <span id="tray-od-icon"></span>
+          <span id="tray-od-label">OneDrive</span>
+        </button>
+        <button id="tray-sound-btn" class="tray-icon-btn" type="button" title="Toggle IM sounds">🔊</button>
+        <span id="tray-clock" class="tray-clock"></span>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Hidden file input for portable .aimsync.json import -->
+  <input id="snapshot-file-input" type="file" accept=".json,.aimsync.json" class="hidden" />
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
