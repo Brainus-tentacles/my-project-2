@@ -4837,23 +4837,23 @@ body {
 }
 
 @keyframes terminusArmSwing {
-  0%, 100% { transform: rotate(-16deg); }
-  50% { transform: rotate(18deg); }
+  0%, 100% { transform: rotate(-10deg); }
+  50% { transform: rotate(10deg); }
 }
 
 @keyframes terminusChainSeg1 {
-  0%, 100% { transform: rotate(-56deg); }
-  50% { transform: rotate(38deg); }
+  0%, 100% { transform: rotate(-36deg); }
+  50% { transform: rotate(22deg); }
 }
 
 @keyframes terminusChainSeg2 {
-  0%, 100% { transform: rotate(-42deg); }
-  50% { transform: rotate(42deg); }
+  0%, 100% { transform: rotate(-22deg); }
+  50% { transform: rotate(18deg); }
 }
 
 @keyframes terminusChainSeg3 {
-  0%, 100% { transform: rotate(-48deg); }
-  50% { transform: rotate(48deg); }
+  0%, 100% { transform: rotate(-20deg); }
+  50% { transform: rotate(18deg); }
 }
 
 @keyframes terminusCrackGlow {
