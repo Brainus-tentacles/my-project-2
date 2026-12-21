@@ -32,6 +32,10 @@ import {
   streamDitfaChat,
   renderMarkdownSafe
 } from '../ditfa.js';
+import {
+  OFFLINE_HELPER_QUICK_ACTIONS,
+  runOfflineSurveyHelper
+} from '../surveyHelper.js';
 
 function isElectronWebviewSupported() {
   return Boolean(typeof window !== 'undefined' && window.jsiPlatform && window.jsiPlatform.supportsWebview);
@@ -88,13 +92,25 @@ export function mountDitfaAi(container, { store, toast }) {
   container.innerHTML = `
     <div class="ditfa-shell" id="ditfa-shell">
       <div class="ditfa-topbar">
-        <div class="ditfa-mode-tabs" role="tablist" aria-label="Ditfa AI modes">
-          <button type="button" class="ditfa-tab" data-ditfa-mode="workspace" role="tab">
+        <div class="ditfa-mode-tabs" role="tablist" aria-label="Assistant modes">
+          <button type="button" class="ditfa-tab" data-ditfa-mode="helper" role="tab">
             <span class="ditfa-tab-dot"></span>
+            Offline Survey Helper
+          </button>
+          <button type="button" class="ditfa-tab" data-ditfa-mode="workspace" role="tab">
             Ditfa Workspace
           </button>
           <button type="button" class="ditfa-tab" data-ditfa-mode="assistant" role="tab">
             Ditfa AI Chat (API)
+          </button>
+        </div>
+
+        <div class="ditfa-toolbar-actions" id="ditfa-helper-actions" hidden>
+          <button type="button" class="btn btn-sm btn-secondary" id="ditfa-helper-copy-ctx-btn">
+            Copy Project Data
+          </button>
+          <button type="button" class="btn btn-sm btn-secondary" id="ditfa-helper-clear-btn">
+            Clear Chat
           </button>
         </div>
 
@@ -147,6 +163,49 @@ export function mountDitfaAi(container, { store, toast }) {
           </button>
         </div>
       </div>
+
+      <!-- Mode 0: 100% Offline Survey Helper (No Login / No API Key) -->
+      <section class="ditfa-assistant-pane" id="ditfa-helper-pane" hidden>
+        <div class="ditfa-api-bar">
+          <div class="ditfa-api-bar-left">
+            <span class="ditfa-live-pill">OFFLINE • NO LOGIN</span>
+            <span class="ditfa-proj-tag" id="ditfa-helper-proj-tag"></span>
+          </div>
+          <div class="ditfa-api-bar-right ditfa-inverse-bar">
+            <label class="ditfa-inline-field">
+              <span>Inverse</span>
+              <select class="input ditfa-inv-select" id="ditfa-inv-from" aria-label="From point"></select>
+            </label>
+            <span class="muted-small">→</span>
+            <select class="input ditfa-inv-select" id="ditfa-inv-to" aria-label="To point"></select>
+            <button type="button" class="btn btn-sm btn-primary" id="ditfa-inv-run-btn">Compute</button>
+          </div>
+        </div>
+
+        <div class="ditfa-prompts-row" id="ditfa-helper-chips">
+          ${OFFLINE_HELPER_QUICK_ACTIONS.map(
+            (a) => `
+            <button type="button" class="ditfa-prompt-chip" data-helper-prompt="${escapeHtml(a.prompt)}">
+              ${escapeHtml(a.label)}
+            </button>
+          `
+          ).join('')}
+        </div>
+
+        <div class="ditfa-chat-stream" id="ditfa-helper-stream" aria-live="polite"></div>
+
+        <form class="ditfa-composer" id="ditfa-helper-composer">
+          <textarea
+            class="input ditfa-composer-input"
+            id="ditfa-helper-input"
+            rows="2"
+            placeholder="Ask offline: e.g. 'inverse 101 to 102', 'metes and bounds', 'traverse qa', 'area', 'setbacks front 25 side 10 rear 20', 'convert 250 ft to m', 'pt 104', 'help'…"
+          ></textarea>
+          <div class="ditfa-composer-actions">
+            <button type="submit" class="btn btn-primary">Run</button>
+          </div>
+        </form>
+      </section>
 
       <!-- Mode 1: Live Embedded Ditfa AI Workspace (stays mounted to preserve session) -->
       <section class="ditfa-workspace-pane" id="ditfa-workspace-pane">
@@ -309,10 +368,17 @@ export function mountDitfaAi(container, { store, toast }) {
   `;
 
   const shellEl = container.querySelector('#ditfa-shell');
+  const helperPane = container.querySelector('#ditfa-helper-pane');
   const wsPane = container.querySelector('#ditfa-workspace-pane');
   const apiPane = container.querySelector('#ditfa-assistant-pane');
+  const helperActions = container.querySelector('#ditfa-helper-actions');
   const wsActions = container.querySelector('#ditfa-ws-actions');
   const apiActions = container.querySelector('#ditfa-api-actions');
+  const helperProjTag = container.querySelector('#ditfa-helper-proj-tag');
+  const invFromSelect = container.querySelector('#ditfa-inv-from');
+  const invToSelect = container.querySelector('#ditfa-inv-to');
+  const helperStream = container.querySelector('#ditfa-helper-stream');
+  const helperInput = container.querySelector('#ditfa-helper-input');
   const frameWrap = container.querySelector('#ditfa-frame-wrap');
   const loadingOverlay = container.querySelector('#ditfa-loading-overlay');
   const offlineBanner = container.querySelector('#ditfa-offline-banner');
@@ -453,37 +519,172 @@ export function mountDitfaAi(container, { store, toast }) {
 
   function syncModeUI() {
     const cfg = store.getDitfaConfig();
-    const isWorkspace = cfg.mode !== 'assistant';
+    const activeMode =
+      cfg.mode === 'workspace' || cfg.mode === 'assistant' ? cfg.mode : 'helper';
 
     container.querySelectorAll('[data-ditfa-mode]').forEach((btn) => {
-      const active = btn.getAttribute('data-ditfa-mode') === (isWorkspace ? 'workspace' : 'assistant');
+      const active = btn.getAttribute('data-ditfa-mode') === activeMode;
       btn.classList.toggle('is-active', active);
       btn.setAttribute('aria-selected', active ? 'true' : 'false');
     });
 
-    wsPane.hidden = !isWorkspace;
-    apiPane.hidden = isWorkspace;
-    wsActions.hidden = !isWorkspace;
-    apiActions.hidden = isWorkspace;
+    helperPane.hidden = activeMode !== 'helper';
+    wsPane.hidden = activeMode !== 'workspace';
+    apiPane.hidden = activeMode !== 'assistant';
+    helperActions.hidden = activeMode !== 'helper';
+    wsActions.hidden = activeMode !== 'workspace';
+    apiActions.hidden = activeMode !== 'assistant';
 
-    if (isWorkspace) {
+    if (activeMode === 'workspace') {
       mountOrNavigateEmbed(cfg.workspaceUrl || DITFA_CHAT_URL);
-    } else {
+    } else if (activeMode === 'assistant') {
       if (models.length === 0 && !modelsLoading) {
         loadModels();
       }
       renderAssistantChrome();
       renderChatMessages();
+    } else {
+      syncHelperPointSelects();
+      renderHelperMessages();
     }
+  }
+
+  function syncHelperPointSelects() {
+    if (!invFromSelect || !invToSelect) return;
+    const project = store.getActiveProject();
+    const pts = project?.points || [];
+    if (pts.length === 0) {
+      invFromSelect.innerHTML = `<option value="">No pts</option>`;
+      invToSelect.innerHTML = `<option value="">No pts</option>`;
+      return;
+    }
+    const prevFrom = invFromSelect.value;
+    const prevTo = invToSelect.value;
+    const optsHtml = pts
+      .map((p) => `<option value="${escapeHtml(p.number)}">Pt ${escapeHtml(p.number)}</option>`)
+      .join('');
+    invFromSelect.innerHTML = optsHtml;
+    invToSelect.innerHTML = optsHtml;
+    if (pts.some((p) => String(p.number) === prevFrom)) {
+      invFromSelect.value = prevFrom;
+    } else {
+      invFromSelect.value = String(pts[0].number);
+    }
+    if (pts.some((p) => String(p.number) === prevTo)) {
+      invToSelect.value = prevTo;
+    } else {
+      invToSelect.value = String((pts[1] || pts[0]).number);
+    }
+  }
+
+  function renderHelperMessages() {
+    if (!helperStream) return;
+    const project = store.getActiveProject();
+    const messages = store.getHelperMessages(project?.id);
+
+    if (messages.length === 0) {
+      helperStream.innerHTML = `
+        <div class="ditfa-chat-empty">
+          <h3>Offline Survey Helper</h3>
+          <p>
+            <strong>Ready right now — no sign-in, no account, no API key, and works 100% offline.</strong>
+            Computes exact bearings, distances, inverses, traverse closure QA, metes-and-bounds drafts,
+            parcel area, setbacks, elevation checks, and unit conversions straight from
+            <strong>${escapeHtml(project ? `${project.jobNumber} • ${project.name}` : 'your active project')}</strong>.
+          </p>
+          <div class="ditfa-empty-callout">
+            <strong>Quick Tips:</strong>
+            <ul>
+              <li>Tap any chip above (like <strong>Metes &amp; Bounds</strong> or <strong>Traverse &amp; Closure QA</strong>) for an instant report.</li>
+              <li>Use the <strong>Inverse</strong> picker in the bar above, or type <code>inverse 101 to 102</code>.</li>
+              <li>Save any result straight to <strong>Field Notes</strong> or share it to crew <strong>Messenger</strong>.</li>
+            </ul>
+          </div>
+        </div>
+      `;
+      return;
+    }
+
+    helperStream.innerHTML = messages
+      .map((m) => {
+        const isUser = m.role === 'user';
+        return `
+          <article class="ditfa-msg ${isUser ? 'is-user' : 'is-assistant'}" data-helper-id="${escapeHtml(m.id)}">
+            <div class="ditfa-msg-head">
+              <strong>${isUser ? 'You' : 'Offline Survey Helper'}</strong>
+              <span class="ditfa-msg-meta">${escapeHtml(formatRelativeTime(m.createdAt))}</span>
+            </div>
+            <div class="ditfa-msg-body">${isUser ? `<p>${escapeHtml(m.content).replace(/\n/g, '<br>')}</p>` : renderMarkdownSafe(m.content)}</div>
+            ${!isUser ? `
+              <div class="ditfa-msg-actions">
+                <button type="button" class="btn-link" data-helper-action="copy" data-helper-id="${escapeHtml(m.id)}">Copy</button>
+                <button type="button" class="btn-link" data-helper-action="save-note" data-helper-id="${escapeHtml(m.id)}">Save to Field Notes</button>
+                <button type="button" class="btn-link" data-helper-action="send-messenger" data-helper-id="${escapeHtml(m.id)}">Share to Messenger</button>
+              </div>
+            ` : ''}
+          </article>
+        `;
+      })
+      .join('');
+    helperStream.scrollTop = helperStream.scrollHeight;
+
+    helperStream.querySelectorAll('[data-helper-action]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const action = btn.getAttribute('data-helper-action');
+        const msgId = btn.getAttribute('data-helper-id');
+        const msg = messages.find((item) => item.id === msgId);
+        if (!msg) return;
+
+        if (action === 'copy') {
+          try {
+            await copyToClipboard(msg.content);
+            toast('Result copied to clipboard');
+          } catch {
+            toast('Could not copy to clipboard');
+          }
+        } else if (action === 'save-note') {
+          const activeProj = store.getActiveProject();
+          if (!activeProj) return;
+          const firstLine = msg.content
+            .replace(/[#*`]/g, '')
+            .split('\n')
+            .map((l) => l.trim())
+            .find(Boolean) || 'Survey Helper Result';
+          store.addNote({
+            title: firstLine.slice(0, 60),
+            category: 'General',
+            body: msg.content,
+            crew: 'Offline Survey Helper'
+          });
+          toast(`Saved to Field Notes (${activeProj.jobNumber})`);
+        } else if (action === 'send-messenger') {
+          store.sendMessage({ text: `[Survey Helper] ${msg.content}` });
+          toast('Shared result to active Messenger channel');
+        }
+      });
+    });
+  }
+
+  function runHelperQuery(promptText) {
+    const text = String(promptText || '').trim();
+    if (!text) return;
+    const project = store.getActiveProject();
+    store.appendHelperMessage({ role: 'user', content: text }, project?.id);
+    const reply = runOfflineSurveyHelper(text, project);
+    store.appendHelperMessage({ role: 'assistant', content: reply }, project?.id);
+    if (helperInput) helperInput.value = '';
+    renderHelperMessages();
   }
 
   function syncProjectBadges() {
     const project = store.getActiveProject();
     if (project) {
       wsProjTag.textContent = `Active: ${project.jobNumber} • ${project.points.length} pts`;
+      if (helperProjTag) helperProjTag.textContent = `${project.jobNumber} • ${project.points.length} pts`;
       ctxPillLabel.textContent = `Include Project (${project.jobNumber} • ${project.points.length} pts)`;
     } else {
       wsProjTag.textContent = 'No active project';
+      if (helperProjTag) helperProjTag.textContent = 'No active project';
       ctxPillLabel.textContent = 'Include Active Project';
     }
 
@@ -819,6 +1020,52 @@ export function mountDitfaAi(container, { store, toast }) {
     });
   });
 
+  // Offline Survey Helper events
+  container.querySelector('#ditfa-helper-copy-ctx-btn')?.addEventListener('click', async () => {
+    const project = store.getActiveProject();
+    try {
+      await copyToClipboard(buildProjectContextSummary(project));
+      toast(`Copied ${project ? project.jobNumber : 'project'} survey data`);
+    } catch {
+      toast('Clipboard access blocked');
+    }
+  });
+
+  container.querySelector('#ditfa-helper-clear-btn')?.addEventListener('click', () => {
+    const project = store.getActiveProject();
+    store.clearHelperMessages(project?.id);
+    toast('Cleared Offline Survey Helper chat');
+    renderHelperMessages();
+  });
+
+  container.querySelector('#ditfa-inv-run-btn')?.addEventListener('click', () => {
+    const fromPt = invFromSelect?.value;
+    const toPt = invToSelect?.value;
+    if (!fromPt || !toPt) {
+      toast('Select two survey points first');
+      return;
+    }
+    runHelperQuery(`inverse ${fromPt} to ${toPt}`);
+  });
+
+  container.querySelectorAll('[data-helper-prompt]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      runHelperQuery(btn.getAttribute('data-helper-prompt'));
+    });
+  });
+
+  container.querySelector('#ditfa-helper-composer')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    runHelperQuery(helperInput?.value);
+  });
+
+  helperInput?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      runHelperQuery(helperInput.value);
+    }
+  });
+
   container.querySelectorAll('.ditfa-preset-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       const targetUrl = btn.getAttribute('data-ditfa-url');
@@ -1061,6 +1308,9 @@ export function mountDitfaAi(container, { store, toast }) {
     const cfg = store.getDitfaConfig();
     if (cfg.mode === 'assistant' && !isStreaming) {
       renderChatMessages();
+    } else if (cfg.mode === 'helper') {
+      syncHelperPointSelects();
+      renderHelperMessages();
     }
   });
 
@@ -1077,6 +1327,9 @@ export function mountDitfaAi(container, { store, toast }) {
       if (cfg.mode === 'assistant') {
         renderAssistantChrome();
         renderChatMessages();
+      } else if (cfg.mode === 'helper') {
+        syncHelperPointSelects();
+        renderHelperMessages();
       }
     },
     destroy() {
