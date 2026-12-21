@@ -23,7 +23,8 @@ export const DITFA_GATEWAY_BASE = 'https://gateway.ditfa.com/v1';
 
 export const DITFA_WORKSPACE_PRESETS = [
   { id: 'chat', label: 'Ditfa Chat & Studio', url: DITFA_CHAT_URL },
-  { id: 'home', label: 'Ditfa Home & Tools', url: DITFA_HOME_URL }
+  { id: 'home', label: 'Ditfa Home & Tools', url: DITFA_HOME_URL },
+  { id: 'platform', label: 'Ditfa Platform & Keys', url: DITFA_PLATFORM_URL, desktopOnly: true }
 ];
 
 export const SURVEY_SYSTEM_PROMPT = `You are Ditfa AI integrated inside JSI FieldOps (Johnstons Surveying Inc), a professional land surveying & CAD field dashboard.
@@ -102,8 +103,22 @@ export function buildProjectContextSummary(project, options = {}) {
     return 'No active JSI FieldOps project selected.';
   }
 
-  const maxPoints = Number.isFinite(options.maxPoints) ? options.maxPoints : 60;
-  const maxNotes = Number.isFinite(options.maxNotes) ? options.maxNotes : 8;
+  const maxPoints =
+    options.unlimited || options.maxPoints === Infinity
+      ? Infinity
+      : Number.isFinite(options.maxPoints)
+        ? options.maxPoints
+        : Infinity;
+  const maxNotes =
+    options.unlimited || options.maxNotes === Infinity
+      ? Infinity
+      : Number.isFinite(options.maxNotes)
+        ? options.maxNotes
+        : Infinity;
+  const maxCourseSegments =
+    options.unlimited || options.maxPoints === Infinity ? Infinity : 200;
+  const maxMonuments =
+    options.unlimited || options.maxNotes === Infinity ? Infinity : Infinity;
 
   const points = Array.isArray(project.points) ? project.points : [];
   const linework = Array.isArray(project.linework) ? project.linework : [];
@@ -135,7 +150,7 @@ export function buildProjectContextSummary(project, options = {}) {
         `* ${lw.name} [${lw.layer || 'Boundary'}, ${lw.closed ? 'Closed' : 'Open'}]: Pts ${(lw.pointNumbers || []).join(' -> ')} | Length: ${formatNumber(length, 2)} ft${areaStr}`
       );
 
-      if (resolved.length >= 2 && resolved.length <= 20) {
+      if (resolved.length >= 2 && resolved.length <= maxCourseSegments) {
         const segCount = lw.closed ? resolved.length : resolved.length - 1;
         for (let i = 0; i < segCount; i++) {
           const a = resolved[i];
@@ -187,7 +202,7 @@ export function buildProjectContextSummary(project, options = {}) {
     const populatedMons = (fb.boundary?.monuments || []).filter((m) => m.pt || m.sizeType || m.note);
     if (populatedMons.length > 0) {
       lines.push('Monuments:');
-      for (const m of populatedMons.slice(0, 10)) {
+      for (const m of populatedMons.slice(0, maxMonuments)) {
         lines.push(`- Pt ${m.pt || '?'}: ${m.action || 'FND'} ${m.sizeType || ''} ${m.cap ? `Cap: ${m.cap}` : ''} ${m.note || ''}`.trim());
       }
     }
@@ -197,16 +212,21 @@ export function buildProjectContextSummary(project, options = {}) {
 }
 
 /**
- * Filters Ditfa Gateway /v1/models response down to text-chat-capable models,
- * annotates whether each is free, and sorts free & popular models cleanly.
+ * Filters and annotates Ditfa Gateway /v1/models entries.
+ * By default filters to text-chat-capable non-batch models; pass
+ * `{ includeAll: true }` to expose the entire Ditfa model catalog
+ * (including audio, vision, and batch endpoints).
  */
-export function filterChatModels(rawModels = []) {
+export function filterChatModels(rawModels = [], options = {}) {
   if (!Array.isArray(rawModels)) return [];
+  const includeAll = Boolean(options.includeAll);
   const excludedIds = new Set(['ditfa/fa-live-v1', 'ditfa/fa-stt-v1', 'ditfa/fa-tts-v1']);
 
   return rawModels
     .filter((m) => {
-      if (!m || !m.id || excludedIds.has(m.id)) return false;
+      if (!m || !m.id) return false;
+      if (includeAll) return true;
+      if (excludedIds.has(m.id)) return false;
       if (String(m.id).includes(':batch')) return false;
       const inMods = m.architecture?.input_modalities;
       const outMods = m.architecture?.output_modalities;
@@ -236,6 +256,7 @@ export function filterChatModels(rawModels = []) {
 export async function fetchDitfaModels({
   gatewayUrl = DITFA_GATEWAY_BASE,
   apiKey = '',
+  includeAll = false,
   fetchImpl = globalThis.fetch
 } = {}) {
   const base = normalizeGatewayUrl(gatewayUrl);
@@ -250,7 +271,7 @@ export async function fetchDitfaModels({
     throw new Error(`Could not load Ditfa models (HTTP ${res.status})`);
   }
   const payload = await res.json();
-  return filterChatModels(payload?.data || payload?.models || []);
+  return filterChatModels(payload?.data || payload?.models || [], { includeAll });
 }
 
 function buildFriendlyApiError(status, detail) {
@@ -276,7 +297,8 @@ export async function streamDitfaChat({
   apiKey = '',
   model,
   messages,
-  temperature = 0.3,
+  temperature = null,
+  maxTokens = null,
   signal,
   onDelta,
   fetchImpl = globalThis.fetch
@@ -292,6 +314,18 @@ export async function streamDitfaChat({
     throw new Error('Select a Ditfa model before sending a message.');
   }
 
+  const payload = {
+    model,
+    messages,
+    stream: true
+  };
+  if (temperature !== null && temperature !== undefined && temperature !== '' && Number.isFinite(Number(temperature))) {
+    payload.temperature = Number(temperature);
+  }
+  if (maxTokens !== null && maxTokens !== undefined && maxTokens !== '' && Number(maxTokens) > 0) {
+    payload.max_tokens = Math.floor(Number(maxTokens));
+  }
+
   const res = await fetchImpl(`${base}/chat/completions`, {
     method: 'POST',
     headers: {
@@ -299,12 +333,7 @@ export async function streamDitfaChat({
       Accept: 'text/event-stream, application/json',
       Authorization: `Bearer ${cleanKey}`
     },
-    body: JSON.stringify({
-      model,
-      messages,
-      temperature,
-      stream: true
-    }),
+    body: JSON.stringify(payload),
     signal
   });
 

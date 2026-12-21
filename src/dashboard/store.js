@@ -198,6 +198,13 @@ function createDefaultDitfaState() {
     gatewayUrl: 'https://gateway.ditfa.com/v1',
     apiKey: '',
     model: '',
+    freeModelsOnly: false,
+    includeAllModels: false,
+    systemPromptMode: 'none',
+    customSystemPrompt: '',
+    temperature: '',
+    maxTokens: '',
+    maxHistoryMessages: 0,
     includeProjectContext: true,
     chatsByProject: {}
   };
@@ -206,6 +213,10 @@ function createDefaultDitfaState() {
 function mergeDitfaState(existing) {
   const def = createDefaultDitfaState();
   if (!existing || typeof existing !== 'object') return def;
+  const promptMode =
+    existing.systemPromptMode === 'survey' || existing.systemPromptMode === 'custom'
+      ? existing.systemPromptMode
+      : 'none';
   return {
     mode: existing.mode === 'assistant' ? 'assistant' : 'workspace',
     workspaceUrl: typeof existing.workspaceUrl === 'string' && existing.workspaceUrl.trim()
@@ -216,6 +227,22 @@ function mergeDitfaState(existing) {
       : def.gatewayUrl,
     apiKey: typeof existing.apiKey === 'string' ? existing.apiKey : '',
     model: typeof existing.model === 'string' ? existing.model : '',
+    freeModelsOnly: Boolean(existing.freeModelsOnly),
+    includeAllModels: Boolean(existing.includeAllModels),
+    systemPromptMode: promptMode,
+    customSystemPrompt: typeof existing.customSystemPrompt === 'string' ? existing.customSystemPrompt : '',
+    temperature:
+      existing.temperature === '' || existing.temperature === null || existing.temperature === undefined
+        ? ''
+        : String(existing.temperature),
+    maxTokens:
+      existing.maxTokens === '' || existing.maxTokens === null || existing.maxTokens === undefined
+        ? ''
+        : String(existing.maxTokens),
+    maxHistoryMessages:
+      Number.isFinite(Number(existing.maxHistoryMessages)) && Number(existing.maxHistoryMessages) >= 0
+        ? Math.floor(Number(existing.maxHistoryMessages))
+        : 0,
     includeProjectContext: existing.includeProjectContext !== false,
     chatsByProject:
       existing.chatsByProject && typeof existing.chatsByProject === 'object' && !Array.isArray(existing.chatsByProject)
