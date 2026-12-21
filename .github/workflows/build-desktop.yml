@@ -15,7 +15,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   desktop:
@@ -39,13 +39,17 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
 
       - name: Convert JSI logo JPG to 1024x1024 PNG icon
         shell: bash
         run: |
-          python3 -m pip install --quiet pillow
-          python3 -c "from PIL import Image; Image.open('assets/jsi-logo.jpg').convert('RGBA').resize((1024, 1024)).save('assets/jsi-logo.png')"
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            sips -s format png -z 1024 1024 assets/jsi-logo.jpg --out assets/jsi-logo.png
+          else
+            python3 -m pip install --break-system-packages --quiet pillow || python3 -m pip install --quiet pillow
+            python3 -c "from PIL import Image; Image.open('assets/jsi-logo.jpg').convert('RGBA').resize((1024, 1024)).save('assets/jsi-logo.png')"
+          fi
 
       - name: Build independent Desktop bundle into dist/desktop
         run: npm run build:desktop
@@ -66,3 +70,16 @@ jobs:
             desktop/dist/*.dmg
             desktop/dist/*.zip
             desktop/dist/*.AppImage
+
+      - name: Publish direct downloads to GitHub Release (latest)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release view latest >/dev/null 2>&1 || gh release create latest --title "JSI FieldOps — Latest Builds" --notes "Automated standalone builds for Desktop (Windows, macOS, Linux), Android (APK), and iOS (Simulator)." || true
+          shopt -s nullglob
+          for f in desktop/dist/*.exe desktop/dist/*.dmg desktop/dist/*.AppImage; do
+            safe="$(echo "$(basename "$f")" | tr ' ' '-')"
+            cp "$f" "desktop/dist/$safe" 2>/dev/null || true
+            gh release upload latest "desktop/dist/$safe" --clobber
+          done

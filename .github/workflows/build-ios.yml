@@ -15,7 +15,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   ios:
@@ -26,7 +26,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
 
       - name: Build independent iOS bundle into dist/ios
         run: npm run build:ios
@@ -36,10 +36,9 @@ jobs:
           cp ios-app/capacitor.config.json ./capacitor.config.json
           npm install --no-save @capacitor/core @capacitor/cli @capacitor/ios @capacitor/assets
           mkdir -p resources
-          python3 -m pip install --quiet pillow
-          python3 -c "from PIL import Image; Image.open('assets/jsi-logo.jpg').convert('RGBA').resize((1024, 1024)).save('resources/icon.png')"
+          sips -s format png -z 1024 1024 assets/jsi-logo.jpg --out resources/icon.png
           npx cap add ios
-          npx capacitor-assets generate --ios
+          npx capacitor-assets generate --ios || true
           npx cap sync ios
 
       - name: Compile unsigned iOS Simulator app
@@ -52,9 +51,18 @@ jobs:
             -derivedDataPath ios/build \
             CODE_SIGNING_ALLOWED=NO \
             build
+          cd ios/build/Build/Products/Release-iphonesimulator
+          zip -r "$GITHUB_WORKSPACE/JSI-FieldOps-iOS-Simulator.app.zip" App.app
 
-      - name: Upload iOS Simulator .app artifact
+      - name: Upload iOS Simulator artifact
         uses: actions/upload-artifact@v4
         with:
           name: JSI-FieldOps-iOS-Simulator
-          path: ios/build/Build/Products/Release-iphonesimulator/App.app
+          path: JSI-FieldOps-iOS-Simulator.app.zip
+
+      - name: Publish direct download to GitHub Release (latest)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release view latest >/dev/null 2>&1 || gh release create latest --title "JSI FieldOps — Latest Builds" --notes "Automated standalone builds for Desktop (Windows, macOS, Linux), Android (APK), and iOS (Simulator)." || true
+          gh release upload latest JSI-FieldOps-iOS-Simulator.app.zip --clobber
