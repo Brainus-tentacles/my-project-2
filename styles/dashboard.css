@@ -3258,6 +3258,46 @@ textarea {
   font-weight: 600;
 }
 
+.ditfa-url-form {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 240px;
+  max-width: 420px;
+}
+
+.ditfa-url-input {
+  height: 28px;
+  padding: 2px 9px;
+  font-size: 11.5px;
+  border-radius: 999px;
+  background: #FAF9FE;
+  min-width: 160px;
+  flex: 1;
+}
+
+.ditfa-url-go {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+}
+
+.ditfa-prompt-mode-select {
+  height: 32px;
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.ditfa-custom-prompt-field {
+  margin-top: 10px;
+}
+
+.ditfa-custom-prompt-field[hidden] {
+  display: none !important;
+}
+
 .ditfa-proj-tag {
   padding: 2px 8px;
   border-radius: 999px;

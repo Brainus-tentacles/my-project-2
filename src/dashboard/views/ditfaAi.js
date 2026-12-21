@@ -59,7 +59,6 @@ export function mountDitfaAi(container, { store, toast }) {
   let isFullscreen = false;
   let showApiSettings = false;
   let showContextPreview = false;
-  let freeModelsOnly = true;
   let modelsLoading = false;
   let modelsError = '';
   let models = [];
@@ -71,9 +70,9 @@ export function mountDitfaAi(container, { store, toast }) {
 
   const initialCfg = store.getDitfaConfig();
   const initialUrl = normalizeWorkspaceUrl(initialCfg.workspaceUrl);
-  if (!initialCfg.apiKey) {
-    showApiSettings = false;
-  }
+  const visiblePresets = DITFA_WORKSPACE_PRESETS.filter(
+    (preset) => !preset.desktopOnly || useWebview
+  );
 
   container.innerHTML = `
     <div class="ditfa-shell" id="ditfa-shell">
@@ -84,13 +83,13 @@ export function mountDitfaAi(container, { store, toast }) {
             Ditfa Workspace
           </button>
           <button type="button" class="ditfa-tab" data-ditfa-mode="assistant" role="tab">
-            Survey AI Chat (API)
+            Ditfa AI Chat (API)
           </button>
         </div>
 
         <div class="ditfa-toolbar-actions" id="ditfa-ws-actions">
           <div class="ditfa-preset-group" role="group" aria-label="Ditfa workspace view">
-            ${DITFA_WORKSPACE_PRESETS.map(
+            ${visiblePresets.map(
               (preset) => `
               <button type="button" class="btn btn-sm btn-secondary ditfa-preset-btn" data-ditfa-url="${escapeHtml(preset.url)}">
                 ${escapeHtml(preset.label)}
@@ -143,7 +142,17 @@ export function mountDitfaAi(container, { store, toast }) {
         <div class="ditfa-status-strip" id="ditfa-status-strip">
           <div class="ditfa-status-left">
             <span class="ditfa-live-pill" id="ditfa-live-pill">IN-APP</span>
-            <span class="ditfa-url-label mono" id="ditfa-url-label">${escapeHtml(initialUrl)}</span>
+            <form class="ditfa-url-form" id="ditfa-url-form">
+              <input
+                type="url"
+                class="input mono ditfa-url-input"
+                id="ditfa-url-input"
+                value="${escapeHtml(initialUrl)}"
+                aria-label="Ditfa AI workspace URL"
+                placeholder="https://chat.ditfa.com/"
+              />
+              <button type="submit" class="btn btn-sm btn-secondary ditfa-url-go">Go</button>
+            </form>
             <span class="ditfa-proj-tag" id="ditfa-ws-proj-tag"></span>
           </div>
           <div class="ditfa-status-right">
@@ -175,14 +184,26 @@ export function mountDitfaAi(container, { store, toast }) {
               <select class="input ditfa-model-select" id="ditfa-model-select" aria-label="Ditfa AI Model"></select>
             </label>
             <label class="ditfa-check-pill">
-              <input type="checkbox" id="ditfa-free-only" checked />
-              <span>Free models</span>
+              <input type="checkbox" id="ditfa-free-only" />
+              <span>Free only</span>
+            </label>
+            <label class="ditfa-check-pill" title="Show every model returned by Ditfa Gateway (including audio, vision, and batch endpoints)">
+              <input type="checkbox" id="ditfa-all-models" />
+              <span>All models</span>
             </label>
             <button type="button" class="btn btn-sm btn-secondary" id="ditfa-refresh-models-btn" title="Refresh Ditfa model list">
               Refresh
             </button>
           </div>
           <div class="ditfa-api-bar-right">
+            <label class="ditfa-inline-field">
+              <span>Mode</span>
+              <select class="input ditfa-prompt-mode-select" id="ditfa-prompt-mode-select" aria-label="Ditfa system prompt mode">
+                <option value="none">Unrestricted (No preset)</option>
+                <option value="survey">Survey Assistant</option>
+                <option value="custom">Custom Prompt</option>
+              </select>
+            </label>
             <label class="ditfa-check-pill ditfa-ctx-pill">
               <input type="checkbox" id="ditfa-include-ctx" checked />
               <span id="ditfa-ctx-pill-label">Include Active Project</span>
@@ -205,12 +226,29 @@ export function mountDitfaAi(container, { store, toast }) {
                 <span>Ditfa Gateway Base URL</span>
                 <input type="url" class="input mono" id="ditfa-gateway-input" placeholder="${escapeHtml(DITFA_GATEWAY_BASE)}" />
               </label>
+              <label class="field">
+                <span>Temperature (blank = model default)</span>
+                <input type="number" step="0.05" min="0" max="2" class="input mono" id="ditfa-temp-input" placeholder="Model default" />
+              </label>
+              <label class="field">
+                <span>Max Output Tokens (blank = unlimited)</span>
+                <input type="number" step="1" min="1" class="input mono" id="ditfa-max-tokens-input" placeholder="Unlimited" />
+              </label>
+              <label class="field">
+                <span>History Messages (0 = unlimited)</span>
+                <input type="number" step="1" min="0" class="input mono" id="ditfa-history-limit-input" placeholder="0 (unlimited)" />
+              </label>
             </div>
+            <label class="field ditfa-custom-prompt-field" id="ditfa-custom-prompt-wrap" hidden>
+              <span>Custom System Prompt</span>
+              <textarea class="input" id="ditfa-custom-prompt-input" rows="3" placeholder="Optional custom instructions for Ditfa AI…"></textarea>
+            </label>
             <div class="ditfa-settings-footer">
               <p class="muted-small">
-                Stored locally on this device only (excluded from project exports). Get an API key at
+                All app-side limits (model filter, history cap, token cap, preset prompt) are configurable or unrestricted.
+                Keys are stored locally on this device only (excluded from project exports). Get an API key at
                 <a href="${escapeHtml(DITFA_PLATFORM_URL)}" target="_blank" rel="noopener noreferrer">platform.ditfa.com</a>,
-                or switch to the <strong>Ditfa Workspace</strong> tab above to use your Ditfa account without an API key.
+                or switch to <strong>Ditfa Workspace</strong> to use your Ditfa account directly.
               </p>
               <div class="ditfa-settings-btns">
                 <button type="button" class="btn btn-sm btn-secondary" id="ditfa-clear-key-btn">Remove Key</button>
@@ -248,7 +286,7 @@ export function mountDitfaAi(container, { store, toast }) {
             class="input ditfa-composer-input"
             id="ditfa-composer-input"
             rows="2"
-            placeholder="Ask Ditfa AI about bearings, metes &amp; bounds, traverse closure, setbacks, Civil 3D, or field notes… (Enter to send, Shift+Enter for new line)"
+            placeholder="Ask Ditfa AI anything — general tasks, coding, writing, bearings, metes &amp; bounds, setbacks, Civil 3D, or field notes… (Enter to send, Shift+Enter for new line)"
           ></textarea>
           <div class="ditfa-composer-actions">
             <button type="button" class="btn btn-danger" id="ditfa-stop-btn" hidden>Stop</button>
@@ -267,19 +305,27 @@ export function mountDitfaAi(container, { store, toast }) {
   const frameWrap = container.querySelector('#ditfa-frame-wrap');
   const loadingOverlay = container.querySelector('#ditfa-loading-overlay');
   const offlineBanner = container.querySelector('#ditfa-offline-banner');
-  const urlLabel = container.querySelector('#ditfa-url-label');
+  const urlForm = container.querySelector('#ditfa-url-form');
+  const urlInput = container.querySelector('#ditfa-url-input');
   const wsProjTag = container.querySelector('#ditfa-ws-proj-tag');
   const fullscreenBtn = container.querySelector('#ditfa-fullscreen-btn');
   const exportSelect = container.querySelector('#ditfa-export-select');
 
   const modelSelect = container.querySelector('#ditfa-model-select');
   const freeOnlyCheckbox = container.querySelector('#ditfa-free-only');
+  const allModelsCheckbox = container.querySelector('#ditfa-all-models');
+  const promptModeSelect = container.querySelector('#ditfa-prompt-mode-select');
   const includeCtxCheckbox = container.querySelector('#ditfa-include-ctx');
   const ctxPillLabel = container.querySelector('#ditfa-ctx-pill-label');
   const keyStatusBtn = container.querySelector('#ditfa-key-status-btn');
   const settingsDrawer = container.querySelector('#ditfa-settings-drawer');
   const apiKeyInput = container.querySelector('#ditfa-api-key-input');
   const gatewayInput = container.querySelector('#ditfa-gateway-input');
+  const tempInput = container.querySelector('#ditfa-temp-input');
+  const maxTokensInput = container.querySelector('#ditfa-max-tokens-input');
+  const historyLimitInput = container.querySelector('#ditfa-history-limit-input');
+  const customPromptWrap = container.querySelector('#ditfa-custom-prompt-wrap');
+  const customPromptInput = container.querySelector('#ditfa-custom-prompt-input');
   const contextDrawer = container.querySelector('#ditfa-context-drawer');
   const contextPre = container.querySelector('#ditfa-context-pre');
   const chatStream = container.querySelector('#ditfa-chat-stream');
@@ -296,7 +342,9 @@ export function mountDitfaAi(container, { store, toast }) {
 
   function mountOrNavigateEmbed(targetUrl, forceReload = false) {
     const safeUrl = normalizeWorkspaceUrl(targetUrl);
-    urlLabel.textContent = safeUrl;
+    if (urlInput && document.activeElement !== urlInput) {
+      urlInput.value = safeUrl;
+    }
 
     container.querySelectorAll('.ditfa-preset-btn').forEach((btn) => {
       const btnUrl = btn.getAttribute('data-ditfa-url');
@@ -322,7 +370,9 @@ export function mountDitfaAi(container, { store, toast }) {
           loadingOverlay.hidden = true;
           try {
             const cur = embedEl.getURL();
-            if (cur) urlLabel.textContent = cur;
+            if (cur && urlInput && document.activeElement !== urlInput) {
+              urlInput.value = cur;
+            }
           } catch {
             // ignore
           }
@@ -338,7 +388,7 @@ export function mountDitfaAi(container, { store, toast }) {
         embedEl.setAttribute('src', safeUrl);
         embedEl.setAttribute(
           'allow',
-          'clipboard-read; clipboard-write; microphone; fullscreen; geolocation'
+          'clipboard-read; clipboard-write; camera; microphone; fullscreen; geolocation; autoplay; display-capture'
         );
         embedEl.setAttribute('referrerpolicy', 'no-referrer-when-downgrade');
         embedEl.addEventListener('load', () => {
@@ -433,7 +483,7 @@ export function mountDitfaAi(container, { store, toast }) {
 
   function renderModelSelect() {
     const cfg = store.getDitfaConfig();
-    const visibleModels = freeModelsOnly ? models.filter((m) => m.isFree) : models;
+    const visibleModels = cfg.freeModelsOnly ? models.filter((m) => m.isFree) : models;
 
     if (modelsLoading) {
       modelSelect.innerHTML = `<option value="">Loading Ditfa models…</option>`;
@@ -476,7 +526,8 @@ export function mountDitfaAi(container, { store, toast }) {
     try {
       models = await fetchDitfaModels({
         gatewayUrl: cfg.gatewayUrl,
-        apiKey: cfg.apiKey
+        apiKey: cfg.apiKey,
+        includeAll: Boolean(cfg.includeAllModels)
       });
     } catch (err) {
       modelsError = err?.message || 'Unable to fetch models';
@@ -489,13 +540,22 @@ export function mountDitfaAi(container, { store, toast }) {
   function renderAssistantChrome() {
     const cfg = store.getDitfaConfig();
     includeCtxCheckbox.checked = cfg.includeProjectContext !== false;
-    freeOnlyCheckbox.checked = freeModelsOnly;
+    freeOnlyCheckbox.checked = Boolean(cfg.freeModelsOnly);
+    allModelsCheckbox.checked = Boolean(cfg.includeAllModels);
+    promptModeSelect.value = cfg.systemPromptMode || 'none';
     settingsDrawer.hidden = !showApiSettings;
     contextDrawer.hidden = !showContextPreview;
+    if (customPromptWrap) {
+      customPromptWrap.hidden = cfg.systemPromptMode !== 'custom';
+    }
 
     if (showApiSettings) {
       apiKeyInput.value = cfg.apiKey || '';
       gatewayInput.value = cfg.gatewayUrl || DITFA_GATEWAY_BASE;
+      tempInput.value = cfg.temperature ?? '';
+      maxTokensInput.value = cfg.maxTokens ?? '';
+      historyLimitInput.value = String(cfg.maxHistoryMessages ?? 0);
+      customPromptInput.value = cfg.customSystemPrompt || '';
     }
 
     const hasKey = Boolean(String(cfg.apiKey || '').trim());
@@ -517,18 +577,19 @@ export function mountDitfaAi(container, { store, toast }) {
       const hasKey = Boolean(String(cfg.apiKey || '').trim());
       chatStream.innerHTML = `
         <div class="ditfa-chat-empty">
-          <h3>Ditfa Survey AI Assistant</h3>
+          <h3>Ditfa AI Assistant (Unrestricted Mode)</h3>
           <p>
-            Chat directly inside JSI FieldOps with live awareness of
-            <strong>${escapeHtml(project ? `${project.jobNumber} • ${project.name}` : 'your active survey project')}</strong>.
-            Save any AI reply straight to <strong>Field Notes</strong> or share it to crew <strong>Messenger</strong>.
+            Use any model on Ditfa Gateway directly inside JSI FieldOps with no app-side prompt, history, or token caps.
+            Optionally attach live context from
+            <strong>${escapeHtml(project ? `${project.jobNumber} • ${project.name}` : 'your active survey project')}</strong>,
+            and save any reply straight to <strong>Field Notes</strong> or share it to crew <strong>Messenger</strong>.
           </p>
           ${!hasKey ? `
             <div class="ditfa-empty-callout">
               <strong>Two ways to use Ditfa AI in-app:</strong>
               <ul>
                 <li><strong>No API key needed:</strong> Click <strong>Ditfa Workspace</strong> above to open full Ditfa Chat &amp; CAD Studio inside the app with your Ditfa login.</li>
-                <li><strong>Native Survey AI Chat:</strong> Click <strong>Connect Ditfa API Key</strong> to paste your <code>sk-dp-...</code> key from <code>platform.ditfa.com</code> and unlock automatic project-context injection &amp; 1-click Field Note saves.</li>
+                <li><strong>Direct API Chat:</strong> Click <strong>Connect Ditfa API Key</strong> to paste your <code>sk-dp-...</code> key from <code>platform.ditfa.com</code> and access every model in your Ditfa account with optional live project context.</li>
               </ul>
               <div class="ditfa-empty-actions">
                 <button type="button" class="btn btn-sm btn-primary" data-empty-action="open-settings">Enter Ditfa API Key</button>
@@ -536,7 +597,7 @@ export function mountDitfaAi(container, { store, toast }) {
               </div>
             </div>
           ` : `
-            <p class="muted-small">Pick a quick survey prompt above or ask a question below to begin.</p>
+            <p class="muted-small">Ask anything below, or pick a quick survey prompt above to begin.</p>
           `}
         </div>
       `;
@@ -631,11 +692,10 @@ export function mountDitfaAi(container, { store, toast }) {
         }
 
         if (action === 'send-messenger') {
-          const snippet = msg.content.length > 900 ? `${msg.content.slice(0, 900)}…` : msg.content;
           store.sendMessage({
-            text: `[Ditfa AI] ${snippet}`
+            text: `[Ditfa AI] ${msg.content}`
           });
-          toast('Shared AI response to active Messenger channel');
+          toast('Shared full AI response to active Messenger channel');
         }
       });
     });
@@ -664,13 +724,22 @@ export function mountDitfaAi(container, { store, toast }) {
     store.appendDitfaMessage({ role: 'user', content: text }, project?.id);
     composerInput.value = '';
 
-    const systemContent = cfg.includeProjectContext
-      ? `${SURVEY_SYSTEM_PROMPT}\n\n${buildProjectContextSummary(project)}`
-      : SURVEY_SYSTEM_PROMPT;
+    const systemParts = [];
+    if (cfg.systemPromptMode === 'survey') {
+      systemParts.push(SURVEY_SYSTEM_PROMPT);
+    } else if (cfg.systemPromptMode === 'custom' && String(cfg.customSystemPrompt || '').trim()) {
+      systemParts.push(String(cfg.customSystemPrompt).trim());
+    }
+    if (cfg.includeProjectContext) {
+      systemParts.push(buildProjectContextSummary(project, { unlimited: true }));
+    }
+
+    const historyLimit = Number(cfg.maxHistoryMessages) || 0;
+    const historySlice = historyLimit > 0 ? history.slice(-historyLimit) : history;
 
     const apiMessages = [
-      { role: 'system', content: systemContent },
-      ...history.slice(-14).map((m) => ({ role: m.role, content: m.content })),
+      ...(systemParts.length > 0 ? [{ role: 'system', content: systemParts.join('\n\n') }] : []),
+      ...historySlice.map((m) => ({ role: m.role, content: m.content })),
       { role: 'user', content: text }
     ];
 
@@ -686,6 +755,8 @@ export function mountDitfaAi(container, { store, toast }) {
         apiKey: cfg.apiKey,
         model: activeModel,
         messages: apiMessages,
+        temperature: cfg.temperature,
+        maxTokens: cfg.maxTokens,
         signal: streamAbortController.signal,
         onDelta: (_, fullText) => {
           streamDraftText = fullText;
@@ -743,6 +814,18 @@ export function mountDitfaAi(container, { store, toast }) {
       store.updateDitfaConfig({ workspaceUrl: targetUrl });
       mountOrNavigateEmbed(targetUrl);
     });
+  });
+
+  urlForm?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const raw = String(urlInput?.value || '').trim();
+    const safeUrl = normalizeWorkspaceUrl(raw);
+    if (raw && safeUrl === DITFA_CHAT_URL && !raw.startsWith('https://chat.ditfa.com')) {
+      toast('Only https:// ditfa.com URLs can be embedded inside the workspace.');
+    }
+    store.updateDitfaConfig({ workspaceUrl: safeUrl });
+    mountOrNavigateEmbed(safeUrl);
+    if (urlInput) urlInput.value = safeUrl;
   });
 
   container.querySelector('#ditfa-wv-back')?.addEventListener('click', () => {
@@ -828,7 +911,18 @@ export function mountDitfaAi(container, { store, toast }) {
     e.preventDefault();
     const nextKey = String(apiKeyInput.value || '').trim();
     const nextGw = normalizeGatewayUrl(gatewayInput.value);
-    store.updateDitfaConfig({ apiKey: nextKey, gatewayUrl: nextGw });
+    const nextTemp = String(tempInput.value || '').trim();
+    const nextMaxTokens = String(maxTokensInput.value || '').trim();
+    const nextHist = Math.max(0, Math.floor(Number(historyLimitInput.value) || 0));
+    const nextCustomPrompt = String(customPromptInput.value || '');
+    store.updateDitfaConfig({
+      apiKey: nextKey,
+      gatewayUrl: nextGw,
+      temperature: nextTemp,
+      maxTokens: nextMaxTokens,
+      maxHistoryMessages: nextHist,
+      customSystemPrompt: nextCustomPrompt
+    });
     showApiSettings = false;
     toast('Ditfa API settings saved locally');
     loadModels();
@@ -877,8 +971,26 @@ export function mountDitfaAi(container, { store, toast }) {
   });
 
   freeOnlyCheckbox?.addEventListener('change', () => {
-    freeModelsOnly = freeOnlyCheckbox.checked;
+    store.updateDitfaConfig({ freeModelsOnly: freeOnlyCheckbox.checked });
     renderModelSelect();
+  });
+
+  allModelsCheckbox?.addEventListener('change', () => {
+    store.updateDitfaConfig({ includeAllModels: allModelsCheckbox.checked });
+    loadModels();
+    toast(allModelsCheckbox.checked ? 'Showing full Ditfa model catalog' : 'Filtering to chat models');
+  });
+
+  promptModeSelect?.addEventListener('change', () => {
+    const mode = promptModeSelect.value;
+    store.updateDitfaConfig({ systemPromptMode: mode });
+    if (mode === 'custom') {
+      showApiSettings = true;
+    }
+    renderAssistantChrome();
+    if (mode === 'custom') {
+      customPromptInput?.focus();
+    }
   });
 
   includeCtxCheckbox?.addEventListener('change', () => {

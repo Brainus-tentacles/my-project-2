@@ -108,6 +108,31 @@ test('ditfa: filterChatModels filters non-chat/batch models and prioritizes free
   assert.equal(models[0].isFree, true);
   assert.equal(models[1].id, 'openai/gpt-6.1-terra');
   assert.equal(models[1].isFree, false);
+
+  const allModels = filterChatModels(raw, { includeAll: true });
+  assert.equal(allModels.length, 4);
+});
+
+test('ditfa: buildProjectContextSummary includes full points/notes without 60/8 truncation by default', () => {
+  const points = Array.from({ length: 85 }, (_, i) => ({
+    number: i + 1,
+    northing: 5000 + i,
+    easting: 6000 + i,
+    elevation: 400,
+    code: 'TP',
+    layer: 'Topo'
+  }));
+  const notes = Array.from({ length: 12 }, (_, i) => ({
+    title: `Note ${i + 1}`,
+    category: 'General',
+    body: `Detail ${i + 1}`,
+    crew: 'A. Rivera',
+    pointRef: null
+  }));
+  const summary = buildProjectContextSummary({ name: 'Big Site', jobNumber: '#2026-900', points, linework: [], notes });
+  assert.ok(summary.includes('Pt 85:'));
+  assert.ok(summary.includes('Note 12'));
+  assert.ok(!summary.includes('additional points omitted'));
 });
 
 test('ditfa: fetchDitfaModels and streamDitfaChat handle SSE streaming & JSON fallback', async () => {
@@ -167,16 +192,20 @@ test('ditfa: fetchDitfaModels and streamDitfaChat handle SSE streaming & JSON fa
   assert.equal(sseResult.content, 'Bearing: N 45° E');
   assert.deepEqual(deltas, ['Bearing: ', 'N 45° E']);
 
-  // Non-streaming JSON fallback test
-  const jsonFetch = async () => ({
-    ok: true,
-    status: 200,
-    headers: new Headers({ 'content-type': 'application/json' }),
-    json: async () => ({
-      model: 'openai/gpt-6.1-terra',
-      choices: [{ message: { content: 'Closure OK' } }]
-    })
-  });
+  // Non-streaming JSON fallback test (with optional temperature & maxTokens forwarded)
+  let capturedBody = null;
+  const jsonFetch = async (_url, init) => {
+    capturedBody = JSON.parse(init.body);
+    return {
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'application/json' }),
+      json: async () => ({
+        model: 'openai/gpt-6.1-terra',
+        choices: [{ message: { content: 'Closure OK' } }]
+      })
+    };
+  };
   const jsonResult = await streamDitfaChat({
     apiKey: 'sk-dp-test',
     model: 'openai/gpt-6.1-terra',
@@ -184,6 +213,19 @@ test('ditfa: fetchDitfaModels and streamDitfaChat handle SSE streaming & JSON fa
     fetchImpl: jsonFetch
   });
   assert.equal(jsonResult.content, 'Closure OK');
+  assert.equal('temperature' in capturedBody, false);
+  assert.equal('max_tokens' in capturedBody, false);
+
+  await streamDitfaChat({
+    apiKey: 'sk-dp-test',
+    model: 'openai/gpt-6.1-terra',
+    messages: [{ role: 'user', content: 'Check' }],
+    temperature: '0.8',
+    maxTokens: '4096',
+    fetchImpl: jsonFetch
+  });
+  assert.equal(capturedBody.temperature, 0.8);
+  assert.equal(capturedBody.max_tokens, 4096);
 
   // Missing API key guard
   await assert.rejects(
@@ -200,27 +242,40 @@ test('ditfa: renderMarkdownSafe escapes HTML and formats markdown cleanly', () =
   assert.ok(html.includes('<ul class="ditfa-md-list">'));
 });
 
-test('store: Ditfa AI config & chats persist locally and API key is excluded from project exports', () => {
+test('store: Ditfa AI config defaults are unrestricted and persist locally without leaking API key', () => {
   const storage = makeMemoryStorage();
   const store = createStore(storage);
+
+  const initial = store.getDitfaConfig();
+  assert.equal(initial.freeModelsOnly, false);
+  assert.equal(initial.systemPromptMode, 'none');
+  assert.equal(initial.maxHistoryMessages, 0);
 
   const cfg = store.updateDitfaConfig({
     mode: 'assistant',
     apiKey: 'sk-dp-secret-key',
-    model: 'recursive/flint-v1.0:free',
+    model: 'openai/gpt-6.1-terra',
+    includeAllModels: true,
+    systemPromptMode: 'custom',
+    customSystemPrompt: 'Be concise.',
+    temperature: '0.7',
+    maxTokens: '2048',
     includeProjectContext: true
   });
   assert.equal(cfg.mode, 'assistant');
   assert.equal(cfg.apiKey, 'sk-dp-secret-key');
+  assert.equal(cfg.includeAllModels, true);
+  assert.equal(cfg.systemPromptMode, 'custom');
 
   const proj = store.getActiveProject();
   store.appendDitfaMessage({ role: 'user', content: 'Check parcel area' }, proj.id);
-  store.appendDitfaMessage({ role: 'assistant', content: 'Area is 0.659 acres', model: 'recursive/flint-v1.0:free' }, proj.id);
+  store.appendDitfaMessage({ role: 'assistant', content: 'Area is 0.659 acres', model: 'openai/gpt-6.1-terra' }, proj.id);
   assert.equal(store.getDitfaMessages(proj.id).length, 2);
 
   // Reload from storage and confirm persistence
   const reloaded = createStore(storage);
   assert.equal(reloaded.getDitfaConfig().apiKey, 'sk-dp-secret-key');
+  assert.equal(reloaded.getDitfaConfig().systemPromptMode, 'custom');
   assert.equal(reloaded.getDitfaMessages(proj.id).length, 2);
 
   // Exported project bundle must never leak API key
