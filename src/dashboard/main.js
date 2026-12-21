@@ -130,7 +130,7 @@ function navigate(viewId, options = {}) {
       renderOverview(wsBody, ctx);
       break;
     case 'field-notes':
-      renderFieldNotes(wsBody, ctx);
+      currentCleanup = renderFieldNotes(wsBody, ctx) || null;
       break;
     case 'projects':
       renderProjects(wsBody, ctx);
