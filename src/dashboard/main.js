@@ -8,7 +8,8 @@ import { renderImportExport } from './views/importExport.js';
 import { renderViewer } from './views/viewer.js';
 import { renderLineworkPoints } from './views/lineworkPoints.js';
 import { mountTerminus } from './views/terminus.js';
-import { completeOneDriveOAuth, fetchMicrosoftProfile } from './onedrive.js';
+import { completeOneDriveOAuth, fetchMicrosoftProfile, isOneDriveConnected } from './onedrive.js';
+import { createFirebaseClient, isFirebaseConfigValid } from './firebase.js';
 import { createAutoSyncController } from './autoSync.js';
 
 /**
@@ -18,7 +19,7 @@ const NAV_ITEMS = [
   { id: 'field-notes', labelHtml: 'Field Notes', title: 'Field Notes', subtitle: 'Observations, stations, sketches & field book logs' },
   { id: 'projects', labelHtml: 'Projects', title: 'Projects', subtitle: 'Jobs, datums, active project & Field/CAD roster' },
   { id: 'messenger', labelHtml: 'Messenger', title: 'Messenger', subtitle: 'Field & office CAD coordination channels' },
-  { id: 'import-export', labelHtml: 'Import / Export', title: 'Import / Export', subtitle: 'OneDrive Auto Sync, MAGNET Field, Civil 3D, DWG/DXF & LandXML' },
+  { id: 'import-export', labelHtml: 'Import / Export', title: 'Import / Export', subtitle: 'Firebase Live Sync, OneDrive, MAGNET Field, Civil 3D, DWG/DXF & LandXML' },
   { id: 'viewer', labelHtml: 'CAD Viewer', title: 'CAD Viewer', subtitle: 'Interactive 2D plot & CAD layer inspection' },
   { id: 'linework-points', labelHtml: 'Linework & Points', title: 'Linework & Points', subtitle: 'Separate points by code, isolate & connect linework, closure & parcel area' }
 ];
@@ -48,22 +49,24 @@ let activeView = window.innerWidth >= 900 ? 'overview' : 'home';
 
 function renderSyncPill(status) {
   if (!wsSyncBtn || !status) return;
-  wsSyncBtn.className = `sync-status-pill is-${status.state || 'idle'}`;
+  wsSyncBtn.className = `sync-status-pill is-${status.state || 'idle'}${status.firebaseLive ? ' is-firebase-live' : ''}`;
   const labels = {
     off: '☁ Sync Off',
     idle: '☁ Sync',
     pending: '☁ Pending…',
     syncing: '☁ Syncing…',
-    synced: '☁ Synced',
+    synced: status.firebaseLive ? '🔥 Live Sync' : '☁ Synced',
     offline: '☁ Offline',
     error: '☁ Sync Error'
   };
   wsSyncBtn.textContent = labels[status.state] || '☁ Sync';
-  wsSyncBtn.title = status.message || 'OneDrive Auto Sync — click to configure';
+  wsSyncBtn.title = status.message || 'Firebase & OneDrive Auto Sync — click to configure';
 }
 
+const firebaseClient = createFirebaseClient();
 const autoSync = createAutoSyncController({
   store,
+  firebaseClient,
   onStatus: renderSyncPill
 });
 let currentCleanup = null;
@@ -212,6 +215,7 @@ function navigate(viewId, options = {}) {
       renderImportExport(wsBody, {
         ...ctx,
         autoSync,
+        firebaseClient,
         initialTab: options.tab || 'general'
       });
       break;
@@ -243,7 +247,11 @@ function navigate(viewId, options = {}) {
 backBtn?.addEventListener('click', () => navigate('home'));
 railOverviewBtn?.addEventListener('click', () => navigate('overview'));
 wsProjectBtn?.addEventListener('click', () => navigate('projects'));
-wsSyncBtn?.addEventListener('click', () => navigate('import-export', { tab: 'onedrive' }));
+wsSyncBtn?.addEventListener('click', () => {
+  const fbCfg = store.getFirebaseConfig();
+  const preferredTab = !isFirebaseConfigValid(fbCfg) && isOneDriveConnected() ? 'onedrive' : 'firebase';
+  navigate('import-export', { tab: preferredTab });
+});
 wsTerminusBtn?.addEventListener('click', () => navigate('terminus'));
 
 // Electron desktop menu "Cloud -> Sync Now" hook
