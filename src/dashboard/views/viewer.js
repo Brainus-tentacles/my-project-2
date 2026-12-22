@@ -597,10 +597,14 @@ export function renderViewer(
       });
       inspector.querySelector('#vw-smart-reason-btn')?.addEventListener('click', () => {
         const reasoned = reasonAutoLinework(pts, {
-          isolateCodes: isoList.length > 0 ? isoList : null
+          isolateCodes: isoList.length > 0 ? isoList : null,
+          learnedCodes: store.getLearnedCodes()
         });
+        const unkNote = reasoned.summary.unfamiliarCount > 0
+          ? ` • ${reasoned.summary.unfamiliarCount} unfamiliar code${reasoned.summary.unfamiliarCount === 1 ? '' : 's'} to review in Smart Connect`
+          : '';
         if (reasoned.proposals.length === 0) {
-          toast('No connectable features found (point-only codes like TREE/BM/MH were skipped)');
+          toast(`No connectable features found (point-only codes like TREE/BM/MH were skipped)${unkNote}`);
           return;
         }
         const created = store.addLineworkBatch(
@@ -614,7 +618,7 @@ export function renderViewer(
         const corNote = reasoned.summary.corridorsDetected > 0
           ? ` (${reasoned.summary.corridorsDetected} parallel corridor${reasoned.summary.corridorsDetected === 1 ? '' : 's'} split)`
           : '';
-        toast(`Smart Connect created ${created.length} string${created.length === 1 ? '' : 's'}${corNote}`);
+        toast(`Smart Connect created ${created.length} string${created.length === 1 ? '' : 's'}${corNote}${unkNote}`);
         render();
       });
       inspector.querySelector('#vw-open-smart-tab')?.addEventListener('click', () => {
