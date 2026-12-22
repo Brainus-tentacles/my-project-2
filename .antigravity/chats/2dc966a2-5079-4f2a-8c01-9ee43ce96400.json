@@ -1648,6 +1648,18 @@
       "created_at": "2026-12-22T17:35:04.418Z",
       "sender": "macOS",
       "is_cancelled": false
+    },
+    {
+      "id": "ee498976-087a-4393-ac35-e702d6d43c04",
+      "role": "user",
+      "content": "still freezes and lags. Most functions are janky and cause it to crash. please make it work smoothly, effortlessly, and functional.",
+      "status": "pending",
+      "model": "gemini-helium-high",
+      "client_type": "gemini-bridge",
+      "parent_message_id": null,
+      "created_at": "2026-12-22T19:20:22.463Z",
+      "sender": "ios",
+      "is_cancelled": false
     }
   ]
 }
