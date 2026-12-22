@@ -1590,7 +1590,7 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
                 <label class="field">
                   <span>Default Layer</span>
                   <select class="input input-sm" id="sm-rev-layer">
-                    ${POINT_LAYERS.map((l) => `<option value="${escapeHtml(l)}" ${smartReviewDraft.layer === l ? 'selected' : ''}>${escapeHtml(l)}</option>`).join('')}
+                    ${availLayers.map((l) => `<option value="${escapeHtml(l)}" ${smartReviewDraft.layer === l ? 'selected' : ''}>${escapeHtml(l)}</option>`).join('')}
                   </select>
                 </label>
                 ${smartReviewDraft.categoryId !== 'point-only' ? `
@@ -1754,7 +1754,7 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
                         <div class="smart-prop-edit">
                           <input class="input input-sm" type="text" data-sm-name="${escapeHtml(prop.id)}" value="${escapeHtml(propName)}" aria-label="Name for ${escapeHtml(prop.name)}" />
                           <select class="input input-sm" data-sm-layer="${escapeHtml(prop.id)}" aria-label="Layer for ${escapeHtml(prop.name)}">
-                            ${POINT_LAYERS.map((l) => `<option value="${escapeHtml(l)}" ${propLayer === l ? 'selected' : ''}>${escapeHtml(l)}</option>`).join('')}
+                            ${availLayers.map((l) => `<option value="${escapeHtml(l)}" ${propLayer === l ? 'selected' : ''}>${escapeHtml(l)}</option>`).join('')}
                           </select>
                           <label class="toggle-chip">
                             <input type="checkbox" data-sm-closed="${escapeHtml(prop.id)}" ${propClosed ? 'checked' : ''} ${prop.points.length < 3 ? 'disabled' : ''} />
@@ -1820,8 +1820,29 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
                   <button type="button" class="btn btn-sm btn-secondary" id="sm-open-cad">📐 CAD Viewer</button>
                 </div>
 
+                ${pointLayers.length > 0 ? `
+                  <div class="preview-layer-strip">
+                    <span class="preview-layer-label">Layers:</span>
+                    <div class="cad-layer-chips">
+                      ${pointLayers
+                        .map((l) => `
+                          <button type="button" class="cad-layer-chip ${l.visible ? 'is-on' : 'is-off'}" data-lp-toggle-layer="${escapeHtml(l.name)}" title="Turn ${escapeHtml(l.name)} points ${l.visible ? 'off' : 'on'}">
+                            <i class="legend-dot" style="background:${escapeHtml(l.color)}"></i>
+                            <span>${escapeHtml(l.name)} (${l.count})</span>
+                          </button>
+                        `)
+                        .join('')}
+                    </div>
+                  </div>
+                ` : ''}
+
                 <div class="cb-canvas-wrap smart-canvas-wrap">
                   <canvas id="sm-preview-canvas" class="cb-preview-canvas"></canvas>
+                  <div class="plot-zoom-controls is-compact" id="sm-zoom-controls" aria-label="Spatial preview zoom controls">
+                    <button type="button" class="plot-zoom-btn" id="sm-zoom-in" title="Zoom in" aria-label="Zoom in">＋</button>
+                    <button type="button" class="plot-zoom-btn" id="sm-zoom-out" title="Zoom out" aria-label="Zoom out">－</button>
+                    <button type="button" class="plot-zoom-btn plot-zoom-fit" id="sm-zoom-fit" title="Fit to extents" aria-label="Fit to extents">Fit</button>
+                  </div>
                 </div>
 
                 <div class="smart-legend">
@@ -1925,7 +1946,7 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
                           <div class="cb-code-settings">
                             <input class="input input-sm" type="text" data-cb-name="${escapeHtml(g.key)}" value="${escapeHtml(lwName)}" placeholder="Linework name" aria-label="Linework name for ${escapeHtml(g.key)}" />
                             <select class="input input-sm" data-cb-layer="${escapeHtml(g.key)}" aria-label="Layer for ${escapeHtml(g.key)}">
-                              ${POINT_LAYERS.map((l) => `<option value="${escapeHtml(l)}" ${lwLayer === l ? 'selected' : ''}>${escapeHtml(l)}</option>`).join('')}
+                              ${availLayers.map((l) => `<option value="${escapeHtml(l)}" ${lwLayer === l ? 'selected' : ''}>${escapeHtml(l)}</option>`).join('')}
                             </select>
                             <label class="toggle-chip">
                               <input type="checkbox" data-cb-closed="${escapeHtml(g.key)}" ${wantClosed ? 'checked' : ''} ${activeCount < 3 ? 'disabled' : ''} />
@@ -1987,7 +2008,7 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
                     <label class="field">
                       <span>Layer</span>
                       <select class="input input-sm" id="cb-combined-layer">
-                        ${POINT_LAYERS.map((l) => `<option value="${escapeHtml(l)}" ${(builderCombinedLayer || codeGroups.find((g) => g.key === builderSelectedArray[0])?.layer || 'Boundary') === l ? 'selected' : ''}>${escapeHtml(l)}</option>`).join('')}
+                        ${availLayers.map((l) => `<option value="${escapeHtml(l)}" ${(builderCombinedLayer || codeGroups.find((g) => g.key === builderSelectedArray[0])?.layer || 'Boundary') === l ? 'selected' : ''}>${escapeHtml(l)}</option>`).join('')}
                       </select>
                     </label>
                   </div>
@@ -2032,8 +2053,29 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
                   ` : ''}
                 </div>
 
+                ${pointLayers.length > 0 ? `
+                  <div class="preview-layer-strip">
+                    <span class="preview-layer-label">Layers:</span>
+                    <div class="cad-layer-chips">
+                      ${pointLayers
+                        .map((l) => `
+                          <button type="button" class="cad-layer-chip ${l.visible ? 'is-on' : 'is-off'}" data-lp-toggle-layer="${escapeHtml(l.name)}" title="Turn ${escapeHtml(l.name)} points ${l.visible ? 'off' : 'on'}">
+                            <i class="legend-dot" style="background:${escapeHtml(l.color)}"></i>
+                            <span>${escapeHtml(l.name)} (${l.count})</span>
+                          </button>
+                        `)
+                        .join('')}
+                    </div>
+                  </div>
+                ` : ''}
+
                 <div class="cb-canvas-wrap">
                   <canvas id="cb-preview-canvas" class="cb-preview-canvas"></canvas>
+                  <div class="plot-zoom-controls is-compact" id="cb-zoom-controls" aria-label="Linework preview zoom controls">
+                    <button type="button" class="plot-zoom-btn" id="cb-zoom-in" title="Zoom in" aria-label="Zoom in">＋</button>
+                    <button type="button" class="plot-zoom-btn" id="cb-zoom-out" title="Zoom out" aria-label="Zoom out">－</button>
+                    <button type="button" class="plot-zoom-btn plot-zoom-fit" id="cb-zoom-fit" title="Fit to extents" aria-label="Fit to extents">Fit</button>
+                  </div>
                 </div>
 
                 <div class="cb-specs-summary">
@@ -2096,7 +2138,7 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
               <label class="field">
                 <span>Layer</span>
                 <select class="input" name="layer">
-                  ${POINT_LAYERS.map((l) => `<option value="${escapeHtml(l)}" ${editLw?.layer === l ? 'selected' : ''}>${escapeHtml(l)}</option>`).join('')}
+                  ${availLayers.map((l) => `<option value="${escapeHtml(l)}" ${editLw?.layer === l ? 'selected' : ''}>${escapeHtml(l)}</option>`).join('')}
                 </select>
               </label>
               <label class="field checkbox-field">
@@ -2219,6 +2261,117 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
       btn.addEventListener('click', () => {
         ptViewMode = btn.getAttribute('data-pt-view');
         draw();
+      });
+    });
+
+    // Point Layers controls (Points tab + Preview strips)
+    container.querySelectorAll('[data-lp-toggle-layer]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const layerName = btn.getAttribute('data-lp-toggle-layer');
+        store.togglePointLayer(layerName);
+        draw();
+      });
+    });
+
+    container.querySelector('#lp-layers-all-on')?.addEventListener('click', () => {
+      store.setAllPointLayersVisibility(true);
+      draw();
+    });
+
+    container.querySelector('#lp-layers-all-off')?.addEventListener('click', () => {
+      store.setAllPointLayersVisibility(false);
+      draw();
+    });
+
+    container.querySelector('#lp-split-layers-by-code')?.addEventListener('click', () => {
+      const res = store.separatePointsByCodeIntoLayers((p) => extractPointCodeKey(p.code, 'base'));
+      toast(`Separated points into ${res.layerCount} code-based layer${res.layerCount === 1 ? '' : 's'}`);
+      ptViewMode = 'by-layer';
+      draw();
+    });
+
+    container.querySelector('#lp-add-layer-toggle')?.addEventListener('click', () => {
+      addingPointLayer = !addingPointLayer;
+      draw();
+      if (addingPointLayer) {
+        container.querySelector('#lp-new-layer-name')?.focus();
+      }
+    });
+
+    container.querySelector('#lp-add-layer-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const nameVal = container.querySelector('#lp-new-layer-name')?.value || '';
+      const colorVal = container.querySelector('#lp-new-layer-color')?.value || '';
+      const created = store.addPointLayer(nameVal, colorVal);
+      if (created) {
+        addingPointLayer = false;
+        toast(`Created point layer "${created.name}"`);
+        draw();
+      }
+    });
+
+    container.querySelectorAll('[data-toggle-layer-card]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const name = btn.getAttribute('data-toggle-layer-card');
+        if (collapsedLayerCards.has(name)) collapsedLayerCards.delete(name);
+        else collapsedLayerCards.add(name);
+        draw();
+      });
+    });
+
+    container.querySelectorAll('[data-lp-solo-layer]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const name = btn.getAttribute('data-lp-solo-layer');
+        const curLayers = store.getPointLayers();
+        const curVisible = curLayers.filter((l) => l.visible);
+        if (curVisible.length === 1 && curVisible[0].name === name) {
+          store.setAllPointLayersVisibility(true);
+        } else {
+          store.soloPointLayer(name);
+        }
+        draw();
+      });
+    });
+
+    container.querySelectorAll('[data-lp-viewer-layer]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const name = btn.getAttribute('data-lp-viewer-layer');
+        store.setPointLayerVisibility(name, true);
+        openViewer(null);
+      });
+    });
+
+    container.querySelectorAll('[data-lp-del-layer]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const name = btn.getAttribute('data-lp-del-layer');
+        if (store.deletePointLayer(name, 'Topo')) {
+          toast(`Deleted layer "${name}" (any points moved to Topo)`);
+          draw();
+        }
+      });
+    });
+
+    container.querySelectorAll('[data-pt-layer-move]').forEach((sel) => {
+      sel.addEventListener('change', (e) => {
+        const ptNum = Number(sel.getAttribute('data-pt-layer-move'));
+        const nextLayer = e.target.value;
+        store.updatePoint(ptNum, { layer: nextLayer });
+        toast(`Moved Pt ${ptNum} to "${nextLayer}"`);
+        draw();
+      });
+    });
+
+    container.querySelectorAll('[data-move-code-layer]').forEach((sel) => {
+      sel.addEventListener('change', (e) => {
+        const codeKey = sel.getAttribute('data-move-code-layer');
+        const nextLayer = e.target.value;
+        if (!nextLayer) return;
+        const grp = filteredGroups.find((g) => g.key === codeKey);
+        if (grp && grp.points.length > 0) {
+          const moved = store.setPointsLayer(grp.points.map((p) => p.number), nextLayer);
+          toast(`Moved ${moved} "${codeKey}" point${moved === 1 ? '' : 's'} to layer "${nextLayer}"`);
+          draw();
+        }
       });
     });
 
@@ -2600,16 +2753,14 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
       draw();
     });
 
-    // Draw preview canvas & support clicking points on preview canvas
+    // Draw preview canvas & support pan, wheel zoom, corner zoom controls, and point tap
     const previewCanvas = container.querySelector('#cb-preview-canvas');
     if (previewCanvas) {
-      requestAnimationFrame(() => renderPreviewCanvas(previewCanvas, project, codeGroups, builderResult.specs));
-      previewCanvas.addEventListener('click', (e) => {
+      const redrawCbPreview = () => renderPreviewCanvas(previewCanvas, project, codeGroups, builderResult.specs);
+      requestAnimationFrame(redrawCbPreview);
+      bindPreviewCanvasNavigation(previewCanvas, cbPreviewCam, redrawCbPreview, (x, y) => {
         const hitPoints = previewCanvas._hitPoints || [];
         if (hitPoints.length === 0) return;
-        const rect = previewCanvas.getBoundingClientRect();
-        const x = e.clientX - rect.left;
-        const y = e.clientY - rect.top;
         let best = null;
         let bestDist = 16;
         for (const hp of hitPoints) {
@@ -2632,6 +2783,26 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
           else builderExcludedPts.add(best.number);
           draw();
         }
+      });
+
+      const cbZoomCtrl = container.querySelector('#cb-zoom-controls');
+      cbZoomCtrl?.addEventListener('pointerdown', (e) => e.stopPropagation());
+      container.querySelector('#cb-zoom-in')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        cbPreviewCam.zoom = Math.min(cbPreviewCam.zoom * 1.35, 25);
+        redrawCbPreview();
+      });
+      container.querySelector('#cb-zoom-out')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        cbPreviewCam.zoom = Math.max(cbPreviewCam.zoom / 1.35, 0.25);
+        redrawCbPreview();
+      });
+      container.querySelector('#cb-zoom-fit')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        cbPreviewCam.zoom = 1;
+        cbPreviewCam.panE = 0;
+        cbPreviewCam.panN = 0;
+        redrawCbPreview();
       });
     }
 
@@ -3194,7 +3365,29 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
 
     const smartCanvas = container.querySelector('#sm-preview-canvas');
     if (smartCanvas) {
-      requestAnimationFrame(() => renderSmartPreviewCanvas(smartCanvas, project, smartResult));
+      const redrawSmPreview = () => renderSmartPreviewCanvas(smartCanvas, project, smartResult);
+      requestAnimationFrame(redrawSmPreview);
+      bindPreviewCanvasNavigation(smartCanvas, smPreviewCam, redrawSmPreview);
+
+      const smZoomCtrl = container.querySelector('#sm-zoom-controls');
+      smZoomCtrl?.addEventListener('pointerdown', (e) => e.stopPropagation());
+      container.querySelector('#sm-zoom-in')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        smPreviewCam.zoom = Math.min(smPreviewCam.zoom * 1.35, 25);
+        redrawSmPreview();
+      });
+      container.querySelector('#sm-zoom-out')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        smPreviewCam.zoom = Math.max(smPreviewCam.zoom / 1.35, 0.25);
+        redrawSmPreview();
+      });
+      container.querySelector('#sm-zoom-fit')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        smPreviewCam.zoom = 1;
+        smPreviewCam.panE = 0;
+        smPreviewCam.panN = 0;
+        redrawSmPreview();
+      });
     }
 
     container.querySelectorAll('[data-sm-card]').forEach((card) => {
