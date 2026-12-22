@@ -99,6 +99,14 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
   let lwDraftPoints = [];
   let lwPickerCodeFilter = ''; // '' = all
 
+  function resetSmartSelections() {
+    smartDisabledProposalIds = new Set();
+    smartNameOverrides = {};
+    smartLayerOverrides = {};
+    smartClosedOverrides = {};
+    smartHoverProposalId = null;
+  }
+
   function syncProjectState(project) {
     if (!project) return;
     if (builderLastProjectId !== project.id) {
@@ -116,6 +124,10 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
       builderManualCombinedSeq = [];
       builderExpandedPts = new Set();
       lwPickerCodeFilter = '';
+      smartForceCodes = new Set();
+      smartExcludeCodes = new Set();
+      smartOnlyIsolated = false;
+      resetSmartSelections();
     }
   }
 
@@ -308,6 +320,199 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
     }
 
     canvas._hitPoints = hitPoints;
+  }
+
+  function renderSmartPreviewCanvas(canvas, project, reasoning) {
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const width = Math.max(260, Math.round(rect.width || 420));
+    const height = Math.max(280, Math.round(rect.height || 340));
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.round(width * dpr);
+    canvas.height = Math.round(height * dpr);
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    ctx.fillStyle = '#FAF9FE';
+    ctx.fillRect(0, 0, width, height);
+
+    const allPts = project?.points || [];
+    const activeProposals = reasoning.proposals.filter((p) => !smartDisabledProposalIds.has(p.id));
+    const focusPts = activeProposals.length > 0
+      ? activeProposals.flatMap((p) => p.points)
+      : allPts;
+
+    if (focusPts.length === 0) {
+      ctx.fillStyle = '#65607A';
+      ctx.font = '600 12px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('No survey points to analyze', width / 2, height / 2);
+      return;
+    }
+
+    let minE = Infinity;
+    let maxE = -Infinity;
+    let minN = Infinity;
+    let maxN = -Infinity;
+    for (const p of focusPts) {
+      minE = Math.min(minE, Number(p.easting));
+      maxE = Math.max(maxE, Number(p.easting));
+      minN = Math.min(minN, Number(p.northing));
+      maxN = Math.max(maxN, Number(p.northing));
+    }
+
+    const spanE = Math.max(maxE - minE, 10);
+    const spanN = Math.max(maxN - minN, 10);
+    const pad = 38;
+    const scale = Math.min((width - pad * 2) / spanE, (height - pad * 2) / spanN);
+    const midE = (minE + maxE) / 2;
+    const midN = (minN + maxN) / 2;
+
+    const toScreen = (e, n) => ({
+      x: width / 2 + (Number(e) - midE) * scale,
+      y: height / 2 - (Number(n) - midN) * scale
+    });
+
+    // Grid
+    ctx.strokeStyle = '#ECE9F6';
+    ctx.lineWidth = 1;
+    for (let i = 1; i < 6; i++) {
+      const gx = (width / 6) * i;
+      const gy = (height / 6) * i;
+      ctx.beginPath();
+      ctx.moveTo(gx, 0);
+      ctx.lineTo(gx, height);
+      ctx.moveTo(0, gy);
+      ctx.lineTo(width, gy);
+      ctx.stroke();
+    }
+
+    const connectedNums = new Set(activeProposals.flatMap((p) => p.pointNumbers));
+
+    // Dimmed skipped/unconnected points
+    for (const p of allPts) {
+      if (connectedNums.has(Number(p.number))) continue;
+      const sp = toScreen(p.easting, p.northing);
+      if (sp.x < -12 || sp.x > width + 12 || sp.y < -12 || sp.y > height + 12) continue;
+      ctx.beginPath();
+      ctx.arc(sp.x, sp.y, 3.2, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(100, 116, 139, 0.35)';
+      ctx.fill();
+      ctx.font = '600 9px ui-monospace, monospace';
+      ctx.fillStyle = 'rgba(100, 116, 139, 0.65)';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(p.number), sp.x + 5, sp.y - 2);
+    }
+
+    // Draw proposed linework
+    for (const prop of reasoning.proposals) {
+      const enabled = !smartDisabledProposalIds.has(prop.id);
+      const isHover = smartHoverProposalId === prop.id;
+      const closed = smartClosedOverrides[prop.id] !== undefined ? Boolean(smartClosedOverrides[prop.id]) : prop.closed;
+      const pts = prop.points || [];
+      if (pts.length < 2) continue;
+
+      ctx.save();
+      ctx.globalAlpha = enabled ? (smartHoverProposalId && !isHover ? 0.32 : 1) : 0.18;
+      ctx.beginPath();
+      pts.forEach((p, i) => {
+        const sp = toScreen(p.easting, p.northing);
+        if (i === 0) ctx.moveTo(sp.x, sp.y);
+        else ctx.lineTo(sp.x, sp.y);
+      });
+      if (closed && pts.length >= 3) {
+        ctx.closePath();
+        ctx.fillStyle = `${prop.color}24`;
+        ctx.fill();
+      }
+      ctx.strokeStyle = isHover ? '#FF6B24' : prop.color;
+      ctx.lineWidth = isHover ? 4.2 : prop.categoryId === 'road' ? 3.2 : 2.6;
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      if (!enabled) ctx.setLineDash([5, 5]);
+      else if (prop.categoryId === 'utility') ctx.setLineDash([7, 4]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Direction arrows
+      if (enabled) {
+        const segCount = closed ? pts.length : pts.length - 1;
+        ctx.fillStyle = isHover ? '#FF6B24' : prop.color;
+        for (let i = 0; i < segCount; i++) {
+          const a = toScreen(pts[i].easting, pts[i].northing);
+          const b = toScreen(pts[(i + 1) % pts.length].easting, pts[(i + 1) % pts.length].northing);
+          if (Math.hypot(b.x - a.x, b.y - a.y) < 28) continue;
+          const mx = (a.x + b.x) / 2;
+          const my = (a.y + b.y) / 2;
+          const ang = Math.atan2(b.y - a.y, b.x - a.x);
+          ctx.beginPath();
+          ctx.moveTo(mx + Math.cos(ang) * 4.8, my + Math.sin(ang) * 4.8);
+          ctx.lineTo(mx + Math.cos(ang + 2.45) * 4.2, my + Math.sin(ang + 2.45) * 4.2);
+          ctx.lineTo(mx + Math.cos(ang - 2.45) * 4.2, my + Math.sin(ang - 2.45) * 4.2);
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+
+      // Vertices
+      for (const p of pts) {
+        const sp = toScreen(p.easting, p.northing);
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, isHover ? 4.8 : 3.8, 0, Math.PI * 2);
+        ctx.fillStyle = isHover ? '#FF6B24' : prop.color;
+        ctx.fill();
+        ctx.strokeStyle = '#181615';
+        ctx.lineWidth = 1.1;
+        ctx.stroke();
+
+        if (isHover || pts.length <= 8) {
+          ctx.font = '700 9.5px ui-monospace, monospace';
+          ctx.fillStyle = '#181615';
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(String(p.number), sp.x + 6, sp.y - 3);
+        }
+      }
+      ctx.restore();
+    }
+
+    // Dashed synthesized corridor centerlines + width badges
+    if (smartShowCenterlines) {
+      for (const ins of reasoning.insights) {
+        if (ins.type !== 'corridor' || !ins.centerlinePoints || ins.centerlinePoints.length < 2) continue;
+        const anyDisabled = (ins.sourceIds || []).some((sid) => smartDisabledProposalIds.has(sid));
+        if (anyDisabled) continue;
+
+        ctx.save();
+        ctx.strokeStyle = ins.categoryId === 'sidewalk' ? '#0F766E' : '#C2410C';
+        ctx.lineWidth = 1.8;
+        ctx.setLineDash([6, 4]);
+        ctx.beginPath();
+        ins.centerlinePoints.forEach((cp, idx) => {
+          const sp = toScreen(cp.easting, cp.northing);
+          if (idx === 0) ctx.moveTo(sp.x, sp.y);
+          else ctx.lineTo(sp.x, sp.y);
+        });
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        const midIdx = Math.floor(ins.centerlinePoints.length / 2);
+        const midPt = ins.centerlinePoints[midIdx];
+        const mp = toScreen(midPt.easting, midPt.northing);
+        const badgeText = `${ins.suggestedCode} • ${ins.widthFt.toFixed(1)} ft`;
+        ctx.font = '800 10px system-ui, sans-serif';
+        const tw = ctx.measureText(badgeText).width;
+        ctx.fillStyle = '#181615';
+        ctx.fillRect(mp.x - tw / 2 - 6, mp.y - 9, tw + 12, 18);
+        ctx.fillStyle = '#FFF8EB';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(badgeText, mp.x, mp.y);
+        ctx.restore();
+      }
+    }
   }
 
   function draw() {
