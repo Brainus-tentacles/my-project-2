@@ -10,7 +10,47 @@ const MESSENGER_CHANNEL = 'fieldops_messenger_v1';
 export const NOTE_CATEGORIES = ['Control', 'Boundary', 'Topo', 'Utility', 'General'];
 export const PROJECT_STATUSES = ['Active', 'Review', 'Completed', 'On Hold'];
 export const POINT_LAYERS = ['Control', 'Boundary', 'Road', 'Utility', 'Topo'];
+export const LEARNED_CODE_CATEGORIES = [
+  'road',
+  'sidewalk',
+  'building',
+  'boundary',
+  'fence',
+  'utility',
+  'drainage',
+  'point-only',
+  'generic'
+];
 export const CREW_IDENTITIES = [];
+
+function normalizeLearnedCodeEntry(raw = {}, fallbackCode = '') {
+  const code = String(raw.code || fallbackCode || '').trim().toUpperCase().replace(/\s+/g, ' ');
+  if (!code) return null;
+  const categoryId = LEARNED_CODE_CATEGORIES.includes(raw.categoryId) ? raw.categoryId : 'generic';
+  const layer = String(raw.layer || '').trim();
+  const label = String(raw.label || '').trim().slice(0, 120);
+  const closed = raw.closed === true ? true : raw.closed === false ? false : null;
+  const splitParallel = raw.splitParallel === true ? true : raw.splitParallel === false ? false : null;
+  const examples = Array.isArray(raw.examples)
+    ? Array.from(new Set(raw.examples.map((e) => String(e || '').trim()).filter(Boolean))).slice(0, 5)
+    : [];
+  const now = Date.now();
+  const createdAt = Number.isFinite(Number(raw.createdAt)) ? Number(raw.createdAt) : now;
+  const updatedAt = Number.isFinite(Number(raw.updatedAt)) ? Number(raw.updatedAt) : createdAt;
+  const source = raw.source === 'sync' || raw.source === 'manual' ? raw.source : 'review';
+  return { code, categoryId, label, layer, closed, splitParallel, examples, source, createdAt, updatedAt };
+}
+
+function mergeLearnedCodesState(existing) {
+  const out = {};
+  if (!existing || typeof existing !== 'object') return out;
+  const entries = Array.isArray(existing) ? existing : Object.entries(existing).map(([k, v]) => ({ ...(v || {}), code: v?.code || k }));
+  for (const raw of entries) {
+    const norm = normalizeLearnedCodeEntry(raw);
+    if (norm) out[norm.code] = norm;
+  }
+  return out;
+}
 
 function makeId(prefix = 'id') {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
@@ -322,6 +362,7 @@ export function createSeedState() {
     crewMembers: [],
     ditfa: createDefaultDitfaState(),
     onedrive: createDefaultOneDriveState(),
+    learnedCodes: {},
     syncedDevices: [],
     projects: [],
     channels: [],
@@ -384,6 +425,7 @@ export function createStore(storageAdapter = null) {
           parsed.messages = Array.isArray(parsed.messages) ? parsed.messages : [];
           parsed.ditfa = mergeDitfaState(parsed.ditfa);
           parsed.onedrive = mergeOneDriveState(parsed.onedrive);
+          parsed.learnedCodes = mergeLearnedCodesState(parsed.learnedCodes);
           parsed.syncedDevices = Array.isArray(parsed.syncedDevices) ? parsed.syncedDevices : [];
           return parsed;
         }
@@ -1419,6 +1461,7 @@ export function createStore(storageAdapter = null) {
         : null,
       devices: getSyncedDevices(),
       crewMembers: getCrewMembers(),
+      learnedCodes: getLearnedCodes(),
       channels: JSON.parse(JSON.stringify(state.channels || [])),
       messages: JSON.parse(JSON.stringify(state.messages || [])),
       projects: JSON.parse(JSON.stringify(state.projects || []))
@@ -1450,6 +1493,28 @@ export function createStore(storageAdapter = null) {
       }
     }
 
+    let learnedCodesMerged = 0;
+    if (envelope.learnedCodes && (Array.isArray(envelope.learnedCodes) || typeof envelope.learnedCodes === 'object')) {
+      const incoming = Array.isArray(envelope.learnedCodes)
+        ? envelope.learnedCodes
+        : Object.entries(envelope.learnedCodes).map(([k, v]) => ({ ...(v || {}), code: v?.code || k }));
+      const currentMap = mergeLearnedCodesState(state.learnedCodes);
+      for (const raw of incoming) {
+        const norm = normalizeLearnedCodeEntry({ ...raw, source: raw?.source || 'sync' });
+        if (!norm) continue;
+        const prev = currentMap[norm.code];
+        if (!prev || norm.updatedAt > (Number(prev.updatedAt) || 0)) {
+          currentMap[norm.code] = norm;
+          learnedCodesMerged += 1;
+        }
+      }
+      if (learnedCodesMerged > 0) {
+        state.learnedCodes = currentMap;
+        save();
+        notify();
+      }
+    }
+
     const msgRes = mergeSyncedMessenger({
       channels: envelope.channels,
       messages: envelope.messages
@@ -1471,8 +1536,94 @@ export function createStore(storageAdapter = null) {
       projectsChanged,
       addedChannels: msgRes.addedChannels,
       addedMessages: msgRes.addedMessages,
-      devicesMerged
+      devicesMerged,
+      learnedCodesMerged
     };
+  }
+
+  // --- Smart Connect Learned Codes (shared across projects & synced across devices) ---
+  function getLearnedCodes() {
+    state.learnedCodes = mergeLearnedCodesState(state.learnedCodes);
+    return Object.values(state.learnedCodes)
+      .map((entry) => ({ ...entry, examples: [...(entry.examples || [])] }))
+      .sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true, sensitivity: 'base' }));
+  }
+
+  function learnCode(entry) {
+    const map = mergeLearnedCodesState(state.learnedCodes);
+    const key = String(entry?.code || '').trim().toUpperCase().replace(/\s+/g, ' ');
+    if (!key) return null;
+    const prev = map[key];
+    const now = Date.now();
+    const mergedExamples = Array.from(
+      new Set([...(prev?.examples || []), ...(Array.isArray(entry.examples) ? entry.examples : [])].map((e) => String(e || '').trim()).filter(Boolean))
+    ).slice(0, 5);
+    const norm = normalizeLearnedCodeEntry({
+      ...prev,
+      ...entry,
+      code: key,
+      examples: mergedExamples,
+      createdAt: prev?.createdAt || now,
+      updatedAt: Number.isFinite(Number(entry.updatedAt)) ? Number(entry.updatedAt) : now,
+      source: entry.source || 'review'
+    });
+    if (!norm) return null;
+    map[key] = norm;
+    state.learnedCodes = map;
+    save();
+    notify();
+    return { ...norm, examples: [...norm.examples] };
+  }
+
+  function learnCodesBatch(entries = []) {
+    if (!Array.isArray(entries) || entries.length === 0) return [];
+    const map = mergeLearnedCodesState(state.learnedCodes);
+    const now = Date.now();
+    const savedList = [];
+    for (const entry of entries) {
+      const key = String(entry?.code || '').trim().toUpperCase().replace(/\s+/g, ' ');
+      if (!key) continue;
+      const prev = map[key];
+      const mergedExamples = Array.from(
+        new Set([...(prev?.examples || []), ...(Array.isArray(entry.examples) ? entry.examples : [])].map((e) => String(e || '').trim()).filter(Boolean))
+      ).slice(0, 5);
+      const norm = normalizeLearnedCodeEntry({
+        ...prev,
+        ...entry,
+        code: key,
+        examples: mergedExamples,
+        createdAt: prev?.createdAt || now,
+        updatedAt: Number.isFinite(Number(entry.updatedAt)) ? Number(entry.updatedAt) : now,
+        source: entry.source || 'review'
+      });
+      if (!norm) continue;
+      map[key] = norm;
+      savedList.push({ ...norm, examples: [...norm.examples] });
+    }
+    if (savedList.length > 0) {
+      state.learnedCodes = map;
+      save();
+      notify();
+    }
+    return savedList;
+  }
+
+  function forgetLearnedCode(code) {
+    const key = String(code || '').trim().toUpperCase().replace(/\s+/g, ' ');
+    if (!key) return false;
+    const map = mergeLearnedCodesState(state.learnedCodes);
+    if (!Object.prototype.hasOwnProperty.call(map, key)) return false;
+    delete map[key];
+    state.learnedCodes = map;
+    save();
+    notify();
+    return true;
+  }
+
+  function clearLearnedCodes() {
+    state.learnedCodes = {};
+    save();
+    notify();
   }
 
   // --- Microsoft OneDrive Config (non-secret; OAuth tokens stored separately) ---
@@ -1538,6 +1689,11 @@ export function createStore(storageAdapter = null) {
     clearHelperMessages,
     getOneDriveConfig,
     updateOneDriveConfig,
+    getLearnedCodes,
+    learnCode,
+    learnCodesBatch,
+    forgetLearnedCode,
+    clearLearnedCodes,
     upsertSyncedProject,
     getSyncedDevices,
     upsertSyncedDevice,
