@@ -200,7 +200,7 @@ test('store: CRUD for projects, notes, points, linework, messenger & backup', ()
 
 test('store: point layers separate points, toggle visibility, solo, auto-split & persist', () => {
   const storage = makeMemoryStorage();
-  const store = createStore({ storage });
+  const store = createStore(storage);
 
   const proj = store.addProject({
     name: 'Layer Test Site',
@@ -245,7 +245,7 @@ test('store: point layers separate points, toggle visibility, solo, auto-split &
 
   // Persist across store reload
   store.togglePointLayer('Trees');
-  const reloaded = createStore({ storage });
+  const reloaded = createStore(storage);
   assert.equal(isPointLayerVisible(reloaded.getActiveProject(), 'Trees'), false);
 
   // Delete custom layer moves its points to Topo
