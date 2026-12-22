@@ -1348,6 +1348,18 @@
       "created_at": "2026-12-22T12:56:07.972Z",
       "sender": "ios",
       "is_cancelled": false
+    },
+    {
+      "id": "0985049c-2554-4f7a-a44d-5ad7c99ff60e",
+      "role": "agent",
+      "content": "I updated Storage error reporting and auto-loading so the app shows the **exact Firebase error code** instead of a generic message — saved automatically.\n\n### What I Fixed\n- [firebase.js](https://github.com/Brainus-tentacles/my-project-2/blob/main/src/dashboard/firebase.js): Added `formatStorageError()` across **list, upload, download, delete, and Test Bucket** to surface the exact code (`storage/unauthorized`, `storage/bucket-not-found`, `storage/retry-limit-exceeded`, `storage/unknown`, etc.) with a direct fix hint, and normalized `storageBucket` (strips accidental `gs://` or trailing `/`).\n- [importExport.js](https://github.com/Brainus-tentacles/my-project-2/blob/main/src/dashboard/views/importExport.js): Deferred Storage auto-listing cleanly, stopped auto-requesting Storage while signed out with **Require sign-in** on, cleared old Storage errors after sign-in, and surfaced upload errors directly inside the Storage card.\n- Verified `npm test`: **87/87 passing**.\n\n### Most Common Causes in `jchat-chat`\n1. **`storage/unauthorized` or `storage/unauthenticated`** — Sign in under **Firebase Crew Authentication** in the app and publish [storage.rules](https://github.com/Brainus-tentacles/my-project-2/blob/main/storage.rules) under *Firebase Console → Storage → Rules*.\n2. **`storage/bucket-not-found` or `storage/retry-limit-exceeded`** — Open *Firebase Console → Build → Storage* and verify `jchat-chat.firebasestorage.app` is actually initialized *(new Firebase projects require upgrading to the Blaze plan to enable Storage)*.\n3. **Download blocked by CORS** — Run in Google Cloud Shell:\n   ```bash\n   gcloud storage buckets update gs://jchat-chat.firebasestorage.app --cors-file=storage.cors.json\n   ```\n\n*(Good to know: **Cloud Sync, projects, Messenger, and FCM push** all use **Firestore** — they work even without Firebase Storage.)*\n\n### Live Site\nOpen **Import / Export → 🔥 Firebase**, click **Test Bucket**, and paste the exact error code if it still fails:\nhttps://antigravity.luch.dev/site/f7661516-3350-4c18-a296-739209d96769/d43034b2c447ab84ac26f9ab/",
+      "status": "completed",
+      "model": "gemini-helium-high",
+      "client_type": "gemini-bridge",
+      "parent_message_id": "5d05e899-bf60-4394-bbd2-b73b100d87af",
+      "created_at": "2026-12-22T12:57:03.210Z",
+      "sender": "macOS",
+      "is_cancelled": false
     }
   ]
 }
