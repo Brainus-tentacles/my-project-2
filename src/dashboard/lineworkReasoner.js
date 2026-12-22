@@ -363,7 +363,7 @@ export function guessUnknownCodeCategory(points = [], baseCode = '', layerHint =
       }
       if (parallel.widthFt > 12 && parallel.widthFt <= 65) {
         return {
-          categoryId: lyr === 'topo' ? 'drainage' : 'road',
+          categoryId: lyr === 'utility' ? 'drainage' : 'road',
           reason: `Shots form 2 parallel edges ~${parallel.widthFt.toFixed(1)} ft apart — resembles a road, driveway, or channel.`
         };
       }

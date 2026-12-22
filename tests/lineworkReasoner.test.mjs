@@ -5,11 +5,14 @@ import {
   classifyPointCode,
   computePrincipalAxis,
   detectParallelCorridor,
+  guessUnknownCodeCategory,
+  normalizeLearnedCodeKey,
   orderClosedPolygon,
   parseReasoningIntent,
   reasonAutoLinework,
   synthesizeCenterlinePoints
 } from '../src/dashboard/lineworkReasoner.js';
+import { createStore } from '../src/dashboard/store.js';
 
 test('lineworkReasoner: classifies real-world survey codes accurately', () => {
   assert.equal(classifyPointCode('EOP').category.id, 'road');
@@ -190,4 +193,132 @@ test('lineworkReasoner: synthesizeCenterlinePoints computes midpoint alignment',
   assert.equal(Math.round(cl[0].easting), 5000);
   assert.equal(Math.round(cl[1].northing), 5010);
   assert.equal(Math.round(cl[1].easting), 5100);
+});
+
+test('lineworkReasoner: flags unfamiliar codes with helpful geometry guesses', () => {
+  const unknownRoad = [
+    { number: 1, northing: 5000, easting: 5000, elevation: 100, code: 'XTRK', layer: 'Topo' },
+    { number: 2, northing: 5020, easting: 5000, elevation: 100, code: 'XTRK', layer: 'Topo' },
+    { number: 3, northing: 5000, easting: 5050, elevation: 100, code: 'XTRK', layer: 'Topo' },
+    { number: 4, northing: 5020, easting: 5050, elevation: 100, code: 'XTRK', layer: 'Topo' },
+    { number: 5, northing: 5000, easting: 5100, elevation: 100, code: 'XTRK', layer: 'Topo' },
+    { number: 6, northing: 5020, easting: 5100, elevation: 100, code: 'XTRK', layer: 'Topo' }
+  ];
+  const singleShot = [
+    { number: 20, northing: 5050, easting: 5050, elevation: 100, code: 'ZQM', layer: 'Topo' }
+  ];
+  const layerHinted = [
+    { number: 30, northing: 5100, easting: 5000, elevation: 100, code: 'ZZR1', layer: 'Utility' },
+    { number: 31, northing: 5100, easting: 5040, elevation: 100, code: 'ZZR1', layer: 'Utility' }
+  ];
+
+  assert.equal(normalizeLearnedCodeKey('B ZZR2-L ST'), 'ZZR');
+  assert.equal(classifyPointCode('XTRK', 'Topo').isUnknown, true);
+  assert.equal(classifyPointCode('ZZR1', 'Utility').isUnknown, true);
+  assert.equal(classifyPointCode('EOP', 'Road').isUnknown, false);
+
+  const gRoad = guessUnknownCodeCategory(unknownRoad, 'XTRK', 'Topo');
+  assert.equal(gRoad.categoryId, 'road');
+  const gSingle = guessUnknownCodeCategory(singleShot, 'ZQM', 'Topo');
+  assert.equal(gSingle.categoryId, 'point-only');
+
+  const res = reasonAutoLinework([...unknownRoad, ...singleShot, ...layerHinted]);
+  assert.equal(res.summary.unfamiliarCount, 3);
+  assert.ok(res.unfamiliarCodes.some((u) => u.baseCode === 'XTRK' && u.guessedCategoryId === 'road'));
+  assert.ok(res.unfamiliarCodes.some((u) => u.baseCode === 'ZQM' && u.guessedCategoryId === 'point-only'));
+  assert.ok(res.unfamiliarCodes.some((u) => u.baseCode === 'ZZR' && u.layerSuggested === true));
+});
+
+test('lineworkReasoner: learns custom codes and applies category, layer, close & parallel rules', () => {
+  const pts = [
+    { number: 1, northing: 5000, easting: 5000, elevation: 100, code: 'XTRK', layer: 'Topo' },
+    { number: 2, northing: 5020, easting: 5000, elevation: 100, code: 'XTRK', layer: 'Topo' },
+    { number: 3, northing: 5000, easting: 5050, elevation: 100, code: 'XTRK', layer: 'Topo' },
+    { number: 4, northing: 5020, easting: 5050, elevation: 100, code: 'XTRK', layer: 'Topo' },
+    { number: 10, northing: 5100, easting: 5000, elevation: 100, code: 'PDD1', layer: 'Topo' },
+    { number: 11, northing: 5100, easting: 5020, elevation: 100, code: 'PDD1', layer: 'Topo' },
+    { number: 12, northing: 5120, easting: 5020, elevation: 100, code: 'PDD1', layer: 'Topo' },
+    { number: 13, northing: 5120, easting: 5000, elevation: 100, code: 'PDD1', layer: 'Topo' },
+    { number: 20, northing: 5200, easting: 5000, elevation: 100, code: 'BSH', layer: 'Topo' },
+    { number: 21, northing: 5210, easting: 5010, elevation: 100, code: 'BSH', layer: 'Topo' }
+  ];
+
+  const learned = [
+    { code: 'XTRK', categoryId: 'road', label: 'Haul Road Edge', layer: 'Road', splitParallel: false },
+    { code: 'PDD', categoryId: 'building', label: 'Equipment Pad', layer: 'Boundary', closed: true },
+    { code: 'BSH', categoryId: 'point-only', label: 'Shrub / Bush', layer: 'Topo' }
+  ];
+
+  const res = reasonAutoLinework(pts, { learnedCodes: learned });
+  assert.equal(res.summary.unfamiliarCount, 0);
+  assert.equal(res.summary.learnedAppliedCount, 3);
+
+  const xtrk = res.proposals.find((p) => p.codeKey === 'XTRK');
+  assert.ok(xtrk);
+  assert.equal(xtrk.categoryId, 'road');
+  assert.equal(xtrk.layer, 'Road');
+  assert.equal(xtrk.isLearned, true);
+  assert.equal(xtrk.isUnknown, false);
+  assert.equal(res.proposals.filter((p) => p.codeKey === 'XTRK').length, 1); // splitParallel: false respected
+  assert.ok(xtrk.reasons.some((r) => /Haul Road Edge/.test(r)));
+
+  const pdd = res.proposals.find((p) => p.codeKey === 'PDD1');
+  assert.ok(pdd);
+  assert.equal(pdd.categoryId, 'building');
+  assert.equal(pdd.closed, true);
+  assert.equal(pdd.isLearned, true);
+
+  const skippedBsh = res.skipped.find((s) => s.codeKey === 'BSH');
+  assert.ok(skippedBsh);
+  assert.equal(skippedBsh.isLearned, true);
+  assert.equal(skippedBsh.isUnknown, false);
+});
+
+test('store: persists learned codes across reload and merges them via sync envelope', () => {
+  const mem = new Map();
+  const storage = {
+    getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+    setItem: (k, v) => mem.set(k, String(v)),
+    removeItem: (k) => mem.delete(k)
+  };
+
+  const storeA = createStore(storage);
+  storeA.learnCode({
+    code: 'clb',
+    categoryId: 'road',
+    label: 'Concrete Lip',
+    layer: 'Road',
+    examples: ['CLB1', 'CLB2']
+  });
+  storeA.learnCodesBatch([
+    { code: 'STMP', categoryId: 'point-only', label: 'Tree Stump', layer: 'Topo' },
+    { code: 'XDRN', categoryId: 'drainage', label: 'Cross Drain', layer: 'Utility', updatedAt: 5000 }
+  ]);
+
+  assert.equal(storeA.getLearnedCodes().length, 3);
+  assert.equal(storeA.getLearnedCodes()[0].code, 'CLB');
+
+  // Reload from same storage verifies persistence
+  const storeReloaded = createStore(storage);
+  assert.equal(storeReloaded.getLearnedCodes().length, 3);
+  const clb = storeReloaded.getLearnedCodes().find((c) => c.code === 'CLB');
+  assert.equal(clb.label, 'Concrete Lip');
+  assert.equal(clb.categoryId, 'road');
+
+  // Export & apply sync envelope onto a second device store
+  const env = storeReloaded.exportSyncEnvelope({ deviceId: 'dev_a', deviceLabel: 'Field Tablet', platform: 'android' });
+  const memB = new Map();
+  const storeB = createStore({
+    getItem: (k) => (memB.has(k) ? memB.get(k) : null),
+    setItem: (k, v) => memB.set(k, String(v)),
+    removeItem: (k) => memB.delete(k)
+  });
+  storeB.learnCode({ code: 'XDRN', categoryId: 'utility', label: 'Old Def', updatedAt: 1000 });
+  const syncRes = storeB.applySyncEnvelope(env);
+  assert.equal(syncRes.learnedCodesMerged, 3);
+  assert.equal(storeB.getLearnedCodes().find((c) => c.code === 'XDRN').categoryId, 'drainage');
+
+  // Forget removes from store & persistence
+  assert.equal(storeReloaded.forgetLearnedCode('STMP'), true);
+  assert.equal(storeReloaded.getLearnedCodes().length, 2);
 });
