@@ -15,7 +15,11 @@ import {
   parseGeoJson,
   serializeDxf
 } from '../src/dashboard/geo.js';
-import { createStore } from '../src/dashboard/store.js';
+import {
+  createStore,
+  getPointLayerColor,
+  isPointLayerVisible
+} from '../src/dashboard/store.js';
 
 function makeMemoryStorage() {
   const map = new Map();
@@ -192,4 +196,65 @@ test('store: CRUD for projects, notes, points, linework, messenger & backup', ()
   store.resetDemoData();
   assert.equal(store.getState().projects.length, 0);
   assert.equal(store.getState().messages.length, 0);
+});
+
+test('store: point layers separate points, toggle visibility, solo, auto-split & persist', () => {
+  const storage = makeMemoryStorage();
+  const store = createStore({ storage });
+
+  const proj = store.addProject({
+    name: 'Layer Test Site',
+    points: [
+      { number: 1, northing: 100, easting: 100, elevation: 10, code: 'BM1', layer: 'Control' },
+      { number: 2, northing: 110, easting: 120, elevation: 11, code: 'EOP1', layer: 'Road' },
+      { number: 3, northing: 120, easting: 130, elevation: 12, code: 'EOP2', layer: 'Road' },
+      { number: 4, northing: 130, easting: 140, elevation: 13, code: 'TREE 12', layer: 'Topo' }
+    ]
+  });
+
+  const initialLayers = store.getPointLayers(proj.id);
+  assert.equal(initialLayers.length, 3);
+  assert.equal(initialLayers.find((l) => l.name === 'Road').count, 2);
+  assert.equal(isPointLayerVisible(store.getActiveProject(), 'Road'), true);
+
+  // Toggle Road layer off and back on
+  const afterOff = store.togglePointLayer('Road');
+  assert.equal(afterOff, false);
+  assert.equal(isPointLayerVisible(store.getActiveProject(), 'Road'), false);
+  assert.equal(isPointLayerVisible(store.getActiveProject(), 'Control'), true);
+
+  // Solo Control layer
+  store.soloPointLayer('Control');
+  assert.equal(isPointLayerVisible(store.getActiveProject(), 'Control'), true);
+  assert.equal(isPointLayerVisible(store.getActiveProject(), 'Road'), false);
+  assert.equal(isPointLayerVisible(store.getActiveProject(), 'Topo'), false);
+
+  // All On
+  store.setAllPointLayersVisibility(true);
+  assert.ok(store.getPointLayers().every((l) => l.visible));
+
+  // Add custom point layer and batch-move points into it
+  const custom = store.addPointLayer('Trees', '#16A34A');
+  assert.equal(custom.name, 'Trees');
+  assert.equal(getPointLayerColor('Trees', store.getActiveProject().pointLayers), '#16A34A');
+  assert.ok(store.getAvailablePointLayerNames().includes('Trees'));
+
+  const moved = store.setPointsLayer([4], 'Trees');
+  assert.equal(moved, 1);
+  assert.equal(store.getActiveProject().points.find((p) => p.number === 4).layer, 'Trees');
+
+  // Persist across store reload
+  store.togglePointLayer('Trees');
+  const reloaded = createStore({ storage });
+  assert.equal(isPointLayerVisible(reloaded.getActiveProject(), 'Trees'), false);
+
+  // Delete custom layer moves its points to Topo
+  reloaded.deletePointLayer('Trees', 'Topo');
+  assert.equal(reloaded.getActiveProject().points.find((p) => p.number === 4).layer, 'Topo');
+  assert.ok(!reloaded.getPointLayers().some((l) => l.name === 'Trees'));
+
+  // Auto-separate points into code-based layers
+  const split = reloaded.separatePointsByCodeIntoLayers();
+  assert.equal(split.layerCount, 3); // BM, EOP, TREE
+  assert.ok(reloaded.getPointLayers().some((l) => l.name === 'EOP' && l.count === 2));
 });
