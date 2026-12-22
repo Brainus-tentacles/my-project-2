@@ -637,61 +637,8 @@ export function detectParallelCorridor(points = [], category = FEATURE_CATEGORIE
   const byPtNum = [...points].sort((a, b) => Number(a.number) - Number(b.number));
   const axis = computePrincipalAxis(byPtNum);
 
-  // Strategy 1: U-turn reversal detection (crew shot up side A, crossed over, walked down side B)
-  for (let i = 2; i < byPtNum.length - 1; i++) {
-    const prev = byPtNum[i - 1];
-    const curr = byPtNum[i];
-    const next = byPtNum[i + 1];
-    const turnIn = turnAngleDeg(byPtNum[i - 2], prev, curr);
-    const turnOut = turnAngleDeg(prev, curr, next);
-    const crossDist = computeDistance2D(prev, curr);
-
-    if (
-      crossDist >= cfg.minWidth &&
-      crossDist <= cfg.maxWidth &&
-      turnIn >= 68 &&
-      turnOut >= 68
-    ) {
-      const sideA = byPtNum.slice(0, i);
-      const sideB = byPtNum.slice(i);
-      if (sideA.length >= 2 && sideB.length >= 2) {
-        // Confirm side A and side B actually travel roughly parallel (dot product of directions)
-        const dirAx = Number(sideA[sideA.length - 1].easting) - Number(sideA[0].easting);
-        const dirAy = Number(sideA[sideA.length - 1].northing) - Number(sideA[0].northing);
-        const dirBx = Number(sideB[sideB.length - 1].easting) - Number(sideB[0].easting);
-        const dirBy = Number(sideB[sideB.length - 1].northing) - Number(sideB[0].northing);
-        const lenA = Math.hypot(dirAx, dirAy);
-        const lenB = Math.hypot(dirBx, dirBy);
-        if (lenA >= cfg.minWidth * 0.7 && lenB >= cfg.minWidth * 0.7) {
-          const cos = Math.abs((dirAx * dirBx + dirAy * dirBy) / (lenA * lenB));
-          if (cos >= 0.72) {
-            const width = median(sideA.map((p) => distancePointToPolyline(p, sideB)));
-            if (width >= cfg.minWidth && width <= cfg.maxWidth) {
-              // Order both sides consistently along principal axis
-              const orderA = [...sideA].sort((a, b) => projectToAxis(a, axis).u - projectToAxis(b, axis).u);
-              const orderB = [...sideB].sort((a, b) => projectToAxis(a, axis).u - projectToAxis(b, axis).u);
-              const meanVA = median(orderA.map((p) => projectToAxis(p, axis).v));
-              const meanVB = median(orderB.map((p) => projectToAxis(p, axis).v));
-              const first = meanVA >= meanVB ? orderA : orderB;
-              const second = meanVA >= meanVB ? orderB : orderA;
-              return {
-                method: 'u-turn',
-                widthFt: width,
-                axis,
-                sides: [
-                  { label: cfg.labelA || 'Side A', points: first },
-                  { label: cfg.labelB || 'Side B', points: second }
-                ],
-                reason: `Split U-turn crossover between Pt ${prev.number} & Pt ${curr.number} into two parallel edges (~${width.toFixed(1)} ft apart)`
-              };
-            }
-          }
-        }
-      }
-    }
-  }
-
-  // Strategy 2: PCA cross-axis bimodal gap split (handles zig-zag or arbitrary shot order)
+  // Strategy 1: PCA cross-axis bimodal gap split (exact for straight & gently curved
+  // roads/sidewalks regardless of shot order — zig-zag, U-turn, or out-of-order)
   const projected = byPtNum.map((p) => ({ p, ...projectToAxis(p, axis) }));
   const sortedByV = [...projected].sort((a, b) => a.v - b.v);
 
@@ -742,16 +689,77 @@ export function detectParallelCorridor(points = [], category = FEATURE_CATEGORIE
       const orderHigh = high.sort((a, b) => a.u - b.u).map((x) => x.p);
       const orderLow = low.sort((a, b) => a.u - b.u).map((x) => x.p);
       const width = median(orderHigh.map((p) => distancePointToPolyline(p, orderLow)));
-      return {
-        method: 'pca-bimodal',
-        widthFt: Number.isFinite(width) ? width : estWidth,
-        axis,
-        sides: [
-          { label: cfg.labelA || 'Side A', points: orderHigh },
-          { label: cfg.labelB || 'Side B', points: orderLow }
-        ],
-        reason: `Detected 2 parallel strips (${cfg.pairLabel || 'corridor'}, ~${(Number.isFinite(width) ? width : estWidth).toFixed(1)} ft wide) and separated them to prevent cross-street zig-zags`
-      };
+      const sideAStats = pathStats(orderHigh);
+      const sideBStats = pathStats(orderLow);
+      if (sideAStats.sharpTurns === 0 && sideBStats.sharpTurns === 0) {
+        return {
+          method: 'pca-bimodal',
+          widthFt: Number.isFinite(width) ? width : estWidth,
+          axis,
+          sides: [
+            { label: cfg.labelA || 'Side A', points: orderHigh },
+            { label: cfg.labelB || 'Side B', points: orderLow }
+          ],
+          reason: `Detected 2 parallel strips (${cfg.pairLabel || 'corridor'}, ~${(Number.isFinite(width) ? width : estWidth).toFixed(1)} ft wide) and separated them to prevent cross-street zig-zags`
+        };
+      }
+    }
+  }
+
+  // Strategy 2: U-turn reversal detection (fallback for strongly curved corridors where
+  // the crew shot up side A, crossed over, and walked back down side B)
+  for (let i = 2; i < byPtNum.length - 1; i++) {
+    const prev = byPtNum[i - 1];
+    const curr = byPtNum[i];
+    const next = byPtNum[i + 1];
+    const turnIn = turnAngleDeg(byPtNum[i - 2], prev, curr);
+    const turnOut = turnAngleDeg(prev, curr, next);
+    const crossDist = computeDistance2D(prev, curr);
+
+    if (
+      crossDist >= cfg.minWidth &&
+      crossDist <= cfg.maxWidth &&
+      turnIn >= 68 &&
+      turnOut >= 68
+    ) {
+      const sideA = byPtNum.slice(0, i);
+      const sideB = byPtNum.slice(i);
+      if (sideA.length >= 2 && sideB.length >= 2) {
+        // Reject fake splits if either side still has internal zig-zag reversals
+        if (pathStats(sideA).sharpTurns > 0 || pathStats(sideB).sharpTurns > 0) continue;
+
+        // Confirm side A and side B actually travel roughly opposite/parallel
+        const dirAx = Number(sideA[sideA.length - 1].easting) - Number(sideA[0].easting);
+        const dirAy = Number(sideA[sideA.length - 1].northing) - Number(sideA[0].northing);
+        const dirBx = Number(sideB[sideB.length - 1].easting) - Number(sideB[0].easting);
+        const dirBy = Number(sideB[sideB.length - 1].northing) - Number(sideB[0].northing);
+        const lenA = Math.hypot(dirAx, dirAy);
+        const lenB = Math.hypot(dirBx, dirBy);
+        if (lenA >= cfg.minWidth * 0.7 && lenB >= cfg.minWidth * 0.7) {
+          const cos = Math.abs((dirAx * dirBx + dirAy * dirBy) / (lenA * lenB));
+          if (cos >= 0.72) {
+            const width = median(sideA.map((p) => distancePointToPolyline(p, sideB)));
+            if (width >= cfg.minWidth && width <= cfg.maxWidth) {
+              const orderA = [...sideA].sort((a, b) => projectToAxis(a, axis).u - projectToAxis(b, axis).u);
+              const orderB = [...sideB].sort((a, b) => projectToAxis(a, axis).u - projectToAxis(b, axis).u);
+              const meanVA = median(orderA.map((p) => projectToAxis(p, axis).v));
+              const meanVB = median(orderB.map((p) => projectToAxis(p, axis).v));
+              const first = meanVA >= meanVB ? orderA : orderB;
+              const second = meanVA >= meanVB ? orderB : orderA;
+              return {
+                method: 'u-turn',
+                widthFt: width,
+                axis,
+                sides: [
+                  { label: cfg.labelA || 'Side A', points: first },
+                  { label: cfg.labelB || 'Side B', points: second }
+                ],
+                reason: `Split U-turn crossover between Pt ${prev.number} & Pt ${curr.number} into two parallel edges (~${width.toFixed(1)} ft apart)`
+              };
+            }
+          }
+        }
+      }
     }
   }
 
