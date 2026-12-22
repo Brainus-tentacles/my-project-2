@@ -90,6 +90,7 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
   const REVIEW_CATEGORY_ORDER = [
     'road',
     'sidewalk',
+    'crosswalk',
     'building',
     'boundary',
     'fence',
@@ -1274,7 +1275,7 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
                   <p class="panel-sub">
                     ${smartActiveProposals.length} / ${smartResult.proposals.length} strings selected •
                     ${smartResult.summary.totalPointsConnected} points connected •
-                    ${smartResult.summary.corridorsDetected} corridor${smartResult.summary.corridorsDetected === 1 ? '' : 's'} detected${smartResult.summary.comboJunctionsCount > 0 ? ` • ${smartResult.summary.comboJunctionsCount} junction${smartResult.summary.comboJunctionsCount === 1 ? '' : 's'}` : ''}${smartResult.summary.learnedAppliedCount > 0 ? ` • ${smartResult.summary.learnedAppliedCount} learned` : ''}
+                    ${smartResult.summary.corridorsDetected} corridor${smartResult.summary.corridorsDetected === 1 ? '' : 's'} detected${smartResult.summary.designAssociationsCount > 0 ? ` • ${smartResult.summary.designAssociationsCount} design link${smartResult.summary.designAssociationsCount === 1 ? '' : 's'}` : ''}${smartResult.summary.comboJunctionsCount > 0 ? ` • ${smartResult.summary.comboJunctionsCount} junction${smartResult.summary.comboJunctionsCount === 1 ? '' : 's'}` : ''}${smartResult.summary.learnedAppliedCount > 0 ? ` • ${smartResult.summary.learnedAppliedCount} learned` : ''}
                   </p>
                 </div>
                 <span class="chip">${smartResult.proposals.length} proposed</span>
@@ -1282,15 +1283,27 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
 
               ${smartResult.insights.length > 0 ? `
                 <div class="smart-insights-box">
-                  ${smartResult.insights.map((ins) => `
+                  ${smartResult.insights.map((ins) => {
+                    const icon = ins.type === 'corridor' ? '🛣️'
+                      : ins.type === 'road-section' ? '🛣️'
+                        : ins.type === 'curb-assembly' ? '🧱'
+                          : ins.type === 'sidewalk-design' ? '🚶'
+                            : ins.type === 'crosswalk-design' ? '🦓'
+                              : ins.type === 'intersection' ? '➕'
+                                : ins.type === 'driveway-break' ? '🚗'
+                                  : ins.type === 'fence-design' ? '🚧'
+                                    : ins.type === 'junction' ? '🔗'
+                                      : '↔️';
+                    return `
                     <div class="smart-insight-item">
-                      <span class="smart-insight-icon">${ins.type === 'corridor' ? '🛣️' : ins.type === 'junction' ? '🔗' : '↔️'}</span>
+                      <span class="smart-insight-icon">${icon}</span>
                       <div>
                         <strong>${escapeHtml(ins.title)}</strong>
                         <span class="muted-small"> — ${escapeHtml(ins.detail)}</span>
                       </div>
                     </div>
-                  `).join('')}
+                    `;
+                  }).join('')}
                 </div>
               ` : ''}
 
@@ -1316,6 +1329,7 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
                             <span class="smart-prop-title">
                               <strong>${escapeHtml(prop.categoryIcon)} ${escapeHtml(propName)}</strong>
                               <span class="chip">${escapeHtml(prop.categoryLabel)}</span>
+                              ${prop.designProfile ? `<span class="smart-badge-design" title="Matched civil engineering design profile">${escapeHtml(prop.designProfile)}</span>` : ''}
                               ${prop.junctionPoints?.length > 0 ? `<span class="smart-badge-junction" title="Connected through shared code-combo junction${prop.junctionPoints.length === 1 ? '' : 's'}">🔗 ${prop.junctionPoints.length} junction${prop.junctionPoints.length === 1 ? '' : 's'}</span>` : ''}
                               ${prop.isLearned ? `<span class="smart-badge-learned" title="Classified using a code you taught Smart Connect">Learned</span>` : ''}
                               ${prop.isUnknown ? `<span class="smart-badge-unfamiliar" title="Unfamiliar code — click Teach to help Smart Connect learn it">Unfamiliar</span>` : ''}
@@ -1364,6 +1378,7 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
                         <div>
                           <strong>${escapeHtml(sk.codeKey)}</strong>
                           <span class="chip">${sk.count} pt${sk.count === 1 ? '' : 's'}</span>
+                          ${sk.isGateMarker ? `<span class="smart-badge-gate" title="Gate marker — used to break fence linework cleanly">Gate Break</span>` : ''}
                           ${sk.isSearchTie ? `<span class="smart-badge-srch" title="Search tie / check shot — kept without linework">Search Tie</span>` : ''}
                           ${sk.isUtilityPoint ? `<span class="smart-badge-utilpt" title="Utility point / marker — typically kept without linework">Utility Point</span>` : ''}
                           ${sk.isLearned ? `<span class="smart-badge-learned">Learned</span>` : ''}
@@ -1402,6 +1417,7 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
                 <div class="smart-legend">
                   <span><i class="code-dot" style="background:#EA580C"></i> Road / Curb</span>
                   <span><i class="code-dot" style="background:#0D9488"></i> Sidewalk</span>
+                  <span><i class="code-dot" style="background:#D97706"></i> Crosswalk</span>
                   <span><i class="code-dot" style="background:#181615"></i> Building</span>
                   <span><i class="code-dot" style="background:#4E3BC9"></i> Boundary</span>
                   <span><i class="code-dot" style="background:#7C3AED"></i> Fence</span>
