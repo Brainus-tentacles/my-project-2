@@ -18,6 +18,7 @@ import {
   FEATURE_CATEGORIES,
   REASONER_PRESETS,
   normalizeLearnedCodeKey,
+  parseCodeCombo,
   reasonAutoLinework
 } from '../lineworkReasoner.js';
 
@@ -410,7 +411,10 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
     const activeProposals = reasoning.proposals.filter((p) => !smartDisabledProposalIds.has(p.id));
     const highlightTargetCode = smartHighlightCode || (smartReviewOpen && smartReviewDraft?.code ? smartReviewDraft.code : null);
     const highlightPts = highlightTargetCode
-      ? allPts.filter((p) => normalizeLearnedCodeKey(p.code) === String(highlightTargetCode).toUpperCase())
+      ? allPts.filter((p) => {
+          const target = String(highlightTargetCode).toUpperCase();
+          return parseCodeCombo(p.code).some((tok) => normalizeLearnedCodeKey(tok) === target);
+        })
       : [];
     const focusPts = activeProposals.length > 0
       ? [...activeProposals.flatMap((p) => p.points), ...highlightPts]
@@ -584,6 +588,37 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText(badgeText, mp.x, mp.y);
+        ctx.restore();
+      }
+    }
+
+    // Mark combo junction vertices (e.g., EA+EC) with a crisp diamond marker
+    const drawnJunctionPts = new Set();
+    for (const prop of activeProposals) {
+      if (!prop.junctionPoints?.length) continue;
+      for (const junc of prop.junctionPoints) {
+        if (drawnJunctionPts.has(junc.pointNumber)) continue;
+        const pt = (prop.points || []).find((p) => Number(p.number) === junc.pointNumber);
+        if (!pt) continue;
+        drawnJunctionPts.add(junc.pointNumber);
+        const sp = toScreen(pt.easting, pt.northing);
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(sp.x, sp.y - 7.5);
+        ctx.lineTo(sp.x + 7.5, sp.y);
+        ctx.lineTo(sp.x, sp.y + 7.5);
+        ctx.lineTo(sp.x - 7.5, sp.y);
+        ctx.closePath();
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fill();
+        ctx.strokeStyle = '#7C3AED';
+        ctx.lineWidth = 2.2;
+        ctx.stroke();
+        ctx.font = '800 9.5px ui-monospace, monospace';
+        ctx.fillStyle = '#5B21B6';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(junc.rawCode, sp.x + 9, sp.y - 7);
         ctx.restore();
       }
     }
@@ -1239,7 +1274,7 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
                   <p class="panel-sub">
                     ${smartActiveProposals.length} / ${smartResult.proposals.length} strings selected •
                     ${smartResult.summary.totalPointsConnected} points connected •
-                    ${smartResult.summary.corridorsDetected} corridor${smartResult.summary.corridorsDetected === 1 ? '' : 's'} detected${smartResult.summary.learnedAppliedCount > 0 ? ` • ${smartResult.summary.learnedAppliedCount} learned` : ''}
+                    ${smartResult.summary.corridorsDetected} corridor${smartResult.summary.corridorsDetected === 1 ? '' : 's'} detected${smartResult.summary.comboJunctionsCount > 0 ? ` • ${smartResult.summary.comboJunctionsCount} junction${smartResult.summary.comboJunctionsCount === 1 ? '' : 's'}` : ''}${smartResult.summary.learnedAppliedCount > 0 ? ` • ${smartResult.summary.learnedAppliedCount} learned` : ''}
                   </p>
                 </div>
                 <span class="chip">${smartResult.proposals.length} proposed</span>
@@ -1249,7 +1284,7 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
                 <div class="smart-insights-box">
                   ${smartResult.insights.map((ins) => `
                     <div class="smart-insight-item">
-                      <span class="smart-insight-icon">${ins.type === 'corridor' ? '🛣️' : '↔️'}</span>
+                      <span class="smart-insight-icon">${ins.type === 'corridor' ? '🛣️' : ins.type === 'junction' ? '🔗' : '↔️'}</span>
                       <div>
                         <strong>${escapeHtml(ins.title)}</strong>
                         <span class="muted-small"> — ${escapeHtml(ins.detail)}</span>
@@ -1281,6 +1316,7 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
                             <span class="smart-prop-title">
                               <strong>${escapeHtml(prop.categoryIcon)} ${escapeHtml(propName)}</strong>
                               <span class="chip">${escapeHtml(prop.categoryLabel)}</span>
+                              ${prop.junctionPoints?.length > 0 ? `<span class="smart-badge-junction" title="Connected through shared code-combo junction${prop.junctionPoints.length === 1 ? '' : 's'}">🔗 ${prop.junctionPoints.length} junction${prop.junctionPoints.length === 1 ? '' : 's'}</span>` : ''}
                               ${prop.isLearned ? `<span class="smart-badge-learned" title="Classified using a code you taught Smart Connect">Learned</span>` : ''}
                               ${prop.isUnknown ? `<span class="smart-badge-unfamiliar" title="Unfamiliar code — click Teach to help Smart Connect learn it">Unfamiliar</span>` : ''}
                             </span>
@@ -1328,6 +1364,7 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
                         <div>
                           <strong>${escapeHtml(sk.codeKey)}</strong>
                           <span class="chip">${sk.count} pt${sk.count === 1 ? '' : 's'}</span>
+                          ${sk.isUtilityPoint ? `<span class="smart-badge-utilpt" title="Utility point / marker — typically kept without linework">Utility Point</span>` : ''}
                           ${sk.isLearned ? `<span class="smart-badge-learned">Learned</span>` : ''}
                           ${sk.isUnknown ? `<span class="smart-badge-unfamiliar">Unfamiliar</span>` : ''}
                           <div class="muted-small">${escapeHtml(sk.reason)}</div>
