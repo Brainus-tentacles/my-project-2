@@ -198,16 +198,21 @@ export function renderViewer(
     };
   }
 
-  function getActivePoints(project) {
+  function getLayerVisiblePoints(project) {
     const pts = project?.points || [];
+    return pts.filter((p) => isPointLayerVisible(project, p.layer));
+  }
+
+  function getActivePoints(project) {
+    const pts = getLayerVisiblePoints(project);
     if (isolatedCodes.size === 0) return pts;
     return filterPointsByCodes(pts, isolatedCodes, codeGroupMode);
   }
 
   function fitToExtents() {
     const project = getProject();
-    const allPts = project?.points || [];
-    const pts = isolatedCodes.size > 0 ? getActivePoints(project) : allPts;
+    const visiblePts = getLayerVisiblePoints(project);
+    const pts = isolatedCodes.size > 0 ? getActivePoints(project) : visiblePts;
     const visibleLayers = getVisibleLayerSet(project);
     const cadEnts = isolatedCodes.size > 0
       ? []
@@ -273,9 +278,98 @@ export function renderViewer(
     return 10 * pow;
   }
 
+  function drawPointLayersBar() {
+    const project = getProject();
+    const pointLayers = store.getPointLayers();
+    if (!project || (pointLayers.length === 0 && (project.points || []).length === 0)) {
+      ptLayerBar.classList.add('hidden');
+      ptLayerBar.innerHTML = '';
+      return;
+    }
+
+    const visibleCount = pointLayers.filter((l) => l.visible).length;
+    const anyOff = visibleCount < pointLayers.length;
+    const anyOn = visibleCount > 0;
+
+    ptLayerBar.classList.remove('hidden');
+    ptLayerBar.innerHTML = `
+      <div class="cad-bar-row">
+        <span class="cad-bar-title">Point Layers (${visibleCount}/${pointLayers.length})</span>
+        <div class="cad-layer-chips">
+          ${pointLayers
+            .map(
+              (l) => `
+            <button type="button" class="cad-layer-chip ${l.visible ? 'is-on' : 'is-off'}" data-toggle-pt-layer="${escapeHtml(l.name)}" title="Click to turn ${escapeHtml(l.name)} points ${l.visible ? 'off' : 'on'}">
+              <i class="legend-dot" style="background:${escapeHtml(l.color)}"></i>
+              <span>${escapeHtml(l.name)} (${l.count})</span>
+            </button>
+          `
+            )
+            .join('')}
+        </div>
+        <div class="pt-layer-bar-actions">
+          ${anyOff ? `<button type="button" class="btn btn-sm btn-secondary" id="vw-pt-layers-all-on">All On</button>` : ''}
+          ${anyOn ? `<button type="button" class="btn btn-sm btn-secondary" id="vw-pt-layers-all-off">All Off</button>` : ''}
+          ${(project.points || []).length > 0 ? `<button type="button" class="btn btn-sm btn-secondary" id="vw-split-layers-by-code" title="Automatically separate points into layers by their feature code">Split by Code</button>` : ''}
+          <button type="button" class="btn btn-sm btn-secondary" id="vw-add-pt-layer-toggle">${addingPointLayer ? 'Cancel' : '+ Layer'}</button>
+        </div>
+      </div>
+      ${addingPointLayer ? `
+        <form class="pt-layer-inline-form" id="vw-add-pt-layer-form">
+          <input class="input input-sm" id="vw-new-pt-layer-name" type="text" placeholder="New layer name (e.g. Trees, Curb, As-Built)…" required />
+          <input class="pt-layer-color-input" id="vw-new-pt-layer-color" type="color" value="#2563EB" title="Layer color" aria-label="Layer color" />
+          <button type="submit" class="btn btn-sm btn-primary">Create Layer</button>
+        </form>
+      ` : ''}
+    `;
+
+    ptLayerBar.querySelectorAll('[data-toggle-pt-layer]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        store.togglePointLayer(btn.getAttribute('data-toggle-pt-layer'));
+        render();
+      });
+    });
+
+    ptLayerBar.querySelector('#vw-pt-layers-all-on')?.addEventListener('click', () => {
+      store.setAllPointLayersVisibility(true);
+      render();
+    });
+
+    ptLayerBar.querySelector('#vw-pt-layers-all-off')?.addEventListener('click', () => {
+      store.setAllPointLayersVisibility(false);
+      render();
+    });
+
+    ptLayerBar.querySelector('#vw-split-layers-by-code')?.addEventListener('click', () => {
+      const res = store.separatePointsByCodeIntoLayers((p) => extractPointCodeKey(p.code, 'base'));
+      toast(`Separated points into ${res.layerCount} code-based layer${res.layerCount === 1 ? '' : 's'}`);
+      render();
+    });
+
+    ptLayerBar.querySelector('#vw-add-pt-layer-toggle')?.addEventListener('click', () => {
+      addingPointLayer = !addingPointLayer;
+      drawPointLayersBar();
+      if (addingPointLayer) {
+        ptLayerBar.querySelector('#vw-new-pt-layer-name')?.focus();
+      }
+    });
+
+    ptLayerBar.querySelector('#vw-add-pt-layer-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const nameEl = ptLayerBar.querySelector('#vw-new-pt-layer-name');
+      const colorEl = ptLayerBar.querySelector('#vw-new-pt-layer-color');
+      const created = store.addPointLayer(nameEl?.value || '', colorEl?.value || '');
+      if (created) {
+        addingPointLayer = false;
+        toast(`Created point layer "${created.name}"`);
+        render();
+      }
+    });
+  }
+
   function drawCodeBar() {
     const project = getProject();
-    const pts = project?.points || [];
+    const pts = getLayerVisiblePoints(project);
     if (pts.length === 0) {
       codeBar.classList.add('hidden');
       codeBar.innerHTML = '';
@@ -483,7 +577,7 @@ export function renderViewer(
           <div class="vw-connect-form">
             <input class="input input-sm" id="vw-conn-name" type="text" value="${escapeHtml(connectName)}" placeholder="${escapeHtml(isoList.length === 1 ? `${isoList[0]} Linework` : 'Linework name…')}" />
             <select class="input input-sm" id="vw-conn-layer" aria-label="Linework layer">
-              ${POINT_LAYERS.map((l) => `<option value="${escapeHtml(l)}" ${connectLayer === l ? 'selected' : ''}>${escapeHtml(l)}</option>`).join('')}
+              ${store.getAvailablePointLayerNames().map((l) => `<option value="${escapeHtml(l)}" ${connectLayer === l ? 'selected' : ''}>${escapeHtml(l)}</option>`).join('')}
             </select>
             <label class="toggle-chip">
               <input type="checkbox" id="vw-conn-closed" ${connectClosed ? 'checked' : ''} />
@@ -706,6 +800,7 @@ export function renderViewer(
       return;
     }
 
+    const availLayers = store.getAvailablePointLayerNames();
     inspector.innerHTML = `
       <div class="inspector-grid">
         <div><span class="ins-label">POINT #</span><strong>Pt ${escapeHtml(pt.number)}</strong></div>
@@ -713,9 +808,20 @@ export function renderViewer(
         <div><span class="ins-label">EASTING</span><strong class="mono">${formatNumber(pt.easting, 3)}</strong></div>
         <div><span class="ins-label">ELEVATION</span><strong class="mono">${formatNumber(pt.elevation || 0, 3)}</strong></div>
         <div><span class="ins-label">DESCRIPTION</span><strong>${escapeHtml(pt.code)}</strong></div>
-        <div><span class="ins-label">LAYER</span><span class="chip">${escapeHtml(pt.layer)}</span></div>
+        <div>
+          <span class="ins-label">LAYER</span>
+          <select class="input input-sm" id="vw-pt-layer-select" aria-label="Point layer">
+            ${availLayers.map((l) => `<option value="${escapeHtml(l)}" ${pt.layer === l ? 'selected' : ''}>${escapeHtml(l)}</option>`).join('')}
+          </select>
+        </div>
       </div>
     `;
+    inspector.querySelector('#vw-pt-layer-select')?.addEventListener('change', (e) => {
+      const nextLayer = e.target.value;
+      store.updatePoint(pt.number, { layer: nextLayer });
+      toast(`Moved Pt ${pt.number} to layer "${nextLayer}"`);
+      render();
+    });
   }
 
   function render() {
@@ -960,6 +1066,7 @@ export function renderViewer(
       });
 
       for (const p of pts) {
+        if (!isPointLayerVisible(project, p.layer)) continue;
         const codeKey = extractPointCodeKey(p.code, codeGroupMode);
         const isVisible = !hasIso || isolatedCodes.has(codeKey);
         if (!isVisible && !dimOtherCodes) continue;
@@ -975,7 +1082,7 @@ export function renderViewer(
           continue;
         }
 
-        const color = hasIso ? getCodeColor(codeKey) : (LAYER_COLORS[p.layer] || '#4E3BC9');
+        const color = hasIso ? getCodeColor(codeKey) : getPointLayerColor(p.layer, project?.pointLayers);
         const isSelected = Number(p.number) === Number(selectedPtNum);
         const isMeasured = measurePts.some((m) => m.label === `Pt ${p.number}`);
         const connSeq = connectMode ? connectOrderMap.get(Number(p.number)) : null;
@@ -1042,6 +1149,7 @@ export function renderViewer(
       }
     }
 
+    drawPointLayersBar();
     drawCodeBar();
     drawCadBar();
     drawInspector();
@@ -1332,16 +1440,23 @@ export function renderViewer(
     render();
   }, { passive: false });
 
-  // Toolbar controls
-  container.querySelector('#vw-zoom-in')?.addEventListener('click', () => {
+  // Floating right-hand corner zoom controls
+  const zoomCtrlEl = container.querySelector('.plot-zoom-controls');
+  zoomCtrlEl?.addEventListener('pointerdown', (e) => e.stopPropagation());
+  container.querySelector('#vw-zoom-in')?.addEventListener('click', (e) => {
+    e.stopPropagation();
     scale = Math.min(scale * 1.3, 60);
     render();
   });
-  container.querySelector('#vw-zoom-out')?.addEventListener('click', () => {
+  container.querySelector('#vw-zoom-out')?.addEventListener('click', (e) => {
+    e.stopPropagation();
     scale = Math.max(scale / 1.3, 0.05);
     render();
   });
-  container.querySelector('#vw-fit')?.addEventListener('click', fitToExtents);
+  container.querySelector('#vw-fit')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    fitToExtents();
+  });
 
   const measureBtn = container.querySelector('#vw-measure');
   const connectBtn = container.querySelector('#vw-connect');
