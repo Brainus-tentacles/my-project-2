@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 
 import {
   DEFAULT_FIREBASE_VAPID_KEY,
-  buildFirebaseStoragePath,
   createFirebaseClient,
   isFcmConfigReady,
   isFirebaseConfigValid,
@@ -300,10 +299,6 @@ test('firebase: config parser handles Console JS snippet, JSON, path builders & 
   assert.equal(bad.ok, false);
 
   assert.equal(normalizeWorkspaceId(' JSI Fleet / 2026! '), 'jsi-fleet-2026');
-  assert.equal(
-    buildFirebaseStoragePath('JSI Fleet', '/Backups/../Jobs/', 'site.dxf'),
-    'fieldops/jsi-fleet/Backups/Jobs/site.dxf'
-  );
 
   const norm = normalizeFirebaseConfig({ apiKey: 'k1', projectId: 'proj1' });
   assert.equal(norm.authDomain, 'proj1.firebaseapp.com');
@@ -351,13 +346,16 @@ test('store: Firebase config persists locally and never leaks into project expor
   assert.equal(envelopeStr.includes(SAMPLE_CONFIG.apiKey), false);
 });
 
-test('firebase: Auth (Email/Password, Google, Guest, Sign Out) and Storage (Upload, List, Download, Delete)', async () => {
+test('firebase: Auth (Email/Password, Google, Guest, Sign Out) works without Firebase Storage', async () => {
   const mock = createMockFirebaseSdk();
   const client = createFirebaseClient({ sdkLoader: async () => mock.sdk });
 
   const status = await client.connect(SAMPLE_CONFIG);
   assert.equal(status.connected, true);
-  assert.equal(status.storageReady, true);
+  assert.equal('storageReady' in status, false);
+  assert.equal(typeof client.listStorageFiles, 'undefined');
+  assert.equal(typeof client.uploadStorageFile, 'undefined');
+  assert.equal(typeof client.testStorageConnection, 'undefined');
 
   // Auth flows
   const created = await client.signUpWithEmail('alex@jsi.com', 'secret123', 'Alex Chief');
@@ -375,77 +373,6 @@ test('firebase: Auth (Email/Password, Google, Guest, Sign Out) and Storage (Uplo
 
   const anonUser = await client.signInAnonymously();
   assert.equal(anonUser.isAnonymous, true);
-
-  // Storage flows
-  const uploaded = await client.uploadStorageFile({
-    subfolder: 'Backups',
-    fileName: 'site-101.csv',
-    content: '100,5000,5000,412.5,BM\n',
-    contentType: 'text/csv'
-  });
-  assert.equal(uploaded.fullPath, 'fieldops/jsi-test-fleet/Backups/site-101.csv');
-  assert.ok(uploaded.downloadUrl.includes('site-101.csv'));
-
-  const rootList = await client.listStorageFiles('');
-  assert.equal(rootList.items.length, 1);
-  assert.equal(rootList.items[0].isFolder, true);
-  assert.equal(rootList.items[0].name, 'Backups');
-
-  const subList = await client.listStorageFiles('Backups');
-  assert.equal(subList.items.length, 1);
-  assert.equal(subList.items[0].name, 'site-101.csv');
-
-  const downloaded = await client.downloadStorageFile({ fullPath: uploaded.fullPath });
-  assert.equal(downloaded.content, '100,5000,5000,412.5,BM\n');
-
-  const storageCheck = await client.testStorageConnection();
-  assert.equal(storageCheck.ok, true);
-  assert.equal(storageCheck.bucket, SAMPLE_CONFIG.storageBucket);
-  assert.equal(storageCheck.fullPath, 'fieldops/jsi-test-fleet');
-  assert.equal(storageCheck.itemCount, 1);
-
-  await client.deleteStorageFile(uploaded.fullPath);
-  const afterDel = await client.listStorageFiles('Backups');
-  assert.equal(afterDel.items.length, 0);
-
-  // Actionable error on storage/unauthorized
-  const deniedSdk = {
-    ...mock.sdk,
-    storage: {
-      ...mock.sdk.storage,
-      listAll: async () => {
-        const e = new Error('User does not have permission');
-        e.code = 'storage/unauthorized';
-        throw e;
-      }
-    }
-  };
-  const deniedClient = createFirebaseClient({ sdkLoader: async () => deniedSdk });
-  await deniedClient.connect(SAMPLE_CONFIG);
-  const deniedCheck = await deniedClient.testStorageConnection();
-  assert.equal(deniedCheck.ok, false);
-  assert.match(deniedCheck.error, /storage\.rules/i);
-
-  // Unwraps customData.serverResponse on storage/unknown
-  const unknownSdk = {
-    ...mock.sdk,
-    storage: {
-      ...mock.sdk.storage,
-      listAll: async () => {
-        const e = new Error('An unknown error occurred, please check the error payload for server response.');
-        e.code = 'storage/unknown';
-        e.customData = {
-          serverResponse: JSON.stringify({ error: { code: 404, message: 'Not Found.' } })
-        };
-        throw e;
-      }
-    }
-  };
-  const unknownClient = createFirebaseClient({ sdkLoader: async () => unknownSdk });
-  await unknownClient.connect(SAMPLE_CONFIG);
-  const unknownCheck = await unknownClient.testStorageConnection();
-  assert.equal(unknownCheck.ok, false);
-  assert.match(unknownCheck.error, /HTTP 404: Not Found/i);
 
   await client.disconnect();
   assert.equal(client.getStatus().connected, false);
