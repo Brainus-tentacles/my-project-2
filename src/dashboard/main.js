@@ -264,7 +264,7 @@ function navigate(viewId, options = {}) {
 
   switch (viewId) {
     case 'overview':
-      renderOverview(wsBody, ctx);
+      currentCleanup = renderOverview(wsBody, ctx) || null;
       break;
     case 'field-notes':
       currentCleanup = renderFieldNotes(wsBody, ctx) || null;

@@ -768,12 +768,16 @@ export function createAutoSyncController({
 
   refreshStatus();
 
-  // Auto-connect Firebase shortly after startup so first paint stays snappy
+  // Auto-connect Firebase shortly after first paint in browsers so startup stays snappy
   if (checkFirebase() && store.getOneDriveConfig().autoSyncEnabled && isOnlineFn()) {
-    startupSyncTimer = setTimeout(() => {
-      startupSyncTimer = null;
-      if (!destroyed) syncNow({ reason: 'startup' }).catch(() => {});
-    }, 120);
+    if (typeof requestAnimationFrame === 'function') {
+      startupSyncTimer = setTimeout(() => {
+        startupSyncTimer = null;
+        if (!destroyed) syncNow({ reason: 'startup' }).catch(() => {});
+      }, 150);
+    } else {
+      syncNow({ reason: 'startup' }).catch(() => {});
+    }
   }
 
   return {

@@ -112,6 +112,7 @@ export function renderViewer(
   let lastHudText = '';
   let cachedCanvasRect = null;
   const polylineCache = new WeakMap();
+  let projectCache = null;
 
   function getCachedPolyline(ent) {
     let cached = polylineCache.get(ent);
@@ -122,18 +123,50 @@ export function renderViewer(
     return cached;
   }
 
-  function buildPointLayerMaps(project) {
-    const vis = new Map();
-    const colors = new Map();
-    const list = project?.pointLayers;
-    if (Array.isArray(list)) {
-      for (const l of list) {
-        if (!l || !l.name) continue;
-        vis.set(l.name, l.visible !== false);
-        if (l.color) colors.set(l.name, l.color);
-      }
+  function getProjectCache(project) {
+    if (!project) return null;
+    const pts = project.points || [];
+    const ptLayers = project.pointLayers || [];
+    const cadLayers = project.cadLayers || [];
+    if (
+      projectCache &&
+      projectCache.project === project &&
+      projectCache.updatedAt === (project.updatedAt || 0) &&
+      projectCache.ptsRef === pts &&
+      projectCache.ptLayersRef === ptLayers &&
+      projectCache.cadLayersRef === cadLayers
+    ) {
+      return projectCache;
     }
-    return { vis, colors };
+    const byNum = new Map();
+    for (let i = 0; i < pts.length; i++) {
+      byNum.set(Number(pts[i].number), pts[i]);
+    }
+    const ptLayerVisMap = new Map();
+    const ptLayerColorMap = new Map();
+    for (let i = 0; i < ptLayers.length; i++) {
+      const l = ptLayers[i];
+      if (!l || !l.name) continue;
+      ptLayerVisMap.set(l.name, l.visible !== false);
+      if (l.color) ptLayerColorMap.set(l.name, l.color);
+    }
+    const visibleLayers = new Set();
+    for (let i = 0; i < cadLayers.length; i++) {
+      if (cadLayers[i].visible !== false) visibleLayers.add(cadLayers[i].name);
+    }
+    projectCache = {
+      project,
+      updatedAt: project.updatedAt || 0,
+      ptsRef: pts,
+      ptLayersRef: ptLayers,
+      cadLayersRef: cadLayers,
+      byNum,
+      ptLayerVisMap,
+      ptLayerColorMap,
+      visibleLayers,
+      hasCadLayers: cadLayers.length > 0
+    };
+    return projectCache;
   }
 
   function getFastLayerColor(layerName, colorMap) {
@@ -867,14 +900,13 @@ export function renderViewer(
     const project = getProject();
     const pts = project?.points || [];
     const lws = project?.linework || [];
+    const cache = getProjectCache(project);
     const cadEnts = project?.cadEntities || [];
-    const visibleLayers = getVisibleLayerSet(project);
-    const hasCadLayers = Boolean(project?.cadLayers?.length);
-    const { vis: ptLayerVisMap, colors: ptLayerColorMap } = buildPointLayerMaps(project);
-    const byNum = new Map();
-    for (let i = 0; i < pts.length; i++) {
-      byNum.set(Number(pts[i].number), pts[i]);
-    }
+    const visibleLayers = cache ? cache.visibleLayers : new Set();
+    const hasCadLayers = cache ? cache.hasCadLayers : false;
+    const ptLayerVisMap = cache ? cache.ptLayerVisMap : new Map();
+    const ptLayerColorMap = cache ? cache.ptLayerColorMap : new Map();
+    const byNum = cache ? cache.byNum : new Map();
 
     const cw = canvasWidth;
     const ch = canvasHeight;
@@ -1289,6 +1321,15 @@ export function renderViewer(
     });
   }
 
+  function renderCanvasAndInspector() {
+    if (canvasRafId !== null) {
+      cancelAnimationFrame(canvasRafId);
+      canvasRafId = null;
+    }
+    drawCanvas();
+    drawInspector();
+  }
+
   function render() {
     if (canvasRafId !== null) {
       cancelAnimationFrame(canvasRafId);
@@ -1326,12 +1367,25 @@ export function renderViewer(
 
   function findNearestPoint(sx, sy, maxRadius = 22) {
     const project = getProject();
-    const candidates = getActivePoints(project);
+    const cache = getProjectCache(project);
+    if (!cache) return null;
+    const pts = cache.ptsRef;
+    const visMap = cache.ptLayerVisMap;
+    const hasIso = isolatedCodes.size > 0;
     let best = null;
     let bestDist = maxRadius;
-    for (const p of candidates) {
-      const sp = worldToScreen(p.easting, p.northing);
-      const d = Math.hypot(sp.x - sx, sp.y - sy);
+    const halfW = canvasWidth / 2;
+    const halfH = canvasHeight / 2;
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i];
+      if (!isFastLayerVisible(p.layer, visMap)) continue;
+      if (hasIso && !isolatedCodes.has(extractPointCodeKey(p.code, codeGroupMode))) continue;
+      const px = halfW + (p.easting - centerE) * scale;
+      const py = halfH - (p.northing - centerN) * scale;
+      const dx = px - sx;
+      const dy = py - sy;
+      if (Math.abs(dx) > bestDist || Math.abs(dy) > bestDist) continue;
+      const d = Math.hypot(dx, dy);
       if (d <= bestDist) {
         bestDist = d;
         best = p;
@@ -1578,7 +1632,7 @@ export function renderViewer(
           selectedEntityId = null;
         }
       }
-      render();
+      renderCanvasAndInspector();
     }
   });
 

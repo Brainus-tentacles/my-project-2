@@ -1,151 +1,347 @@
 import { escapeHtml, formatRelativeTime, computePolygonArea, computePolylineLength, formatNumber } from '../geo.js';
 import { computeEntityBounds, expandPolylineVertices } from '../cadFormats.js';
-import { POINT_LAYER_COLORS, getPointLayerColor, isPointLayerVisible } from '../store.js';
+import { POINT_LAYER_COLORS, getPointLayerColor } from '../store.js';
 
 const MINI_W = 480;
 const MINI_H = 230;
 
-function renderMiniPlotSvg(project) {
-  const allPoints = project?.points || [];
-  const layerVisMap = new Map();
-  const layerColorMap = new Map();
-  for (const l of project?.pointLayers || []) {
-    if (!l || !l.name) continue;
-    layerVisMap.set(l.name, l.visible !== false);
-    if (l.color) layerColorMap.set(l.name, l.color);
-  }
-  const getColor = (name) => {
-    const clean = String(name || 'Topo').trim() || 'Topo';
-    return layerColorMap.get(clean) || getPointLayerColor(clean);
-  };
-  const points = layerVisMap.size === 0
-    ? allPoints
-    : allPoints.filter((p) => {
-        const clean = String(p.layer || 'Topo').trim() || 'Topo';
-        return layerVisMap.has(clean) ? layerVisMap.get(clean) : true;
-      });
-  const linework = project?.linework || [];
-  const cadEntities = project?.cadEntities || [];
-  const visibleLayers = new Set((project?.cadLayers || []).filter((l) => l.visible !== false).map((l) => l.name));
-  const visCad = cadEntities.filter((e) => !project?.cadLayers?.length || visibleLayers.has(e.layer));
-  if (allPoints.length === 0 && visCad.length === 0) {
-    return `<div class="mini-plot-empty">No survey points or CAD geometry yet. Open <strong>Linework/Points</strong> or <strong>Import/Export</strong> to add data.</div>`;
-  }
-  if (points.length === 0 && visCad.length === 0 && linework.length === 0) {
-    return `<div class="mini-plot-empty">All point layers are currently turned off. Click a layer chip below to turn it back on.</div>`;
+function createMiniPlotRenderer(hostEl, getProject) {
+  const polylineCache = new WeakMap();
+  let canvas = null;
+  let ctx = null;
+  let dpr = 1;
+  let cssW = MINI_W;
+  let cssH = MINI_H;
+  let zoom = 1;
+  let panX = 0;
+  let panY = 0;
+  let rafId = null;
+
+  function getCachedPoly(ent) {
+    let cached = polylineCache.get(ent);
+    if (!cached) {
+      cached = expandPolylineVertices(ent.vertices || [], ent.closed, 8);
+      polylineCache.set(ent, cached);
+    }
+    return cached;
   }
 
-  const byNum = new Map();
-  for (let i = 0; i < allPoints.length; i++) {
-    byNum.set(Number(allPoints[i].number), allPoints[i]);
-  }
-  const boundsPts = points.length > 0 ? points : allPoints;
-  let minE = Infinity, maxE = -Infinity, minN = Infinity, maxN = -Infinity;
-  for (let i = 0; i < boundsPts.length; i++) {
-    const p = boundsPts[i];
-    const e = Number(p.easting);
-    const n = Number(p.northing);
-    if (e < minE) minE = e;
-    if (e > maxE) maxE = e;
-    if (n < minN) minN = n;
-    if (n > maxN) maxN = n;
-  }
-  const cadBounds = computeEntityBounds(visCad);
-  if (cadBounds) {
-    minE = Math.min(minE, cadBounds.minE);
-    maxE = Math.max(maxE, cadBounds.maxE);
-    minN = Math.min(minN, cadBounds.minN);
-    maxN = Math.max(maxN, cadBounds.maxN);
-  }
-
-  const w = MINI_W;
-  const h = MINI_H;
-  const pad = 28;
-  const spanE = Math.max(maxE - minE, 1);
-  const spanN = Math.max(maxN - minN, 1);
-  const scale = Math.min((w - pad * 2) / spanE, (h - pad * 2) / spanN);
-  const offsetX = (w - spanE * scale) / 2;
-  const offsetY = (h - spanN * scale) / 2;
-
-  const toX = (e) => offsetX + (e - minE) * scale;
-  const toY = (n) => h - offsetY - (n - minN) * scale;
-
-  const gridLines = [];
-  for (let i = 1; i <= 5; i++) {
-    const gx = (w / 6) * i;
-    gridLines.push(`<line x1="${gx.toFixed(1)}" y1="0" x2="${gx.toFixed(1)}" y2="${h}" stroke="#E6E4F2" stroke-width="1" />`);
-  }
-  for (let i = 1; i <= 3; i++) {
-    const gy = (h / 4) * i;
-    gridLines.push(`<line x1="0" y1="${gy.toFixed(1)}" x2="${w}" y2="${gy.toFixed(1)}" stroke="#E6E4F2" stroke-width="1" />`);
+  function ensureCanvas() {
+    if (!canvas) {
+      canvas = document.createElement('canvas');
+      canvas.className = 'mini-plot-svg';
+      canvas.style.display = 'block';
+      canvas.style.width = '100%';
+      canvas.style.height = 'auto';
+      canvas.setAttribute('role', 'img');
+      hostEl.innerHTML = '';
+      hostEl.appendChild(canvas);
+      ctx = canvas.getContext('2d');
+    }
+    const rect = hostEl.getBoundingClientRect();
+    const nextW = Math.max(240, Math.round(rect.width || MINI_W));
+    const nextH = Math.round(nextW * (MINI_H / MINI_W));
+    const nextDpr = Math.min(window.devicePixelRatio || 1, 2);
+    if (nextW !== cssW || nextH !== cssH || nextDpr !== dpr || canvas.width !== Math.round(nextW * nextDpr)) {
+      cssW = nextW;
+      cssH = nextH;
+      dpr = nextDpr;
+      canvas.width = Math.round(cssW * dpr);
+      canvas.height = Math.round(cssH * dpr);
+      canvas.style.height = `${cssH}px`;
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
 
-  const lwSvg = linework
-    .map((lw) => {
-      const resolved = (lw.pointNumbers || []).map((n) => byNum.get(Number(n))).filter(Boolean);
-      if (resolved.length < 2) return '';
+  function drawNow() {
+    const project = getProject();
+    const allPoints = project?.points || [];
+    const layerVisMap = new Map();
+    const layerColorMap = new Map();
+    for (const l of project?.pointLayers || []) {
+      if (!l || !l.name) continue;
+      layerVisMap.set(l.name, l.visible !== false);
+      if (l.color) layerColorMap.set(l.name, l.color);
+    }
+    const getColor = (name) => {
+      const clean = String(name || 'Topo').trim() || 'Topo';
+      return layerColorMap.get(clean) || getPointLayerColor(clean);
+    };
+    const isVisibleLayer = (name) => {
+      if (layerVisMap.size === 0) return true;
+      const clean = String(name || 'Topo').trim() || 'Topo';
+      return layerVisMap.has(clean) ? layerVisMap.get(clean) : true;
+    };
+
+    const cadEntities = project?.cadEntities || [];
+    const hasCadLayers = Boolean(project?.cadLayers?.length);
+    const visibleCadLayers = new Set((project?.cadLayers || []).filter((l) => l.visible !== false).map((l) => l.name));
+    const hasVisCad = cadEntities.some((e) => !hasCadLayers || visibleCadLayers.has(e.layer));
+    const linework = project?.linework || [];
+
+    if (allPoints.length === 0 && !hasVisCad) {
+      canvas = null;
+      ctx = null;
+      hostEl.innerHTML = `<div class="mini-plot-empty">No survey points or CAD geometry yet. Open <strong>Linework/Points</strong> or <strong>Import/Export</strong> to add data.</div>`;
+      return;
+    }
+
+    let minE = Infinity, maxE = -Infinity, minN = Infinity, maxN = -Infinity;
+    let visPointCount = 0;
+    const byNum = new Map();
+    for (let i = 0; i < allPoints.length; i++) {
+      const p = allPoints[i];
+      byNum.set(Number(p.number), p);
+      if (isVisibleLayer(p.layer)) {
+        visPointCount++;
+        const e = Number(p.easting);
+        const n = Number(p.northing);
+        if (e < minE) minE = e;
+        if (e > maxE) maxE = e;
+        if (n < minN) minN = n;
+        if (n > maxN) maxN = n;
+      }
+    }
+
+    if (visPointCount === 0 && !hasVisCad && linework.length === 0) {
+      canvas = null;
+      ctx = null;
+      hostEl.innerHTML = `<div class="mini-plot-empty">All point layers are currently turned off. Click a layer chip below to turn it back on.</div>`;
+      return;
+    }
+
+    if (!Number.isFinite(minE) && allPoints.length > 0) {
+      for (let i = 0; i < allPoints.length; i++) {
+        const p = allPoints[i];
+        const e = Number(p.easting);
+        const n = Number(p.northing);
+        if (e < minE) minE = e;
+        if (e > maxE) maxE = e;
+        if (n < minN) minN = n;
+        if (n > maxN) maxN = n;
+      }
+    }
+
+    if (hasVisCad) {
+      const visCad = hasCadLayers ? cadEntities.filter((e) => visibleCadLayers.has(e.layer)) : cadEntities;
+      const cadBounds = computeEntityBounds(visCad);
+      if (cadBounds) {
+        minE = Math.min(minE, cadBounds.minE);
+        maxE = Math.max(maxE, cadBounds.maxE);
+        minN = Math.min(minN, cadBounds.minN);
+        maxN = Math.max(maxN, cadBounds.maxN);
+      }
+    }
+
+    if (!Number.isFinite(minE)) {
+      minE = 0; maxE = 1; minN = 0; maxN = 1;
+    }
+
+    ensureCanvas();
+    canvas.setAttribute('aria-label', `Survey plot preview for ${project?.name || 'project'}`);
+
+    const w = cssW;
+    const h = cssH;
+    const pad = 26 * (w / MINI_W);
+    const spanE = Math.max(maxE - minE, 1);
+    const spanN = Math.max(maxN - minN, 1);
+    const baseScale = Math.min((w - pad * 2) / spanE, (h - pad * 2) / spanN);
+    const scale = baseScale * zoom;
+    const midE = (minE + maxE) / 2;
+    const midN = (minN + maxN) / 2;
+
+    const maxPanX = Math.max(0, (w * zoom - w) / 2 + w * 0.25);
+    const maxPanY = Math.max(0, (h * zoom - h) / 2 + h * 0.25);
+    panX = Math.max(-maxPanX, Math.min(maxPanX, panX));
+    panY = Math.max(-maxPanY, Math.min(maxPanY, panY));
+
+    const toX = (e) => w / 2 + (e - midE) * scale - panX;
+    const toY = (n) => h / 2 - (n - midN) * scale - panY;
+
+    // Background + single-path grid
+    ctx.fillStyle = '#FAF9FE';
+    ctx.fillRect(0, 0, w, h);
+
+    ctx.strokeStyle = '#E6E4F2';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let i = 1; i <= 5; i++) {
+      const gx = (w / 6) * i;
+      ctx.moveTo(gx, 0);
+      ctx.lineTo(gx, h);
+    }
+    for (let i = 1; i <= 3; i++) {
+      const gy = (h / 4) * i;
+      ctx.moveTo(0, gy);
+      ctx.lineTo(w, gy);
+    }
+    ctx.stroke();
+
+    const margin = 20;
+    const inBounds = (x1, y1, x2, y2) =>
+      Math.max(x1, x2) >= -margin && Math.min(x1, x2) <= w + margin &&
+      Math.max(y1, y2) >= -margin && Math.min(y1, y2) <= h + margin;
+
+    // CAD entities
+    if (hasVisCad) {
+      for (let i = 0; i < cadEntities.length; i++) {
+        const e = cadEntities[i];
+        if (hasCadLayers && !visibleCadLayers.has(e.layer)) continue;
+        const color = e.color || '#4E3BC9';
+        if (e.type === 'LINE') {
+          const x1 = toX(e.x1), y1 = toY(e.y1), x2 = toX(e.x2), y2 = toY(e.y2);
+          if (!inBounds(x1, y1, x2, y2)) continue;
+          ctx.strokeStyle = color;
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(x2, y2);
+          ctx.stroke();
+        } else if (e.type === 'POLYLINE') {
+          const exp = getCachedPoly(e);
+          if (exp.length < 2) continue;
+          let bx1 = Infinity, by1 = Infinity, bx2 = -Infinity, by2 = -Infinity;
+          ctx.beginPath();
+          for (let j = 0; j < exp.length; j++) {
+            const x = toX(exp[j].x), y = toY(exp[j].y);
+            if (x < bx1) bx1 = x;
+            if (x > bx2) bx2 = x;
+            if (y < by1) by1 = y;
+            if (y > by2) by2 = y;
+            if (j === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          }
+          if (!inBounds(bx1, by1, bx2, by2)) continue;
+          if (e.closed) {
+            ctx.closePath();
+            ctx.fillStyle = `${color}14`;
+            ctx.fill();
+          }
+          ctx.strokeStyle = color;
+          ctx.lineWidth = 1.4;
+          ctx.stroke();
+        } else if (e.type === 'CIRCLE') {
+          const cx = toX(e.cx), cy = toY(e.cy);
+          const r = Math.max(1.5, Math.abs(e.radius || 0) * scale);
+          if (!inBounds(cx - r, cy - r, cx + r, cy + r)) continue;
+          ctx.strokeStyle = color;
+          ctx.lineWidth = 1.3;
+          ctx.beginPath();
+          ctx.arc(cx, cy, r, 0, Math.PI * 2);
+          ctx.stroke();
+        } else if (e.type === '3DFACE' && (e.vertices || []).length >= 3) {
+          const verts = e.vertices;
+          ctx.beginPath();
+          for (let j = 0; j < verts.length; j++) {
+            const x = toX(verts[j].x), y = toY(verts[j].y);
+            if (j === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          }
+          ctx.closePath();
+          ctx.fillStyle = `${color}22`;
+          ctx.fill();
+          ctx.strokeStyle = `${color}88`;
+          ctx.lineWidth = 0.9;
+          ctx.stroke();
+        }
+      }
+    }
+
+    // Linework
+    for (let i = 0; i < linework.length; i++) {
+      const lw = linework[i];
+      const nums = lw.pointNumbers || [];
+      if (nums.length < 2) continue;
+      let count = 0;
+      ctx.beginPath();
+      for (let j = 0; j < nums.length; j++) {
+        const p = byNum.get(Number(nums[j]));
+        if (!p) continue;
+        const x = toX(p.easting), y = toY(p.northing);
+        if (count === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+        count++;
+      }
+      if (count < 2) continue;
       const color = getColor(lw.layer);
-      const ptsAttr = resolved.map((p) => `${toX(p.easting).toFixed(1)},${toY(p.northing).toFixed(1)}`).join(' ');
-      const dash = lw.layer === 'Utility' ? ' stroke-dasharray="6 4"' : '';
-      if (lw.closed && resolved.length >= 3) {
-        return `<polygon points="${ptsAttr}" fill="${color}1A" stroke="${color}" stroke-width="2.2"${dash} />`;
+      if (lw.closed && count >= 3) {
+        ctx.closePath();
+        ctx.fillStyle = `${color}1A`;
+        ctx.fill();
       }
-      return `<polyline points="${ptsAttr}" fill="none" stroke="${color}" stroke-width="2.2"${dash} />`;
-    })
-    .join('');
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2.1;
+      if (lw.layer === 'Utility') ctx.setLineDash([6, 4]);
+      else ctx.setLineDash([]);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
 
-  const showLabels = points.length <= 120;
-  const ptParts = new Array(points.length);
-  for (let i = 0; i < points.length; i++) {
-    const p = points[i];
-    const x = toX(p.easting);
-    const y = toY(p.northing);
-    const color = getColor(p.layer);
-    const shape =
-      p.layer === 'Control'
-        ? `<polygon points="${x.toFixed(1)},${(y - 5.5).toFixed(1)} ${(x - 5).toFixed(1)},${(y + 4).toFixed(1)} ${(x + 5).toFixed(1)},${(y + 4).toFixed(1)}" fill="${color}" stroke="#181615" stroke-width="1.2" />`
-        : p.layer === 'Boundary'
-          ? `<rect x="${(x - 3.6).toFixed(1)}" y="${(y - 3.6).toFixed(1)}" width="7.2" height="7.2" fill="${color}" stroke="#181615" stroke-width="1.1" />`
-          : `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3.6" fill="${color}" stroke="#181615" stroke-width="1.1" />`;
-    ptParts[i] = showLabels
-      ? `${shape}<text x="${(x + 6).toFixed(1)}" y="${(y - 5).toFixed(1)}" font-size="9.5" font-weight="700" fill="#1E1B2E">${escapeHtml(p.number)}</text>`
-      : shape;
+    // Points
+    const showLabels = visPointCount <= 120;
+    ctx.strokeStyle = '#181615';
+    ctx.lineWidth = 1.1;
+    if (showLabels) {
+      ctx.font = '700 9.5px system-ui, -apple-system, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'alphabetic';
+    }
+
+    for (let i = 0; i < allPoints.length; i++) {
+      const p = allPoints[i];
+      if (!isVisibleLayer(p.layer)) continue;
+      const x = toX(p.easting), y = toY(p.northing);
+      if (x < -12 || x > w + 12 || y < -12 || y > h + 12) continue;
+      const color = getColor(p.layer);
+      ctx.fillStyle = color;
+      if (p.layer === 'Control') {
+        ctx.beginPath();
+        ctx.moveTo(x, y - 5.2);
+        ctx.lineTo(x - 4.8, y + 3.8);
+        ctx.lineTo(x + 4.8, y + 3.8);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      } else if (p.layer === 'Boundary') {
+        ctx.fillRect(x - 3.5, y - 3.5, 7, 7);
+        ctx.strokeRect(x - 3.5, y - 3.5, 7, 7);
+      } else {
+        ctx.beginPath();
+        ctx.arc(x, y, 3.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+      if (showLabels) {
+        ctx.fillStyle = '#1E1B2E';
+        ctx.fillText(String(p.number), x + 5.5, y - 4.5);
+      }
+    }
   }
-  const ptSvg = ptParts.join('');
 
-  const cadSvg = visCad
-    .map((e) => {
-      const color = e.color || '#4E3BC9';
-      if (e.type === 'LINE') {
-        return `<line x1="${toX(e.x1).toFixed(1)}" y1="${toY(e.y1).toFixed(1)}" x2="${toX(e.x2).toFixed(1)}" y2="${toY(e.y2).toFixed(1)}" stroke="${color}" stroke-width="1.5" />`;
-      }
-      if (e.type === 'POLYLINE') {
-        const exp = expandPolylineVertices(e.vertices || [], e.closed, 8);
-        const attr = exp.map((v) => `${toX(v.x).toFixed(1)},${toY(v.y).toFixed(1)}`).join(' ');
-        return e.closed
-          ? `<polygon points="${attr}" fill="${color}14" stroke="${color}" stroke-width="1.5" />`
-          : `<polyline points="${attr}" fill="none" stroke="${color}" stroke-width="1.5" />`;
-      }
-      if (e.type === 'CIRCLE') {
-        return `<circle cx="${toX(e.cx).toFixed(1)}" cy="${toY(e.cy).toFixed(1)}" r="${Math.max(1.5, Math.abs(e.radius || 0) * scale).toFixed(1)}" fill="none" stroke="${color}" stroke-width="1.4" />`;
-      }
-      if (e.type === '3DFACE' && (e.vertices || []).length >= 3) {
-        const attr = e.vertices.map((v) => `${toX(v.x).toFixed(1)},${toY(v.y).toFixed(1)}`).join(' ');
-        return `<polygon points="${attr}" fill="${color}22" stroke="${color}88" stroke-width="0.9" />`;
-      }
-      return '';
-    })
-    .join('');
+  function schedule() {
+    if (rafId !== null) return;
+    rafId = requestAnimationFrame(() => {
+      rafId = null;
+      drawNow();
+    });
+  }
 
-  return `
-    <svg viewBox="0 0 ${w} ${h}" class="mini-plot-svg" role="img" aria-label="Survey plot preview for ${escapeHtml(project.name)}">
-      <rect width="${w}" height="${h}" fill="#FAF9FE" />
-      ${gridLines.join('')}
-      ${cadSvg}
-      ${lwSvg}
-      ${ptSvg}
-    </svg>
-  `;
+  return {
+    drawNow,
+    schedule,
+    getView: () => ({ zoom, panX, panY, cssW, cssH }),
+    setView: (next) => {
+      if (next.zoom !== undefined) zoom = next.zoom;
+      if (next.panX !== undefined) panX = next.panX;
+      if (next.panY !== undefined) panY = next.panY;
+    },
+    destroy: () => {
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+    }
+  };
 }
 
 export function renderOverview(container, { store, navigate, openViewer }) {
@@ -172,7 +368,14 @@ export function renderOverview(container, { store, navigate, openViewer }) {
     return;
   }
 
-  const byNum = new Map((project.points || []).map((p) => [Number(p.number), p]));
+  const pts = project.points || [];
+  let controlCount = 0;
+  const byNum = new Map();
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i];
+    byNum.set(Number(p.number), p);
+    if (p.layer === 'Control') controlCount++;
+  }
   const closedBoundary = (project.linework || []).find((lw) => lw.closed);
   const boundaryPts = closedBoundary
     ? closedBoundary.pointNumbers.map((n) => byNum.get(Number(n))).filter(Boolean)
@@ -222,7 +425,7 @@ export function renderOverview(container, { store, navigate, openViewer }) {
       <button class="kpi-card" data-nav="linework-points" type="button">
         <span class="kpi-label">SURVEY POINTS</span>
         <span class="kpi-value">${project.points.length}</span>
-        <span class="kpi-sub">${project.points.filter((p) => p.layer === 'Control').length} control / BM</span>
+        <span class="kpi-sub">${controlCount} control / BM</span>
       </button>
       <button class="kpi-card" data-nav="linework-points" data-sub="linework" type="button">
         <span class="kpi-label">LINEWORK</span>
@@ -246,7 +449,7 @@ export function renderOverview(container, { store, navigate, openViewer }) {
           <button class="btn btn-primary" data-nav="viewer" type="button">Open Viewer &raquo;</button>
         </div>
         <div class="mini-plot-wrap" data-action="open-viewer" role="button" tabindex="0" title="Click to open interactive Viewer (or use corner controls to zoom preview)">
-          <div id="ov-mini-plot-host">${renderMiniPlotSvg(project)}</div>
+          <div id="ov-mini-plot-host"></div>
           ${hasPlotGeometry ? `
             <div class="plot-zoom-controls is-compact" id="ov-zoom-controls" aria-label="Site plot preview zoom controls">
               <button type="button" class="plot-zoom-btn" id="ov-zoom-in" title="Zoom in" aria-label="Zoom in">＋</button>
@@ -333,111 +536,90 @@ export function renderOverview(container, { store, navigate, openViewer }) {
   });
 
   const plotWrap = container.querySelector('[data-action="open-viewer"]');
-  if (plotWrap) {
-    let ovZoom = 1;
-    let ovPanX = 0;
-    let ovPanY = 0;
+  const plotHost = container.querySelector('#ov-mini-plot-host');
+  let miniRenderer = null;
+  let ro = null;
+
+  if (plotWrap && plotHost) {
+    miniRenderer = createMiniPlotRenderer(plotHost, () => store.getActiveProject());
+    miniRenderer.drawNow();
+
     let dragging = false;
     let dragStartX = 0;
     let dragStartY = 0;
     let startPanX = 0;
     let startPanY = 0;
     let movedDist = 0;
-    let vbRafId = null;
-    let cachedWrapRect = null;
-
-    const applySvgViewBox = () => {
-      if (vbRafId !== null) return;
-      vbRafId = requestAnimationFrame(() => {
-        vbRafId = null;
-        const svg = plotWrap.querySelector('svg.mini-plot-svg');
-        if (!svg) return;
-        const vbW = MINI_W / ovZoom;
-        const vbH = MINI_H / ovZoom;
-        const maxPanX = Math.max(0, (MINI_W - vbW) / 2 + MINI_W * 0.25);
-        const maxPanY = Math.max(0, (MINI_H - vbH) / 2 + MINI_H * 0.25);
-        ovPanX = Math.max(-maxPanX, Math.min(maxPanX, ovPanX));
-        ovPanY = Math.max(-maxPanY, Math.min(maxPanY, ovPanY));
-        const vbX = (MINI_W - vbW) / 2 + ovPanX;
-        const vbY = (MINI_H - vbH) / 2 + ovPanY;
-        svg.setAttribute('viewBox', `${vbX.toFixed(2)} ${vbY.toFixed(2)} ${vbW.toFixed(2)} ${vbH.toFixed(2)}`);
-        plotWrap.style.cursor = ovZoom > 1.02 ? (dragging ? 'grabbing' : 'grab') : 'pointer';
-      });
-    };
 
     const zoomCtrl = plotWrap.querySelector('#ov-zoom-controls');
     zoomCtrl?.addEventListener('pointerdown', (e) => e.stopPropagation());
     zoomCtrl?.addEventListener('click', (e) => e.stopPropagation());
 
+    const updateCursor = () => {
+      const { zoom } = miniRenderer.getView();
+      plotWrap.style.cursor = zoom > 1.02 ? (dragging ? 'grabbing' : 'grab') : 'pointer';
+    };
+
     plotWrap.querySelector('#ov-zoom-in')?.addEventListener('click', (e) => {
       e.stopPropagation();
-      ovZoom = Math.min(ovZoom * 1.35, 14);
-      applySvgViewBox();
+      const { zoom } = miniRenderer.getView();
+      miniRenderer.setView({ zoom: Math.min(zoom * 1.35, 14) });
+      updateCursor();
+      miniRenderer.schedule();
     });
     plotWrap.querySelector('#ov-zoom-out')?.addEventListener('click', (e) => {
       e.stopPropagation();
-      ovZoom = Math.max(ovZoom / 1.35, 0.5);
-      if (ovZoom <= 1.02) {
-        ovPanX = 0;
-        ovPanY = 0;
-      }
-      applySvgViewBox();
+      const nextZoom = Math.max(miniRenderer.getView().zoom / 1.35, 0.5);
+      miniRenderer.setView(nextZoom <= 1.02 ? { zoom: nextZoom, panX: 0, panY: 0 } : { zoom: nextZoom });
+      updateCursor();
+      miniRenderer.schedule();
     });
     plotWrap.querySelector('#ov-zoom-fit')?.addEventListener('click', (e) => {
       e.stopPropagation();
-      ovZoom = 1;
-      ovPanX = 0;
-      ovPanY = 0;
-      applySvgViewBox();
+      miniRenderer.setView({ zoom: 1, panX: 0, panY: 0 });
+      updateCursor();
+      miniRenderer.schedule();
     });
 
     plotWrap.addEventListener('wheel', (e) => {
-      const svg = plotWrap.querySelector('svg.mini-plot-svg');
-      if (!svg) return;
       e.preventDefault();
       const factor = e.deltaY < 0 ? 1.2 : 1 / 1.2;
-      ovZoom = Math.min(Math.max(ovZoom * factor, 0.5), 14);
-      if (ovZoom <= 1.02) {
-        ovPanX = 0;
-        ovPanY = 0;
-      }
-      applySvgViewBox();
+      const nextZoom = Math.min(Math.max(miniRenderer.getView().zoom * factor, 0.5), 14);
+      miniRenderer.setView(nextZoom <= 1.02 ? { zoom: nextZoom, panX: 0, panY: 0 } : { zoom: nextZoom });
+      updateCursor();
+      miniRenderer.schedule();
     }, { passive: false });
 
     plotWrap.addEventListener('pointerdown', (e) => {
       if (e.target.closest('#ov-zoom-controls')) return;
-      if (ovZoom <= 1.02) {
+      const v = miniRenderer.getView();
+      if (v.zoom <= 1.02) {
         movedDist = 0;
         return;
       }
       dragging = true;
-      cachedWrapRect = plotWrap.getBoundingClientRect();
       dragStartX = e.clientX;
       dragStartY = e.clientY;
-      startPanX = ovPanX;
-      startPanY = ovPanY;
+      startPanX = v.panX;
+      startPanY = v.panY;
       movedDist = 0;
       plotWrap.setPointerCapture?.(e.pointerId);
-      applySvgViewBox();
+      updateCursor();
     });
 
     plotWrap.addEventListener('pointermove', (e) => {
       if (!dragging) return;
-      const rect = cachedWrapRect || plotWrap.getBoundingClientRect();
       const dx = e.clientX - dragStartX;
       const dy = e.clientY - dragStartY;
       movedDist = Math.max(movedDist, Math.hypot(dx, dy));
-      const scaleX = (MINI_W / ovZoom) / Math.max(rect.width, 1);
-      const scaleY = (MINI_H / ovZoom) / Math.max(rect.height, 1);
-      ovPanX = startPanX - dx * scaleX;
-      ovPanY = startPanY - dy * scaleY;
-      applySvgViewBox();
+      miniRenderer.setView({ panX: startPanX - dx, panY: startPanY - dy });
+      miniRenderer.schedule();
     });
 
     plotWrap.addEventListener('pointerup', () => {
       if (dragging) {
         dragging = false;
-        applySvgViewBox();
+        updateCursor();
       }
     });
 
@@ -455,13 +637,21 @@ export function renderOverview(container, { store, navigate, openViewer }) {
         openViewer(null);
       }
     });
+
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(() => miniRenderer.schedule());
+      ro.observe(plotHost);
+    }
   }
 
   container.querySelectorAll('[data-ov-toggle-layer]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const layerName = btn.getAttribute('data-ov-toggle-layer');
-      store.togglePointLayer(layerName);
-      renderOverview(container, { store, navigate, openViewer });
+      const visible = store.togglePointLayer(layerName);
+      btn.classList.toggle('is-on', visible);
+      btn.classList.toggle('is-off', !visible);
+      btn.title = `Toggle ${layerName} points ${visible ? 'off' : 'on'}`;
+      miniRenderer?.drawNow();
     });
   });
 
@@ -471,4 +661,9 @@ export function renderOverview(container, { store, navigate, openViewer }) {
       openViewer(Number(btn.getAttribute('data-view-pt')));
     });
   });
+
+  return () => {
+    ro?.disconnect();
+    miniRenderer?.destroy();
+  };
 }
