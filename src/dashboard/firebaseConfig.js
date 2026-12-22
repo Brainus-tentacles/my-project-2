@@ -21,7 +21,7 @@ export const DEFAULT_FIREBASE_VAPID_KEY =
   'BDgHdis5Ix2hZc95eg15JiY2uxzx0yh5xBv_b5B3kavEEoBRiymJfGw6_PdOHjNJWthQ3gdrxBfnRO8a4ztqCWs';
 
 export const DEFAULT_FIREBASE_CONFIG = {
-  apiKey: '',
+  apiKey: 'AIzaSyA02G5yiEoKzNqS0_0qwsrA8gJ1owkJzCk',
   authDomain: 'jchat-chat.firebaseapp.com',
   projectId: 'jchat-chat',
   storageBucket: 'jchat-chat.firebasestorage.app',
