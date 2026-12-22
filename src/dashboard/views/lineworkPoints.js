@@ -76,6 +76,11 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
   // Preview window zoom/pan camera states
   const cbPreviewCam = { zoom: 1, panE: 0, panN: 0 };
   const smPreviewCam = { zoom: 1, panE: 0, panN: 0 };
+  const TABLE_ROW_CAP = 120;
+  let tableRowLimit = TABLE_ROW_CAP;
+  let searchDebounceTimer = null;
+  let lastSmartCacheSig = '';
+  let lastSmartCacheResult = null;
 
   // Smart Auto-Connect Reasoner state
   let smartPrompt = '';
@@ -272,6 +277,16 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
     let startPanE = 0;
     let startPanN = 0;
     let moved = 0;
+    let rafId = null;
+    let cachedRect = null;
+
+    const scheduleRedraw = () => {
+      if (rafId !== null) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        redrawFn();
+      });
+    };
 
     canvas.addEventListener('wheel', (e) => {
       e.preventDefault();
@@ -279,7 +294,7 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
       const factor = e.deltaY < 0 ? 1.2 : 1 / 1.2;
       const nextZoom = Math.min(Math.max(cam.zoom * factor, 0.25), 25);
       if (metrics && metrics.scale > 0) {
-        const rect = canvas.getBoundingClientRect();
+        const rect = cachedRect || canvas.getBoundingClientRect();
         const sx = e.clientX - rect.left;
         const sy = e.clientY - rect.top;
         const worldE = metrics.midE + (sx - metrics.width / 2) / metrics.scale;
@@ -291,11 +306,12 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
       } else {
         cam.zoom = nextZoom;
       }
-      redrawFn();
+      scheduleRedraw();
     }, { passive: false });
 
     canvas.addEventListener('pointerdown', (e) => {
       canvas.setPointerCapture?.(e.pointerId);
+      cachedRect = canvas.getBoundingClientRect();
       dragging = true;
       startX = e.clientX;
       startY = e.clientY;
@@ -313,7 +329,7 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
       if (metrics && metrics.scale > 0 && moved >= 3) {
         cam.panE = startPanE - dx / metrics.scale;
         cam.panN = startPanN + dy / metrics.scale;
-        redrawFn();
+        scheduleRedraw();
       }
     });
 
@@ -321,7 +337,7 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
       if (!dragging) return;
       dragging = false;
       if (moved < 6 && typeof onPointTap === 'function') {
-        const rect = canvas.getBoundingClientRect();
+        const rect = cachedRect || canvas.getBoundingClientRect();
         onPointTap(e.clientX - rect.left, e.clientY - rect.top);
       }
     });
@@ -336,7 +352,7 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
     const rect = canvas.getBoundingClientRect();
     const width = Math.max(260, Math.round(rect.width || 380));
     const height = Math.max(220, Math.round(rect.height || 260));
-    const dpr = window.devicePixelRatio || 1;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
     canvas.width = Math.round(width * dpr);
     canvas.height = Math.round(height * dpr);
     const ctx = canvas.getContext('2d');
@@ -345,7 +361,16 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
     ctx.fillStyle = '#FAF9FE';
     ctx.fillRect(0, 0, width, height);
 
-    const allPts = (project?.points || []).filter((p) => isPointLayerVisible(project, p.layer));
+    const layerVisMap = new Map();
+    for (const l of project?.pointLayers || []) {
+      if (l && l.name) layerVisMap.set(l.name, l.visible !== false);
+    }
+    const allPts = layerVisMap.size === 0
+      ? (project?.points || [])
+      : (project?.points || []).filter((p) => {
+          const clean = String(p.layer || 'Topo').trim() || 'Topo';
+          return layerVisMap.has(clean) ? layerVisMap.get(clean) : true;
+        });
     const selectedGroups = groups.filter((g) => builderSelectedCodes.has(g.key));
     const selectedPts = selectedGroups.flatMap((g) => g.points);
     const boundsPts = selectedPts.length > 0 ? selectedPts : allPts;
@@ -511,7 +536,7 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
     const rect = canvas.getBoundingClientRect();
     const width = Math.max(260, Math.round(rect.width || 420));
     const height = Math.max(280, Math.round(rect.height || 340));
-    const dpr = window.devicePixelRatio || 1;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
     canvas.width = Math.round(width * dpr);
     canvas.height = Math.round(height * dpr);
     const ctx = canvas.getContext('2d');
@@ -520,7 +545,16 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
     ctx.fillStyle = '#FAF9FE';
     ctx.fillRect(0, 0, width, height);
 
-    const allPts = (project?.points || []).filter((p) => isPointLayerVisible(project, p.layer));
+    const layerVisMap = new Map();
+    for (const l of project?.pointLayers || []) {
+      if (l && l.name) layerVisMap.set(l.name, l.visible !== false);
+    }
+    const allPts = layerVisMap.size === 0
+      ? (project?.points || [])
+      : (project?.points || []).filter((p) => {
+          const clean = String(p.layer || 'Topo').trim() || 'Topo';
+          return layerVisMap.has(clean) ? layerVisMap.get(clean) : true;
+        });
     const activeProposals = reasoning.proposals.filter((p) => !smartDisabledProposalIds.has(p.id));
     const highlightTargetCode = smartHighlightCode || (smartReviewOpen && smartReviewDraft?.code ? smartReviewDraft.code : null);
     const highlightPts = highlightTargetCode
@@ -803,10 +837,22 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
     const lws = project.linework || [];
     const pointLayers = store.getPointLayers();
     const availLayers = store.getAvailablePointLayerNames();
-    const visiblePts = pts.filter((p) => isPointLayerVisible(project, p.layer));
+    const layerVisMap = new Map();
+    for (let i = 0; i < pointLayers.length; i++) {
+      layerVisMap.set(pointLayers[i].name, pointLayers[i].visible);
+    }
+    const visiblePts = layerVisMap.size === 0
+      ? pts
+      : pts.filter((p) => {
+          const clean = String(p.layer || 'Topo').trim() || 'Topo';
+          return layerVisMap.has(clean) ? layerVisMap.get(clean) : true;
+        });
     const hiddenLayerCount = pointLayers.filter((l) => !l.visible).length;
     const visibleLayerCount = pointLayers.length - hiddenLayerCount;
-    const byNum = new Map(pts.map((p) => [Number(p.number), p]));
+    const byNum = new Map();
+    for (let i = 0; i < pts.length; i++) {
+      byNum.set(Number(pts[i].number), pts[i]);
+    }
     const codeGroups = groupPointsByCode(visiblePts, codeGroupMode);
     pruneStaleCodeSelections(codeGroups);
 
@@ -814,14 +860,13 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
     const q = search.trim().toLowerCase();
     const isolatedList = Array.from(isolatedCodes);
     const codeFilteredPts = filterPointsByCodes(visiblePts, isolatedList, codeGroupMode);
-    const filteredPts = codeFilteredPts.filter((p) => {
-      if (!q) return true;
-      return (
-        String(p.number).includes(q) ||
-        (p.code || '').toLowerCase().includes(q) ||
-        (p.layer || '').toLowerCase().includes(q)
-      );
-    });
+    const filteredPts = !q
+      ? codeFilteredPts
+      : codeFilteredPts.filter((p) =>
+          String(p.number).includes(q) ||
+          (p.code || '').toLowerCase().includes(q) ||
+          (p.layer || '').toLowerCase().includes(q)
+        );
 
     const filteredGroups = codeGroups
       .filter((g) => isolatedCodes.size === 0 || isolatedCodes.has(g.key))
@@ -838,10 +883,21 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
       })
       .filter((g) => g.points.length > 0);
 
-    // Layer-grouped cards (includes all layers so user can inspect or turn off/on any layer)
+    // Single-pass Layer-grouped cards (avoids O(layers * points) scanning)
+    const ptsByLayerMap = new Map();
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i];
+      const lname = String(p.layer || 'Topo').trim() || 'Topo';
+      let bucket = ptsByLayerMap.get(lname);
+      if (!bucket) {
+        bucket = [];
+        ptsByLayerMap.set(lname, bucket);
+      }
+      bucket.push(p);
+    }
     const layerGroups = pointLayers
       .map((l) => {
-        const layerPts = pts.filter((p) => (String(p.layer || 'Topo').trim() || 'Topo') === l.name);
+        const layerPts = ptsByLayerMap.get(l.name) || [];
         const matchingPts = !q
           ? layerPts
           : layerPts.filter(
@@ -850,48 +906,87 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
                 (p.code || '').toLowerCase().includes(q) ||
                 l.name.toLowerCase().includes(q)
             );
-        const nums = matchingPts.map((p) => Number(p.number)).filter(Number.isFinite);
+        let minPt = Infinity;
+        let maxPt = -Infinity;
+        for (let i = 0; i < matchingPts.length; i++) {
+          const n = Number(matchingPts[i].number);
+          if (Number.isFinite(n)) {
+            if (n < minPt) minPt = n;
+            if (n > maxPt) maxPt = n;
+          }
+        }
         return {
           ...l,
           points: matchingPts,
           totalCount: layerPts.length,
-          minPt: nums.length ? Math.min(...nums) : null,
-          maxPt: nums.length ? Math.max(...nums) : null
+          minPt: Number.isFinite(minPt) ? minPt : null,
+          maxPt: Number.isFinite(maxPt) ? maxPt : null
         };
       })
       .filter((lg) => !q || lg.points.length > 0 || lg.name.toLowerCase().includes(q));
 
-    // Builder specs calculation (operates on visible point layers)
+    // Only compute Connect-by-Code specs when on the by-code tab
     const builderSelectedArray = Array.from(builderSelectedCodes);
-    const builderResult = buildLineworkSpecsFromCodes(visiblePts, builderSelectedArray, {
-      mode: codeGroupMode,
-      connectMode: builderConnectMode,
-      orderMode: builderOrderMode,
-      closed: builderClosedAll,
-      closedByCode: builderClosedByCode,
-      nameByCode: builderNameByCode,
-      layerByCode: builderLayerByCode,
-      combinedName: builderCombinedName,
-      combinedLayer: builderCombinedLayer,
-      excludePointNumbers: builderExcludedPts,
-      customSequenceByCode: builderManualSeqByCode,
-      customCombinedSequence: builderManualCombinedSeq
-    });
+    const builderResult = subTab === 'by-code'
+      ? buildLineworkSpecsFromCodes(visiblePts, builderSelectedArray, {
+          mode: codeGroupMode,
+          connectMode: builderConnectMode,
+          orderMode: builderOrderMode,
+          closed: builderClosedAll,
+          closedByCode: builderClosedByCode,
+          nameByCode: builderNameByCode,
+          layerByCode: builderLayerByCode,
+          combinedName: builderCombinedName,
+          combinedLayer: builderCombinedLayer,
+          excludePointNumbers: builderExcludedPts,
+          customSequenceByCode: builderManualSeqByCode,
+          customCombinedSequence: builderManualCombinedSeq
+        })
+      : { specs: [], skipped: [] };
 
-    // Smart Auto-Connect Reasoner calculation (operates on visible point layers with persistent learned codes)
+    // Memoized Smart Auto-Connect Reasoner (computed lazily for large sites when not on Smart tab)
     const learnedCodes = store.getLearnedCodes();
-    const smartResult = reasonAutoLinework(visiblePts, {
-      prompt: smartPrompt,
-      splitParallel: smartSplitParallel,
-      splitGaps: smartSplitGaps,
-      gapSensitivity: smartGapSensitivity,
-      autoClose: smartAutoClose,
-      uncrossPolygons: smartUncrossPolygons,
-      forceCodes: Array.from(smartForceCodes),
-      excludeCodes: Array.from(smartExcludeCodes),
-      isolateCodes: smartOnlyIsolated && isolatedCodes.size > 0 ? Array.from(isolatedCodes) : null,
-      learnedCodes
-    });
+    const visibleLayerSig = pointLayers.map((l) => `${l.name}:${l.visible ? 1 : 0}`).join(',');
+    const smartSig = [
+      project.id,
+      project.updatedAt || 0,
+      visiblePts.length,
+      visibleLayerSig,
+      smartPrompt,
+      smartSplitParallel ? 1 : 0,
+      smartSplitGaps ? 1 : 0,
+      smartGapSensitivity,
+      smartAutoClose ? 1 : 0,
+      smartUncrossPolygons ? 1 : 0,
+      Array.from(smartForceCodes).sort().join(','),
+      Array.from(smartExcludeCodes).sort().join(','),
+      smartOnlyIsolated && isolatedCodes.size > 0 ? Array.from(isolatedCodes).sort().join(',') : '',
+      learnedCodes.length
+    ].join('|');
+
+    let smartResult;
+    let smartCountKnown = true;
+    if (smartSig === lastSmartCacheSig && lastSmartCacheResult) {
+      smartResult = lastSmartCacheResult;
+    } else if (subTab === 'smart' || visiblePts.length <= 200) {
+      smartResult = reasonAutoLinework(visiblePts, {
+        prompt: smartPrompt,
+        splitParallel: smartSplitParallel,
+        splitGaps: smartSplitGaps,
+        gapSensitivity: smartGapSensitivity,
+        autoClose: smartAutoClose,
+        uncrossPolygons: smartUncrossPolygons,
+        forceCodes: Array.from(smartForceCodes),
+        excludeCodes: Array.from(smartExcludeCodes),
+        isolateCodes: smartOnlyIsolated && isolatedCodes.size > 0 ? Array.from(isolatedCodes) : null,
+        learnedCodes
+      });
+      lastSmartCacheSig = smartSig;
+      lastSmartCacheResult = smartResult;
+    } else {
+      smartCountKnown = false;
+      smartResult = { proposals: [], skipped: [], insights: [], unfamiliarCodes: [], summary: {} };
+    }
     const smartActiveProposals = smartResult.proposals.filter((p) => !smartDisabledProposalIds.has(p.id));
     const smartCorridors = smartResult.insights.filter(
       (ins) =>
@@ -928,7 +1023,7 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
       <div class="module-toolbar">
         <div class="subtab-bar" role="tablist">
           <button type="button" class="subtab-btn ${subTab === 'points' ? 'active' : ''}" data-subtab="points">Points (${pts.length})</button>
-          <button type="button" class="subtab-btn ${subTab === 'smart' ? 'active' : ''}" data-subtab="smart">✨ Smart Connect (${smartResult.proposals.length})${unfamiliarQueue.length > 0 ? ` <span class="smart-tab-dot" title="${unfamiliarQueue.length} unfamiliar code${unfamiliarQueue.length === 1 ? '' : 's'} to review">${unfamiliarQueue.length}</span>` : ''}</button>
+          <button type="button" class="subtab-btn ${subTab === 'smart' ? 'active' : ''}" data-subtab="smart">✨ Smart Connect${smartCountKnown ? ` (${smartResult.proposals.length})` : ''}${unfamiliarQueue.length > 0 ? ` <span class="smart-tab-dot" title="${unfamiliarQueue.length} unfamiliar code${unfamiliarQueue.length === 1 ? '' : 's'} to review">${unfamiliarQueue.length}</span>` : ''}</button>
           <button type="button" class="subtab-btn ${subTab === 'by-code' ? 'active' : ''}" data-subtab="by-code">Connect by Code (${codeGroups.length})</button>
           <button type="button" class="subtab-btn ${subTab === 'linework' ? 'active' : ''}" data-subtab="linework">Linework (${lws.length})</button>
         </div>
@@ -1279,6 +1374,7 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
                 ${filteredPts.length === 0
                   ? `<tr><td colspan="7" class="table-empty">${hiddenLayerCount > 0 ? 'No visible points match (some point layers are turned off).' : 'No matching points.'}</td></tr>`
                   : filteredPts
+                      .slice(0, tableRowLimit)
                       .map(
                         (p) => `
                     <tr>
@@ -1305,6 +1401,15 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
                       .join('')}
               </tbody>
             </table>
+            ${filteredPts.length > tableRowLimit ? `
+              <div class="table-cap-bar">
+                <span class="muted-small">Showing ${tableRowLimit} of ${filteredPts.length} points for smooth performance.</span>
+                <div class="row-actions">
+                  <button type="button" class="btn btn-sm btn-secondary" id="lp-show-more-rows">Show +${Math.min(TABLE_ROW_CAP, filteredPts.length - tableRowLimit)}</button>
+                  <button type="button" class="btn btn-sm btn-secondary" id="lp-show-all-rows">Show All (${filteredPts.length})</button>
+                </div>
+              </div>
+            ` : ''}
           </div>
         `}
       ` : subTab === 'smart' ? `
@@ -2244,17 +2349,35 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
       });
     });
 
-    // Points tab controls
+    // Points tab controls (debounced search to avoid re-rendering on every keystroke)
     const searchInput = container.querySelector('#lp-search');
     searchInput?.addEventListener('input', (e) => {
       search = e.target.value;
+      tableRowLimit = TABLE_ROW_CAP;
       const pos = e.target.selectionStart;
+      if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
+      searchDebounceTimer = setTimeout(() => {
+        searchDebounceTimer = null;
+        draw();
+        const next = container.querySelector('#lp-search');
+        if (next) {
+          next.focus();
+          try {
+            next.setSelectionRange(pos, pos);
+          } catch {
+            // ignore
+          }
+        }
+      }, 120);
+    });
+
+    container.querySelector('#lp-show-more-rows')?.addEventListener('click', () => {
+      tableRowLimit += TABLE_ROW_CAP;
       draw();
-      const next = container.querySelector('#lp-search');
-      if (next) {
-        next.focus();
-        next.setSelectionRange(pos, pos);
-      }
+    });
+    container.querySelector('#lp-show-all-rows')?.addEventListener('click', () => {
+      tableRowLimit = filteredPts.length;
+      draw();
     });
 
     container.querySelectorAll('[data-pt-view]').forEach((btn) => {
@@ -3579,4 +3702,11 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
   }
 
   draw();
+
+  return () => {
+    if (searchDebounceTimer) {
+      clearTimeout(searchDebounceTimer);
+      searchDebounceTimer = null;
+    }
+  };
 }
