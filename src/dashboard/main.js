@@ -212,12 +212,12 @@ function navigate(viewId, options = {}) {
       currentCleanup = renderMessenger(wsBody, ctx) || null;
       break;
     case 'import-export':
-      renderImportExport(wsBody, {
+      currentCleanup = renderImportExport(wsBody, {
         ...ctx,
         autoSync,
         firebaseClient,
         initialTab: options.tab || 'general'
-      });
+      }) || null;
       break;
     case 'viewer':
       currentCleanup = renderViewer(wsBody, {
