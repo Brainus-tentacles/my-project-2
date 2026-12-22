@@ -26,7 +26,7 @@ export const FEATURE_CATEGORIES = {
     minGapSplitFt: 65,
     parallelSplit: { enabled: true, minWidth: 6, maxWidth: 80, labelA: 'Side A', labelB: 'Side B', pairLabel: 'Road Corridor' },
     patterns: [
-      /^(EOP|EP|AC|ASPH|ASPHALT|PAV|PVMT|PAVED|EDGE|ROAD|RD|CL|CNTR|CENTER|CENT|CNTRLN|BOC|TC|FC|CURB|CRB|FL|GUT|GUTR|GUTTER|LIP|SHLD|SHLDR|SHOULDER|DW|DRWY|DRIVE|DRIVEWAY|ALLEY|APRN|APRON|TRN|TURN|STRP|STRIPE|LANE|MED|MEDIAN|ISLAND|ISL)$/
+      /^(EOP|EP|EA|EOA|AC|ASPH|ASPHALT|PAV|PVMT|PAVED|PVD|EDGE|ROAD|RD|CL|CNTR|CENTER|CENT|CNTRLN|BOC|BC|TC|FC|CURB|CRB|CG|FL|GUT|GUTR|GUTTER|LIP|SHLD|SHLDR|SHOULDER|EOG|EG|DW|DWY|DRWY|DRIVE|DRIVEWAY|ALLEY|APRN|APRON|TRN|TURN|STRP|STRIPE|LANE|MED|MEDIAN|ISLAND|ISL)$/
     ]
   },
   sidewalk: {
@@ -40,7 +40,7 @@ export const FEATURE_CATEGORIES = {
     minGapSplitFt: 40,
     parallelSplit: { enabled: true, minWidth: 2.5, maxWidth: 16, labelA: 'Edge A', labelB: 'Edge B', pairLabel: 'Sidewalk Corridor' },
     patterns: [
-      /^(SW|SDWK|SWK|SIDEWALK|WALK|WLK|WALKWAY|CONC|CONCRETE|PATH|TRL|TRAIL|BIKE|ADA|RAMP|CROSSWALK|XWALK|STEP|STEPS|STAIR|STAIRS|BOARDWALK)$/
+      /^(SW|SDWK|SWK|SIDEWALK|WALK|WLK|WALKWAY|EC|EOC|EOCONC|CONC|CONCRETE|CONCPAD|PATH|TRL|TRAIL|BIKE|ADA|RAMP|CROSSWALK|XWALK|STEP|STEPS|STAIR|STAIRS|BOARDWALK)$/
     ]
   },
   building: {
@@ -96,7 +96,7 @@ export const FEATURE_CATEGORIES = {
     minGapSplitFt: 130,
     parallelSplit: { enabled: false },
     patterns: [
-      /^(SD|STM|STRM|STORM|SS|SAN|SEW|SEWER|WM|WTR|WATER|FM|GAS|NGAS|FO|FIBER|FBR|ELEC|ELC|UG|UGE|UGT|OHW|OHE|OHU|TEL|PHONE|CATV|CABLE|COMM|IRR|IRRIG|CULV|CULVERT|PIPE|DRAIN|TILE|Trench|UTIL|LINE)$/i
+      /^(SD|STM|STRM|STORM|SS|SAN|SEW|SEWER|WM|WTR|WATER|FM|FORCEMAIN|GAS|NGAS|FO|FIBER|FBR|ELEC|ELC|UG|UGE|UGT|OHW|OHE|OHU|TEL|PHONE|CATV|CABLE|COMM|IRR|IRRIG|CULV|CULVERT|PIPE|DRAIN|TILE|TRENCH|UTIL|LINE|CONDUIT|DUCT|RCP|CMP|MP|PP|POLY|HDPE|PVC|DIP|VCP|CIP|CSP|CPP|PE|ABS|SLPP|ARCH|BOXC)$/i
     ]
   },
   drainage: {
@@ -124,7 +124,7 @@ export const FEATURE_CATEGORIES = {
     minGapSplitFt: Infinity,
     parallelSplit: { enabled: false },
     patterns: [
-      /^(BM|CP|TBM|GPS|CTRL|CONTROL|HUB|TACK|STA|NAIL|PK|TREE|TR|OAK|PINE|PALM|MAPLE|BIRCH|STUMP|SHRUB|BUSH|GS|SPOT|SHOT|NG|FG|TOPO|ELEV|MH|SMH|SDMH|SSMH|CB|DI|INLET|GRATE|FH|HYD|HYDRANT|WV|GV|VALVE|PP|UP|LP|POLE|LIGHT|LGT|GUY|ANCH|SIGN|MB|MAIL|MAILBOX|BOX|JBOX|PED|PEDESTAL|METER|WMET|GMET|EMET|CO|CLEANOUT|BOLLARD|BOL|BENCH|POST|WELL|SEPTIC|TANK|ACUNIT|HVAC|XFMR|TRANS|UNCODED)$/
+      /^(BM|CP|TBM|GPS|CTRL|CONTROL|HUB|TACK|STA|NAIL|PK|TREE|TR|OAK|PINE|PALM|MAPLE|BIRCH|STUMP|SHRUB|BUSH|GS|SPOT|SHOT|NG|FG|TOPO|ELEV|MH|SMH|SDMH|SSMH|CB|DI|INLET|GRATE|FH|HYD|HYDRANT|WV|GV|WVLV|GVLV|VALVE|VLV|UP|LP|POLE|LIGHT|LGT|GUY|ANCH|SIGN|SGN|MB|MAIL|MAILBOX|BOX|JBOX|PED|PEDESTAL|METER|MTR|WMET|GMET|EMET|GMTR|CO|CLEANOUT|BOLLARD|BOL|BENCH|POST|WELL|SEPTIC|TANK|ACUNIT|HVAC|XFMR|TFMR|TRANS|UNCODED|FOMK|FMK|FOB|FOCB|FOJB|FOHH|FOPED|ECB|UGECB|EJB|EHH|EPED|EBOX|ECAB|ELMK|EMK|GLM|GMK|GJB|GRSR|WMK|WTMK|WBOX|TMK|TELMK|TJB|THH|TPED|TBOX|TVB|CATVB|CPED|CBOX|SBOX|UGEMK|UGFMK|UGGMK|UGTMK|UGWMK|UGB|UTMK|UTILMK|UTILBOX|PMK|SMK|SDMK|SSMK|HH|PULLBOX|PB|SWBOX|XBOX|PBOX|RSR|RISER)$/
     ]
   },
   generic: {
@@ -172,11 +172,204 @@ const GAP_SENSITIVITY_FACTOR = {
   loose: 5.5
 };
 
+const PIPE_CODES_REGEX = /^(RCP|CMP|MP|PP|POLY|HDPE|PVC|DIP|VCP|CIP|CSP|CPP|PE|ABS|SLPP|ARCH|BOXC|CULV|CULVERT|PIPE)$/;
+
+const UTILITY_POINT_ONLY_REGEX = /^(FOMK|FMK|FOB|FOCB|FOJB|FOHH|FOPED|ECB|UGECB|EJB|EHH|EPED|EBOX|ECAB|ELMK|EMK|GLM|GMK|GJB|GMTR|GVLV|GRSR|WMK|WTMK|WBOX|WMET|GMET|EMET|TMK|TELMK|TJB|THH|TPED|TBOX|TVB|CATVB|CPED|CBOX|SBOX|UGEMK|UGFMK|UGGMK|UGTMK|UGWMK|UGB|UTMK|UTILMK|UTILBOX|PMK|SMK|SDMK|SSMK|HH|PULLBOX|PB|SWBOX|XBOX|PBOX|VLV|WV|GV|WVLV|VALVE|MTR|METER|RSR|RISER|MH|SMH|SDMH|SSMH|CB|DI|INLET|GRATE|FH|HYD|HYDRANT|CO|CLEANOUT|JBOX|BOX|PED|PEDESTAL|XFMR|TFMR|TRANS)$/;
+
+const KNOWN_CODE_MEANINGS = {
+  // Roads, Pavement & Concrete
+  EA: 'Edge of Asphalt',
+  EOA: 'Edge of Asphalt',
+  EOP: 'Edge of Pavement',
+  EP: 'Edge of Pavement',
+  EC: 'Edge of Concrete',
+  EOC: 'Edge of Concrete',
+  EOCONC: 'Edge of Concrete',
+  CONC: 'Concrete',
+  EOG: 'Edge of Gravel',
+  EG: 'Edge of Gravel',
+  BOC: 'Back of Curb',
+  BC: 'Back of Curb',
+  TC: 'Top of Curb',
+  FC: 'Face of Curb',
+  CG: 'Curb & Gutter',
+  FL: 'Flowline',
+  CL: 'Centerline',
+  SW: 'Sidewalk',
+  SDWK: 'Sidewalk',
+  DWY: 'Driveway',
+  APRN: 'Apron',
+  // Pipes
+  RCP: 'Reinforced Concrete Pipe',
+  CMP: 'Corrugated Metal Pipe',
+  MP: 'Metal Pipe',
+  PP: 'Plastic Pipe',
+  POLY: 'Polyethylene Pipe',
+  HDPE: 'HDPE Pipe',
+  PVC: 'PVC Pipe',
+  DIP: 'Ductile Iron Pipe',
+  VCP: 'Vitrified Clay Pipe',
+  CIP: 'Cast Iron Pipe',
+  CSP: 'Corrugated Steel Pipe',
+  CPP: 'Corrugated Plastic Pipe',
+  PE: 'Polyethylene Pipe',
+  ABS: 'ABS Pipe',
+  SLPP: 'Smooth-Lined Plastic Pipe',
+  ARCH: 'Arch Pipe',
+  BOXC: 'Box Culvert',
+  CULV: 'Culvert',
+  CULVERT: 'Culvert',
+  PIPE: 'Pipe',
+  // Utility Point Markers & Boxes (typically no linework)
+  FOMK: 'Fiber Optic Marker',
+  FMK: 'Fiber Optic Marker',
+  FOB: 'Fiber Optic Box',
+  FOCB: 'Fiber Optic Control Box',
+  FOJB: 'Fiber Optic Junction Box',
+  FOHH: 'Fiber Optic Handhole',
+  FOPED: 'Fiber Optic Pedestal',
+  ECB: 'Electric Control Box',
+  UGECB: 'Underground Electric Control Box',
+  EJB: 'Electric Junction Box',
+  EHH: 'Electric Handhole',
+  EPED: 'Electric Pedestal',
+  EBOX: 'Electric Box',
+  ECAB: 'Electric Cabinet',
+  ELMK: 'Electric Line Marker',
+  EMK: 'Electric Marker',
+  GLM: 'Gas Line Marker',
+  GMK: 'Gas Marker',
+  GJB: 'Gas Junction Box',
+  GMTR: 'Gas Meter',
+  GVLV: 'Gas Valve',
+  GRSR: 'Gas Riser',
+  WMK: 'Water Line Marker',
+  WTMK: 'Water Line Marker',
+  WBOX: 'Water Box / Vault',
+  TMK: 'Telephone Marker',
+  TELMK: 'Telephone Marker',
+  TJB: 'Telephone Junction Box',
+  THH: 'Telephone Handhole',
+  TPED: 'Telephone Pedestal',
+  TBOX: 'Telephone Box',
+  TVB: 'Cable TV Box',
+  CATVB: 'Cable TV Box',
+  CPED: 'Communications Pedestal',
+  CBOX: 'Communications Box',
+  SBOX: 'Sewer / Storm Box',
+  UGEMK: 'Underground Electric Marker',
+  UGFMK: 'Underground Fiber Marker',
+  UGGMK: 'Underground Gas Marker',
+  UGTMK: 'Underground Telecom Marker',
+  UGWMK: 'Underground Water Marker',
+  UGB: 'Underground Utility Box',
+  UTMK: 'Utility Marker',
+  UTILMK: 'Utility Marker',
+  UTILBOX: 'Utility Box',
+  PMK: 'Pipe Marker',
+  SMK: 'Sewer Marker',
+  SDMK: 'Storm Drain Marker',
+  SSMK: 'Sanitary Sewer Marker',
+  HH: 'Handhole',
+  PB: 'Pull Box',
+  PULLBOX: 'Pull Box',
+  SWBOX: 'Switch Box',
+  XBOX: 'Utility Box',
+  PBOX: 'Power Box',
+  RSR: 'Utility Riser',
+  RISER: 'Utility Riser',
+  VLV: 'Valve',
+  WVLV: 'Water Valve',
+  MH: 'Manhole',
+  SMH: 'Sanitary Manhole',
+  SDMH: 'Storm Drain Manhole',
+  SSMH: 'Sanitary Sewer Manhole',
+  CB: 'Catch Basin',
+  DI: 'Drop Inlet',
+  FH: 'Fire Hydrant',
+  CO: 'Cleanout',
+  XFMR: 'Transformer',
+  TFMR: 'Transformer',
+  TRANS: 'Transformer'
+};
+
+export function getCodeMeaning(baseCode = '') {
+  const key = String(baseCode || '').trim().toUpperCase().replace(/\d+$/, '');
+  return KNOWN_CODE_MEANINGS[key] || '';
+}
+
+function stripPipeSizePrefix(token = '') {
+  const m = String(token || '').trim().toUpperCase().match(/^(\d+(?:\.\d+)?)(?:"|IN|INCH|FT)?[-_]?([A-Z][A-Z0-9_-]*)$/);
+  if (m && PIPE_CODES_REGEX.test(m[2].replace(/\d+$/, ''))) {
+    return { size: m[1], code: m[2] };
+  }
+  return { size: null, code: String(token || '').trim().toUpperCase() };
+}
+
+/**
+ * Split a survey code string into individual component codes when it uses
+ * `+` combo notation (e.g., "EA+EC" -> ["EA", "EC"], "B EA1+EC2 ST" -> ["EA1", "EC2"],
+ * "18\" RCP+CB" -> ["18RCP", "CB"]). Non-combo strings return a single element.
+ */
+export function parseCodeCombo(rawCode = '') {
+  const cleaned = String(rawCode ?? '').trim().toUpperCase().replace(/\s+/g, ' ');
+  if (!cleaned) return [];
+
+  if (!cleaned.includes('+')) {
+    const tokens = cleaned.split(' ');
+    // Handle size + pipe form like `18" RCP` or `24 CMP`
+    if (tokens.length >= 2) {
+      let startIdx = F2F_CONTROL_TOKENS.has(tokens[0]) ? 1 : 0;
+      if (startIdx + 1 < tokens.length) {
+        const sizeTok = tokens[startIdx].replace(/["']/g, '');
+        const nextTok = tokens[startIdx + 1];
+        const nextBase = nextTok.replace(/[-_](L|R|LT|RT|LEFT|RIGHT|N|S|E|W)$/i, '').replace(/\d+$/, '');
+        if (/^\d+(?:\.\d+)?(?:IN|INCH)?$/.test(sizeTok) && PIPE_CODES_REGEX.test(nextBase)) {
+          return [`${sizeTok.replace(/(?:IN|INCH)$/, '')}${nextTok}`];
+        }
+      }
+    }
+    return [extractPointCodeKey(cleaned, 'string')];
+  }
+
+  // Split on `+` and clean each component
+  const parts = cleaned.split('+').map((s) => s.trim()).filter(Boolean);
+  const out = [];
+  const seen = new Set();
+
+  for (const part of parts) {
+    const tokens = part.split(' ').filter(Boolean);
+    if (tokens.length === 0) continue;
+    let idx = 0;
+    while (idx < tokens.length - 1 && F2F_CONTROL_TOKENS.has(tokens[idx])) idx++;
+    let primary = tokens[idx];
+    // Combine pipe size token + pipe code inside a combo (e.g. `18" RCP+CB`)
+    if (idx + 1 < tokens.length) {
+      const sizeTok = primary.replace(/["']/g, '');
+      const nextTok = tokens[idx + 1];
+      const nextBase = nextTok.replace(/[-_](L|R|LT|RT|LEFT|RIGHT|N|S|E|W)$/i, '').replace(/\d+$/, '');
+      if (/^\d+(?:\.\d+)?(?:IN|INCH)?$/.test(sizeTok) && PIPE_CODES_REGEX.test(nextBase)) {
+        primary = `${sizeTok.replace(/(?:IN|INCH)$/, '')}${nextTok}`;
+      }
+    }
+    // Strip trailing F2F punctuation
+    primary = primary.replace(/[,;]+$/, '').trim();
+    if (!primary || F2F_CONTROL_TOKENS.has(primary)) continue;
+    if (!seen.has(primary)) {
+      seen.add(primary);
+      out.push(primary);
+    }
+  }
+
+  return out.length > 0 ? out : [extractPointCodeKey(cleaned, 'string')];
+}
+
 export function normalizeLearnedCodeKey(rawCode = '') {
   const cleaned = String(rawCode ?? '').trim().toUpperCase();
   if (!cleaned) return '';
   const stringKey = extractPointCodeKey(cleaned, 'string');
-  const baseRaw = stringKey.replace(/[-_](L|R|LT|RT|LEFT|RIGHT|N|S|E|W)$/i, '');
+  const withoutSize = stripPipeSizePrefix(stringKey).code;
+  const baseRaw = withoutSize.replace(/[-_](L|R|LT|RT|LEFT|RIGHT|N|S|E|W)$/i, '');
   return baseRaw.replace(/\d+$/, '') || baseRaw;
 }
 
@@ -201,19 +394,54 @@ function buildLearnedCodeMap(learnedCodes) {
 }
 
 /**
- * Classify a survey code string into a semantic feature category.
+ * Classify a single survey code token (or `+` combo code) into a semantic feature category.
  * Checks user-learned codes first so taught codes persist and override defaults.
  */
 export function classifyPointCode(rawCode = '', layerHint = '', learnedCodes = null) {
   const cleaned = String(rawCode ?? '').trim().toUpperCase();
   if (!cleaned) {
-    return { category: FEATURE_CATEGORIES['point-only'], baseCode: 'UNCODED', stringKey: 'UNCODED', side: null, hasExplicitString: false, confidence: 0.9, isLearned: false, isUnknown: false, learnedEntry: null, reason: 'Uncoded point' };
+    return { category: FEATURE_CATEGORIES['point-only'], baseCode: 'UNCODED', stringKey: 'UNCODED', side: null, hasExplicitString: false, confidence: 0.9, isLearned: false, isUnknown: false, isCombo: false, comboCodes: [], isPipe: false, isUtilityPoint: false, codeMeaning: '', learnedEntry: null, reason: 'Uncoded point' };
   }
 
-  const stringKey = extractPointCodeKey(cleaned, 'string');
+  const learnedMap = buildLearnedCodeMap(learnedCodes);
+
+  // If this is a `+` combo code (e.g., "EA+EC"), honor an exact learned combo override first;
+  // otherwise classify each component and return a combo summary.
+  if (cleaned.includes('+')) {
+    const exactCombo = learnedMap.get(cleaned.replace(/\s+/g, ''));
+    if (!exactCombo) {
+      const comboTokens = parseCodeCombo(cleaned);
+      if (comboTokens.length >= 2) {
+        const parts = comboTokens.map((tok) => classifyPointCode(tok, layerHint, learnedCodes));
+        const primary = parts.find((p) => p.category.id !== 'point-only' && !p.isUnknown)
+          || parts.find((p) => p.category.id !== 'point-only')
+          || parts[0];
+        const labelText = parts
+          .map((p) => p.codeMeaning || p.learnedEntry?.label || p.baseCode)
+          .join(' + ');
+        return {
+          ...primary,
+          stringKey: comboTokens.join('+'),
+          isCombo: true,
+          comboCodes: parts.map((p) => p.baseCode),
+          comboTokens,
+          comboParts: parts,
+          isUnknown: parts.some((p) => p.isUnknown),
+          reason: `Recognized combo "${comboTokens.join('+')}" — ${labelText}`
+        };
+      }
+    }
+  }
+
+  const singleTokens = parseCodeCombo(cleaned);
+  const rawPrimaryKey = singleTokens[0] || extractPointCodeKey(cleaned, 'string');
+  const sizeParsed = stripPipeSizePrefix(rawPrimaryKey);
+  const stringKey = sizeParsed.code;
+  const pipeSize = sizeParsed.size;
   const baseRaw = stringKey.replace(/[-_](L|R|LT|RT|LEFT|RIGHT|N|S|E|W)$/i, '');
   const baseCode = baseRaw.replace(/\d+$/, '') || baseRaw;
   const hasExplicitDigits = /\d+$/.test(baseRaw) && baseCode !== baseRaw;
+  const meaningDefault = getCodeMeaning(baseCode);
 
   // Detect explicit side suffix or second token (e.g., "EOP-L", "EOP LT", "SW R")
   let side = null;
@@ -232,12 +460,12 @@ export function classifyPointCode(rawCode = '', layerHint = '', learnedCodes = n
   }
 
   // Check user-learned codes first (exact string key, then base code, then raw stripped token)
-  const learnedMap = buildLearnedCodeMap(learnedCodes);
   if (learnedMap.size > 0) {
-    const learned = learnedMap.get(stringKey) || learnedMap.get(baseCode) || learnedMap.get(baseRaw);
+    const compactRaw = cleaned.replace(/\s+/g, '');
+    const learned = learnedMap.get(compactRaw) || learnedMap.get(stringKey) || learnedMap.get(baseCode) || learnedMap.get(baseRaw);
     if (learned && FEATURE_CATEGORIES[learned.categoryId]) {
       const cat = FEATURE_CATEGORIES[learned.categoryId];
-      const meaning = String(learned.label || '').trim();
+      const meaning = String(learned.label || '').trim() || meaningDefault;
       return {
         category: cat,
         baseCode,
@@ -247,6 +475,11 @@ export function classifyPointCode(rawCode = '', layerHint = '', learnedCodes = n
         confidence: 0.96,
         isLearned: true,
         isUnknown: false,
+        isCombo: false,
+        comboCodes: [],
+        isPipe: cat.id === 'utility' && PIPE_CODES_REGEX.test(baseCode),
+        isUtilityPoint: cat.id === 'point-only' && UTILITY_POINT_ONLY_REGEX.test(baseCode),
+        codeMeaning: meaning,
         learnedEntry: learned,
         reason: meaning
           ? `Learned "${learned.code}" (${meaning}) as ${cat.label}`
@@ -255,11 +488,41 @@ export function classifyPointCode(rawCode = '', layerHint = '', learnedCodes = n
     }
   }
 
+  // Special case: "PP POLE" / "PP GUY" / "PP POWER" stays a power pole (point-only),
+  // while bare "PP", "PP1", "18 PP", "12\" PP" is Plastic Pipe (utility).
+  if (baseCode === 'PP' && /\b(POLE|PWR|POWER|LIGHT|GUY)\b/.test(cleaned)) {
+    return {
+      category: FEATURE_CATEGORIES['point-only'],
+      baseCode,
+      stringKey,
+      side,
+      hasExplicitString: hasExplicitDigits || Boolean(side),
+      confidence: 0.92,
+      isLearned: false,
+      isUnknown: false,
+      isCombo: false,
+      comboCodes: [],
+      isPipe: false,
+      isUtilityPoint: true,
+      codeMeaning: 'Power Pole',
+      learnedEntry: null,
+      reason: `Recognized "${cleaned}" as Power Pole (point-only)`
+    };
+  }
+
   // Exact/pattern match on baseCode
   const order = ['point-only', 'road', 'sidewalk', 'building', 'boundary', 'fence', 'utility', 'drainage'];
   for (const catId of order) {
     const cat = FEATURE_CATEGORIES[catId];
     if (cat.patterns.some((rx) => rx.test(baseCode))) {
+      const isPipe = catId === 'utility' && PIPE_CODES_REGEX.test(baseCode);
+      const isUtilityPoint = catId === 'point-only' && UTILITY_POINT_ONLY_REGEX.test(baseCode);
+      const sizeNote = pipeSize ? ` (${pipeSize}" dia)` : '';
+      const reason = isPipe
+        ? `Recognized "${baseCode}"${sizeNote} as ${meaningDefault || 'Pipe'} (Pipe / Utility Line)`
+        : isUtilityPoint
+          ? `Recognized "${baseCode}"${meaningDefault ? ` (${meaningDefault})` : ''} as Utility Point / Marker — typically no linework`
+          : `Recognized "${baseCode}"${meaningDefault ? ` (${meaningDefault})` : ''} as ${cat.label}`;
       return {
         category: cat,
         baseCode,
@@ -269,20 +532,30 @@ export function classifyPointCode(rawCode = '', layerHint = '', learnedCodes = n
         confidence: 0.92,
         isLearned: false,
         isUnknown: false,
+        isCombo: false,
+        comboCodes: [],
+        isPipe,
+        isUtilityPoint,
+        pipeSize,
+        codeMeaning: meaningDefault,
         learnedEntry: null,
-        reason: `Recognized "${baseCode}" as ${cat.label}`
+        reason
       };
     }
   }
 
-  // Secondary check against description tokens (e.g., "MISC SIDEWALK" or "CONC WALK")
+  // Secondary check against description tokens (e.g., "MISC SIDEWALK", "CONC WALK", or "18\" RCP CULV")
   const tokens = cleaned.split(/[\s\-_/]+/).filter(Boolean);
   for (const tok of tokens) {
-    const tokBase = tok.replace(/\d+$/, '');
+    const stripped = stripPipeSizePrefix(tok).code;
+    const tokBase = stripped.replace(/\d+$/, '');
     if (!tokBase) continue;
     for (const catId of order) {
       const cat = FEATURE_CATEGORIES[catId];
       if (cat.patterns.some((rx) => rx.test(tokBase))) {
+        const isPipe = catId === 'utility' && PIPE_CODES_REGEX.test(tokBase);
+        const isUtilityPoint = catId === 'point-only' && UTILITY_POINT_ONLY_REGEX.test(tokBase);
+        const tokMeaning = getCodeMeaning(tokBase);
         return {
           category: cat,
           baseCode,
@@ -292,8 +565,17 @@ export function classifyPointCode(rawCode = '', layerHint = '', learnedCodes = n
           confidence: 0.78,
           isLearned: false,
           isUnknown: false,
+          isCombo: false,
+          comboCodes: [],
+          isPipe,
+          isUtilityPoint,
+          codeMeaning: tokMeaning,
           learnedEntry: null,
-          reason: `Matched keyword "${tokBase}" inside "${cleaned}" as ${cat.label}`
+          reason: isPipe
+            ? `Matched pipe keyword "${tokBase}"${tokMeaning ? ` (${tokMeaning})` : ''} inside "${cleaned}"`
+            : isUtilityPoint
+              ? `Matched utility point "${tokBase}"${tokMeaning ? ` (${tokMeaning})` : ''} inside "${cleaned}" — typically no linework`
+              : `Matched keyword "${tokBase}" inside "${cleaned}" as ${cat.label}`
         };
       }
     }
@@ -302,16 +584,16 @@ export function classifyPointCode(rawCode = '', layerHint = '', learnedCodes = n
   // Fallback to layer hint when code is unknown (still flagged isUnknown for review)
   const lyr = String(layerHint || '').trim().toLowerCase();
   if (lyr === 'control') {
-    return { category: FEATURE_CATEGORIES['point-only'], baseCode, stringKey, side, hasExplicitString: hasExplicitDigits || Boolean(side), confidence: 0.7, isLearned: false, isUnknown: true, layerSuggested: true, learnedEntry: null, reason: `Unfamiliar code "${baseCode}" on Control layer — assumed point-only` };
+    return { category: FEATURE_CATEGORIES['point-only'], baseCode, stringKey, side, hasExplicitString: hasExplicitDigits || Boolean(side), confidence: 0.7, isLearned: false, isUnknown: true, isCombo: false, comboCodes: [], isPipe: false, isUtilityPoint: false, codeMeaning: '', layerSuggested: true, learnedEntry: null, reason: `Unfamiliar code "${baseCode}" on Control layer — assumed point-only` };
   }
   if (lyr === 'road') {
-    return { category: FEATURE_CATEGORIES.road, baseCode, stringKey, side, hasExplicitString: hasExplicitDigits || Boolean(side), confidence: 0.65, isLearned: false, isUnknown: true, layerSuggested: true, learnedEntry: null, reason: `Unfamiliar code "${baseCode}" — Layer "Road" suggests road/corridor feature` };
+    return { category: FEATURE_CATEGORIES.road, baseCode, stringKey, side, hasExplicitString: hasExplicitDigits || Boolean(side), confidence: 0.65, isLearned: false, isUnknown: true, isCombo: false, comboCodes: [], isPipe: false, isUtilityPoint: false, codeMeaning: '', layerSuggested: true, learnedEntry: null, reason: `Unfamiliar code "${baseCode}" — Layer "Road" suggests road/corridor feature` };
   }
   if (lyr === 'utility') {
-    return { category: FEATURE_CATEGORIES.utility, baseCode, stringKey, side, hasExplicitString: hasExplicitDigits || Boolean(side), confidence: 0.65, isLearned: false, isUnknown: true, layerSuggested: true, learnedEntry: null, reason: `Unfamiliar code "${baseCode}" — Layer "Utility" suggests utility run` };
+    return { category: FEATURE_CATEGORIES.utility, baseCode, stringKey, side, hasExplicitString: hasExplicitDigits || Boolean(side), confidence: 0.65, isLearned: false, isUnknown: true, isCombo: false, comboCodes: [], isPipe: false, isUtilityPoint: false, codeMeaning: '', layerSuggested: true, learnedEntry: null, reason: `Unfamiliar code "${baseCode}" — Layer "Utility" suggests utility run` };
   }
   if (lyr === 'boundary') {
-    return { category: FEATURE_CATEGORIES.boundary, baseCode, stringKey, side, hasExplicitString: hasExplicitDigits || Boolean(side), confidence: 0.62, isLearned: false, isUnknown: true, layerSuggested: true, learnedEntry: null, reason: `Unfamiliar code "${baseCode}" — Layer "Boundary" suggests parcel/boundary line` };
+    return { category: FEATURE_CATEGORIES.boundary, baseCode, stringKey, side, hasExplicitString: hasExplicitDigits || Boolean(side), confidence: 0.62, isLearned: false, isUnknown: true, isCombo: false, comboCodes: [], isPipe: false, isUtilityPoint: false, codeMeaning: '', layerSuggested: true, learnedEntry: null, reason: `Unfamiliar code "${baseCode}" — Layer "Boundary" suggests parcel/boundary line` };
   }
 
   return {
@@ -323,6 +605,11 @@ export function classifyPointCode(rawCode = '', layerHint = '', learnedCodes = n
     confidence: 0.5,
     isLearned: false,
     isUnknown: true,
+    isCombo: false,
+    comboCodes: [],
+    isPipe: false,
+    isUtilityPoint: false,
+    codeMeaning: '',
     layerSuggested: false,
     learnedEntry: null,
     reason: `Unrecognized code "${baseCode}" — reasoned purely from geometry`
@@ -1280,46 +1567,103 @@ export function reasonAutoLinework(points = [], options = {}) {
     ? new Set((isolateCodes instanceof Set ? Array.from(isolateCodes) : isolateCodes).map((c) => String(c).toUpperCase()))
     : null;
 
-  // Step 1: Group points by code + string/side key, and track unfamiliar base codes for review
+  // Step 1: Group points by code + string/side key, splitting `+` code combos
+  // (e.g. "EA+EC" joins BOTH the EA and EC groups as a shared junction vertex).
+  const learnedMap = buildLearnedCodeMap(learnedCodes);
   const grouped = new Map();
   const unfamiliarMap = new Map();
+  const comboMetaByGroupPt = new Map(); // `${groupKey}|${ptNumber}` -> { rawCode, comboKeys, comboCodes, linkedKeys, linkedLabels }
+  const comboJunctionRecords = []; // { pointNumber, point, rawCode, comboKeys, comboLabels }
+
   for (const p of points || []) {
     if (!p || !Number.isFinite(Number(p.number))) continue;
-    const cls = classifyPointCode(p.code, p.layer, learnedCodes);
-    const key = cls.stringKey;
-    if (isoSet && !isoSet.has(key) && !isoSet.has(cls.baseCode)) continue;
-    if (!grouped.has(key)) {
-      grouped.set(key, {
-        key,
-        baseCode: cls.baseCode,
-        cls,
-        points: []
+    const rawStr = String(p.code ?? '').trim();
+    const compactRaw = rawStr.toUpperCase().replace(/\s+/g, '');
+    const hasExactLearnedCombo = compactRaw.includes('+') && learnedMap.has(compactRaw);
+
+    const componentTokens = hasExactLearnedCombo || !rawStr.includes('+')
+      ? [rawStr]
+      : parseCodeCombo(rawStr);
+    const isMultiCombo = componentTokens.length >= 2;
+    const componentClses = componentTokens.map((tok) => classifyPointCode(tok, p.layer, learnedCodes));
+    const comboKeys = isMultiCombo ? componentClses.map((c) => c.stringKey) : [];
+    const comboCodes = isMultiCombo ? componentClses.map((c) => c.baseCode) : [];
+    const comboLabels = isMultiCombo
+      ? componentClses.map((c) => c.codeMeaning || c.learnedEntry?.label || c.baseCode)
+      : [];
+
+    if (isMultiCombo) {
+      comboJunctionRecords.push({
+        pointNumber: Number(p.number),
+        point: p,
+        rawCode: rawStr.toUpperCase(),
+        comboKeys,
+        comboCodes,
+        comboLabels
       });
     }
-    grouped.get(key).points.push(p);
 
-    if (cls.isUnknown && cls.baseCode && cls.baseCode !== 'UNCODED') {
-      let unk = unfamiliarMap.get(cls.baseCode);
-      if (!unk) {
-        unk = {
+    for (let ci = 0; ci < componentClses.length; ci++) {
+      const cls = componentClses[ci];
+      const key = cls.stringKey;
+      if (isoSet && !isoSet.has(key) && !isoSet.has(cls.baseCode)) continue;
+      if (!grouped.has(key)) {
+        grouped.set(key, {
+          key,
           baseCode: cls.baseCode,
-          stringKeys: new Set(),
-          sampleDescriptions: [],
-          layerCounts: new Map(),
+          cls,
           points: [],
-          layerSuggested: Boolean(cls.layerSuggested),
-          suggestedCategoryId: cls.category.id
-        };
-        unfamiliarMap.set(cls.baseCode, unk);
+          seenPtNums: new Set()
+        });
       }
-      unk.stringKeys.add(key);
-      const rawDesc = String(p.code || '').trim();
-      if (rawDesc && !unk.sampleDescriptions.includes(rawDesc) && unk.sampleDescriptions.length < 4) {
-        unk.sampleDescriptions.push(rawDesc);
+      const grp = grouped.get(key);
+      const ptNum = Number(p.number);
+      if (!grp.seenPtNums.has(ptNum)) {
+        grp.seenPtNums.add(ptNum);
+        grp.points.push(p);
       }
-      const lyr = String(p.layer || '').trim();
-      if (lyr) unk.layerCounts.set(lyr, (unk.layerCounts.get(lyr) || 0) + 1);
-      unk.points.push(p);
+
+      if (isMultiCombo) {
+        const linkedKeys = comboKeys.filter((k) => k !== key);
+        const linkedLabels = componentClses
+          .filter((c) => c.stringKey !== key)
+          .map((c) => c.codeMeaning || c.learnedEntry?.label || c.baseCode);
+        comboMetaByGroupPt.set(`${key}|${ptNum}`, {
+          rawCode: rawStr.toUpperCase(),
+          comboKeys,
+          comboCodes,
+          linkedKeys,
+          linkedLabels
+        });
+      }
+
+      if (cls.isUnknown && cls.baseCode && cls.baseCode !== 'UNCODED') {
+        let unk = unfamiliarMap.get(cls.baseCode);
+        if (!unk) {
+          unk = {
+            baseCode: cls.baseCode,
+            stringKeys: new Set(),
+            sampleDescriptions: [],
+            layerCounts: new Map(),
+            points: [],
+            seenPtNums: new Set(),
+            layerSuggested: Boolean(cls.layerSuggested),
+            suggestedCategoryId: cls.category.id
+          };
+          unfamiliarMap.set(cls.baseCode, unk);
+        }
+        unk.stringKeys.add(key);
+        const sampleText = isMultiCombo ? componentTokens[ci] : rawStr;
+        if (sampleText && !unk.sampleDescriptions.includes(sampleText) && unk.sampleDescriptions.length < 4) {
+          unk.sampleDescriptions.push(sampleText);
+        }
+        const lyr = String(p.layer || '').trim();
+        if (lyr) unk.layerCounts.set(lyr, (unk.layerCounts.get(lyr) || 0) + 1);
+        if (!unk.seenPtNums.has(ptNum)) {
+          unk.seenPtNums.add(ptNum);
+          unk.points.push(p);
+        }
+      }
     }
   }
 
@@ -1391,9 +1735,12 @@ export function reasonAutoLinework(points = [], options = {}) {
         baseCode: group.baseCode,
         count: group.points.length,
         categoryId: cat.id,
-        categoryLabel: cat.label,
+        categoryLabel: group.cls.isUtilityPoint ? 'Utility Point (No Line)' : cat.label,
         isLearned: Boolean(group.cls.isLearned),
         isUnknown: Boolean(group.cls.isUnknown),
+        isPipe: Boolean(group.cls.isPipe),
+        isUtilityPoint: Boolean(group.cls.isUtilityPoint),
+        codeMeaning: group.cls.codeMeaning || '',
         reason: `${group.cls.reason} — kept as individual point${group.points.length === 1 ? '' : 's'}`,
         canForce: group.points.length >= 2
       });
@@ -1545,6 +1892,27 @@ export function reasonAutoLinework(points = [], options = {}) {
         if (uncrossNote) reasons.push(uncrossNote);
         if (elevWarning) reasons.push(elevWarning);
 
+        // Collect any code-combo junction points on this run (e.g., EA+EC)
+        const junctionPoints = [];
+        for (const rp of runPts) {
+          const jMeta = comboMetaByGroupPt.get(`${group.key}|${Number(rp.number)}`);
+          if (jMeta) {
+            junctionPoints.push({
+              pointNumber: Number(rp.number),
+              rawCode: jMeta.rawCode,
+              linkedCodes: jMeta.linkedKeys,
+              linkedLabels: jMeta.linkedLabels
+            });
+          }
+        }
+        if (junctionPoints.length > 0) {
+          const jDesc = junctionPoints
+            .map((j) => `Pt ${j.pointNumber} (${j.rawCode})`)
+            .join(', ');
+          const linkedSet = Array.from(new Set(junctionPoints.flatMap((j) => j.linkedCodes)));
+          reasons.push(`Connected through combo junction ${jDesc} where ${group.key} meets ${linkedSet.join(', ')}`);
+        }
+
         const conf = buildProposalConfidence(cat, stats, {
           isLearned: Boolean(group.cls.isLearned),
           isUnknown: Boolean(group.cls.isUnknown),
@@ -1571,10 +1939,10 @@ export function reasonAutoLinework(points = [], options = {}) {
           codeKey: group.key,
           baseCode: group.baseCode,
           name: defaultName,
-          layer: learnedEntry?.layer || cat.layer || group.points[0]?.layer || 'Topo',
+          layer: learnedEntry?.layer || (group.cls.isUtilityPoint ? 'Utility' : cat.layer) || group.points[0]?.layer || 'Topo',
           categoryId: cat.id,
-          categoryLabel: cat.label,
-          categoryIcon: cat.icon,
+          categoryLabel: group.cls.isPipe ? 'Pipe / Utility' : cat.label,
+          categoryIcon: group.cls.isPipe ? '🚰' : cat.icon,
           color: cat.id !== 'generic' ? cat.color : getCodeColor(group.key),
           closed: closedFinal,
           pointNumbers: runPts.map((p) => Number(p.number)),
@@ -1589,6 +1957,10 @@ export function reasonAutoLinework(points = [], options = {}) {
           widthFt: parallelDetected ? parallelDetected.widthFt : null,
           isLearned: Boolean(group.cls.isLearned),
           isUnknown: Boolean(group.cls.isUnknown),
+          isPipe: Boolean(group.cls.isPipe),
+          isUtilityPoint: Boolean(group.cls.isUtilityPoint),
+          codeMeaning: group.cls.codeMeaning || '',
+          junctionPoints,
           learnedLabel: String(learnedEntry?.label || '').trim()
         });
       });
@@ -1616,8 +1988,42 @@ export function reasonAutoLinework(points = [], options = {}) {
     }
   }
 
+  // Build grouped combo junction insights (e.g., EA+EC at Pt 3, Pt 12)
+  const junctionInsightMap = new Map();
+  for (const jr of comboJunctionRecords) {
+    const linkedProposals = proposals.filter((prop) =>
+      (prop.pointNumbers || []).includes(jr.pointNumber)
+    );
+    if (linkedProposals.length === 0) continue;
+    const key = [...jr.comboKeys].sort().join('+');
+    let rec = junctionInsightMap.get(key);
+    if (!rec) {
+      rec = {
+        rawCode: jr.rawCode,
+        comboKeys: jr.comboKeys,
+        comboLabels: jr.comboLabels,
+        pointNumbers: [],
+        sourceIds: new Set()
+      };
+      junctionInsightMap.set(key, rec);
+    }
+    if (!rec.pointNumbers.includes(jr.pointNumber)) rec.pointNumbers.push(jr.pointNumber);
+    for (const lp of linkedProposals) rec.sourceIds.add(lp.id);
+  }
+  const junctionInsights = Array.from(junctionInsightMap.entries()).map(([key, rec]) => ({
+    pairKey: `junc_${key}`,
+    type: 'junction',
+    categoryId: 'road',
+    title: `Combo Junction: ${rec.comboKeys.join('+')} (${rec.pointNumbers.map((n) => `Pt ${n}`).join(', ')})`,
+    detail: `Connects ${rec.comboLabels.join(' & ')} where they meet`,
+    pointNumbers: rec.pointNumbers,
+    linkedCodes: rec.comboKeys,
+    sourceIds: Array.from(rec.sourceIds),
+    centerlinePoints: null
+  }));
+
   // Step 4: Cross-feature corridor & context reasoning
-  const allInsights = detectCrossFeatureInsights(proposals, corridorInsights);
+  const allInsights = detectCrossFeatureInsights(proposals, [...corridorInsights, ...junctionInsights]);
 
   // Build unfamiliar code review queue with geometric guesses
   const unfamiliarCodes = Array.from(unfamiliarMap.values())
@@ -1656,6 +2062,8 @@ export function reasonAutoLinework(points = [], options = {}) {
     ...skipped.filter((s) => s.isLearned).map((s) => s.baseCode)
   ]).size;
 
+  const comboJunctionsCount = new Set(comboJunctionRecords.map((j) => j.pointNumber)).size;
+
   return {
     proposals,
     skipped,
@@ -1667,6 +2075,7 @@ export function reasonAutoLinework(points = [], options = {}) {
       totalPointsConnected: new Set(proposals.flatMap((p) => p.pointNumbers)).size,
       totalSkippedGroups: skipped.length,
       corridorsDetected: allInsights.filter((i) => i.type === 'corridor').length,
+      comboJunctionsCount,
       unfamiliarCount: unfamiliarCodes.length,
       learnedAppliedCount,
       byCategory
