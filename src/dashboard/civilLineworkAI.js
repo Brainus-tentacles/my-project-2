@@ -451,12 +451,12 @@ export function runOfflineCivilAI({ question = '', points = [], smartResult = {}
 
   // Detect topic focus
   const isPointLookup = q.match(/\b(?:pt|point)\s*#?\s*(\d+)\b/);
-  const askUnknowns = /\b(unknown|unfamiliar|teach|learn|mystery|unrecognized)\b/.test(q);
-  const askCurbRoad = /\b(curb|curbing|boc|tc|fc|fl|gutter|reveal|lip|rolled|barrier|road|street|eop|asphalt|crown|shoulder|intersection|driveway|dwy|apron|centerline|cl)\b/.test(q);
-  const askSidewalk = /\b(sidewalk|sdwk|sw|walk|walkway|ada|prowag|ramp|dws|parkway|detached|attached|monolithic|cross[- ]?slope|running[- ]?slope)\b/.test(q);
-  const askCrosswalk = /\b(crosswalk|xwalk|zebra|crossing|mutcd|stripe|striping|pedxing)\b/.test(q);
-  const askFence = /\b(fence|fencing|clf|wf|gate|gt|boundary|bndry|encroach|retaining|wall|guardrail|double[- ]?fence)\b/.test(q);
-  const askUtility = /\b(utility|utilities|pipe|sewer|storm|water|gas|rcp|cmp|invert|rim)\b/.test(q);
+  const askUnknowns = /\b(unknowns?|unfamiliar|teach|learn|mystery|unrecognized)\b/.test(q);
+  const askCurbRoad = /\b(curbs?|curbing|boc|tc|fc|fl|gutters?|reveals?|lip|rolled|barrier|roads?|streets?|eop|asphalt|crowns?|shoulders?|intersections?|driveways?|dwy|aprons?|centerlines?|cl)\b/.test(q);
+  const askSidewalk = /\b(sidewalks?|sdwk|sw|walks?|walkways?|ada|prowag|ramps?|dws|parkways?|detached|attached|monolithic|cross[- ]?slopes?|running[- ]?slopes?)\b/.test(q);
+  const askCrosswalk = /\b(crosswalks?|xwalks?|zebras?|crossings?|mutcd|stripes?|striping|pedxing)\b/.test(q);
+  const askFence = /\b(fences?|fencing|clf|wf|gates?|gt|boundar(y|ies)|bndry|encroach\w*|retaining|walls?|guardrails?|double[- ]?fences?)\b/.test(q);
+  const askUtility = /\b(utilit(y|ies)|pipes?|sewers?|storm|water|gas|rcp|cmp|inverts?|rims?)\b/.test(q);
   const askSpecificCode = proposals.find((p) => {
     const ck = p.codeKey.toLowerCase();
     const nm = p.name.toLowerCase();
