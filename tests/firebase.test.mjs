@@ -398,9 +398,33 @@ test('firebase: Auth (Email/Password, Google, Guest, Sign Out) and Storage (Uplo
   const downloaded = await client.downloadStorageFile({ fullPath: uploaded.fullPath });
   assert.equal(downloaded.content, '100,5000,5000,412.5,BM\n');
 
+  const storageCheck = await client.testStorageConnection();
+  assert.equal(storageCheck.ok, true);
+  assert.equal(storageCheck.bucket, SAMPLE_CONFIG.storageBucket);
+  assert.equal(storageCheck.fullPath, 'fieldops/jsi-test-fleet');
+  assert.equal(storageCheck.itemCount, 1);
+
   await client.deleteStorageFile(uploaded.fullPath);
   const afterDel = await client.listStorageFiles('Backups');
   assert.equal(afterDel.items.length, 0);
+
+  // Actionable error on storage/unauthorized
+  const deniedSdk = {
+    ...mock.sdk,
+    storage: {
+      ...mock.sdk.storage,
+      listAll: async () => {
+        const e = new Error('User does not have permission');
+        e.code = 'storage/unauthorized';
+        throw e;
+      }
+    }
+  };
+  const deniedClient = createFirebaseClient({ sdkLoader: async () => deniedSdk });
+  await deniedClient.connect(SAMPLE_CONFIG);
+  const deniedCheck = await deniedClient.testStorageConnection();
+  assert.equal(deniedCheck.ok, false);
+  assert.match(deniedCheck.error, /storage\.rules/i);
 
   await client.disconnect();
   assert.equal(client.getStatus().connected, false);

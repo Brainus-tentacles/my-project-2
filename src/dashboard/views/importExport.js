@@ -119,6 +119,7 @@ export function renderImportExport(container, { store, openViewer, toast, autoSy
   let fbStorageLoaded = false;
   let fbStorageLoading = false;
   let fbStorageError = '';
+  let fbStorageTestResult = null;
   let fbAuthEmail = store.getFirebaseConfig().accountEmail || '';
   let fbAuthName = store.getState().senderIdentity || store.getFirebaseConfig().accountName || '';
   let fbFcmDevices = [];
@@ -2539,15 +2540,30 @@ export function renderImportExport(container, { store, openViewer, toast, autoSy
                 </p>
               </div>
               <div class="od-browser-controls">
+                <button type="button" class="btn btn-sm btn-secondary" id="fb-storage-test-btn" ${!storageEnabled ? 'disabled' : ''}>Test Bucket</button>
                 <button type="button" class="btn btn-sm btn-secondary" id="fb-storage-up-btn" ${!storageEnabled || !fbStorageSubfolder ? 'disabled' : ''}>↑ Up</button>
                 <button type="button" class="btn btn-sm btn-secondary" id="fb-storage-refresh-btn" ${!storageEnabled ? 'disabled' : ''}>↻ Refresh</button>
               </div>
             </div>
 
             ${storageEnabled ? `
-              <div class="od-path-bar">
+              <div class="od-path-bar" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
                 <span class="mono">fieldops/${escapeHtml(cfg.workspaceId)}${fbStorageSubfolder ? `/${escapeHtml(fbStorageSubfolder)}` : ''}</span>
+                <div style="display:flex;gap:4px;flex-wrap:wrap;">
+                  ${['', 'Backups', 'CAD', 'FieldNotes', 'Messenger'].map((sub) => {
+                    const label = sub || 'Root';
+                    const active = fbStorageSubfolder === sub;
+                    return `<button type="button" class="btn btn-sm ${active ? 'btn-primary' : 'btn-secondary'}" data-fb-jump-dir="${escapeHtml(sub)}">${label}</button>`;
+                  }).join('')}
+                </div>
               </div>
+              ${fbStorageTestResult ? `
+                <div class="fb-test-banner ${fbStorageTestResult.ok ? 'is-ok' : 'is-err'}">
+                  ${fbStorageTestResult.ok
+                    ? `✔ Storage bucket <code class="mono">${escapeHtml(fbStorageTestResult.bucket)}</code> ready (${escapeHtml(fbStorageTestResult.latencyMs)} ms, ${escapeHtml(fbStorageTestResult.itemCount)} item(s) at root).`
+                    : `✖ ${escapeHtml(fbStorageTestResult.error)}`}
+                </div>
+              ` : ''}
               ${fbStorageError ? `<div class="od-error-box">${escapeHtml(fbStorageError)}</div>` : ''}
               ${fbStorageLoading
                 ? `<div class="empty-state">Loading Firebase Storage files…</div>`
@@ -3064,6 +3080,31 @@ export function renderImportExport(container, { store, openViewer, toast, autoSy
         fbBusyText = '';
         draw();
       }
+    });
+
+    host.querySelector('#fb-storage-test-btn')?.addEventListener('click', async () => {
+      if (!firebaseClient?.testStorageConnection) return;
+      fbBusyText = 'Testing Firebase Storage bucket…';
+      fbStorageError = '';
+      fbStorageTestResult = null;
+      draw();
+      try {
+        await firebaseClient.connect(store.getFirebaseConfig());
+        fbStorageTestResult = await firebaseClient.testStorageConnection();
+        toast(fbStorageTestResult.ok ? 'Firebase Storage bucket is ready!' : fbStorageTestResult.error);
+      } catch (err) {
+        fbStorageTestResult = { ok: false, error: err?.message || 'Storage test failed' };
+        toast(fbStorageTestResult.error);
+      } finally {
+        fbBusyText = '';
+        draw();
+      }
+    });
+
+    host.querySelectorAll('[data-fb-jump-dir]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        loadFirebaseStorageListing(btn.getAttribute('data-fb-jump-dir') || '');
+      });
     });
 
     host.querySelector('#fb-storage-refresh-btn')?.addEventListener('click', () => {
