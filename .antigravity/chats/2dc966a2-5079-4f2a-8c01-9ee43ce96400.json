@@ -1048,6 +1048,18 @@
       "created_at": "2026-12-22T10:33:23.185Z",
       "sender": "macOS",
       "is_cancelled": false
+    },
+    {
+      "id": "3b1ab8b8-7523-4f6a-8964-24928c20410a",
+      "role": "user",
+      "content": "BPL-uYREvizhZ9pOWsD2rl_IhbX1xovPuSYCIQShl7KSCgPUC75rmQRR7d3Rw-pTnIossTI786dcYl3x5rSJ0E8",
+      "status": "pending",
+      "model": "gemini-helium-high",
+      "client_type": "gemini-bridge",
+      "parent_message_id": null,
+      "created_at": "2026-12-22T12:03:40.502Z",
+      "sender": "ios",
+      "is_cancelled": false
     }
   ]
 }
