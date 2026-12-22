@@ -51,6 +51,12 @@ import {
   uploadOneDriveFile
 } from '../onedrive.js';
 import { PLATFORM_META, getPlatformInfo, saveDeviceLabel } from '../platform.js';
+import {
+  DEFAULT_FIREBASE_WORKSPACE_ID,
+  isFirebaseConfigValid,
+  normalizeWorkspaceId,
+  parseFirebaseConfigInput
+} from '../firebase.js';
 
 function triggerDownload(filename, content, mimeType) {
   const blob = content instanceof Blob ? content : new Blob([content], { type: mimeType });
@@ -71,9 +77,12 @@ function safeSlug(name) {
     .replace(/^-+|-+$/g, '') || 'project';
 }
 
-export function renderImportExport(container, { store, openViewer, toast, autoSync = null, initialTab = 'general' }) {
+export function renderImportExport(container, { store, openViewer, toast, autoSync = null, firebaseClient = null, initialTab = 'general' }) {
   let activeTab =
-    initialTab === 'magnet' || initialTab === 'civil3d' || initialTab === 'onedrive'
+    initialTab === 'magnet' ||
+    initialTab === 'civil3d' ||
+    initialTab === 'onedrive' ||
+    initialTab === 'firebase'
       ? initialTab
       : 'general';
   let pasteText = '';
@@ -96,6 +105,35 @@ export function renderImportExport(container, { store, openViewer, toast, autoSy
   let odLocalFiles = [];
   let odLocalSubfolder = '';
   let odShowSetup = !isOneDriveConnected();
+
+  // Firebase UI state
+  let fbShowSetup = !isFirebaseConfigValid(store.getFirebaseConfig());
+  let fbSnippetText = '';
+  let fbBusyText = '';
+  let fbError = '';
+  let fbTestResult = null;
+  let fbStorageSubfolder = '';
+  let fbStorageFiles = [];
+  let fbStorageLoaded = false;
+  let fbStorageLoading = false;
+  let fbStorageError = '';
+  let fbAuthEmail = store.getFirebaseConfig().accountEmail || '';
+  let fbAuthName = store.getState().senderIdentity || store.getFirebaseConfig().accountName || '';
+
+  const unsubFirebaseStatus = firebaseClient?.subscribeStatus
+    ? firebaseClient.subscribeStatus((st) => {
+        if (st.user) {
+          const cur = store.getFirebaseConfig();
+          if (cur.accountEmail !== st.user.email || cur.accountName !== st.user.displayName) {
+            store.updateFirebaseConfig({
+              accountEmail: st.user.email || '',
+              accountName: st.user.displayName || ''
+            });
+          }
+        }
+        if (activeTab === 'firebase') draw();
+      })
+    : null;
 
   function markFieldBookExport(flagKey) {
     const fb = store.getFieldBook();
@@ -275,13 +313,8 @@ export function renderImportExport(container, { store, openViewer, toast, autoSy
 
   function draw() {
     const project = store.getActiveProject();
-    if (!project) {
-      container.innerHTML = `<div class="empty-state">Select a project first.</div>`;
-      return;
-    }
-
-    const fb = store.getFieldBook();
-    const slug = safeSlug(project.name);
+    const fb = project ? store.getFieldBook() : null;
+    const slug = project ? safeSlug(project.name) : 'project';
 
     container.innerHTML = `
       <div class="ie-top-bar">
@@ -289,9 +322,12 @@ export function renderImportExport(container, { store, openViewer, toast, autoSy
           <button type="button" role="tab" aria-selected="${activeTab === 'general'}" class="subtab-btn ${activeTab === 'general' ? 'active' : ''}" data-ie-tab="general">⇄ All Formats</button>
           <button type="button" role="tab" aria-selected="${activeTab === 'magnet'}" class="subtab-btn ${activeTab === 'magnet' ? 'active' : ''}" data-ie-tab="magnet">📡 Topcon MAGNET Field</button>
           <button type="button" role="tab" aria-selected="${activeTab === 'civil3d'}" class="subtab-btn ${activeTab === 'civil3d' ? 'active' : ''}" data-ie-tab="civil3d">📐 Autodesk Civil 3D</button>
+          <button type="button" role="tab" aria-selected="${activeTab === 'firebase'}" class="subtab-btn ${activeTab === 'firebase' ? 'active' : ''}" data-ie-tab="firebase">🔥 Firebase</button>
           <button type="button" role="tab" aria-selected="${activeTab === 'onedrive'}" class="subtab-btn ${activeTab === 'onedrive' ? 'active' : ''}" data-ie-tab="onedrive">☁ OneDrive</button>
         </div>
-        <span class="chip">${escapeHtml(project.points.length)} pts • ${escapeHtml(project.linework.length)} lines</span>
+        ${project
+          ? `<span class="chip">${escapeHtml(project.points.length)} pts • ${escapeHtml(project.linework.length)} lines</span>`
+          : `<span class="chip">No active project</span>`}
       </div>
       <div id="ie-tab-body"></div>
     `;
@@ -304,6 +340,16 @@ export function renderImportExport(container, { store, openViewer, toast, autoSy
     });
 
     const host = container.querySelector('#ie-tab-body');
+    if (activeTab === 'firebase') {
+      renderFirebaseTab(host, project, fb, slug);
+      return;
+    }
+
+    if (!project) {
+      host.innerHTML = `<div class="empty-state">Select or create a project first — or open the <strong>🔥 Firebase</strong> tab to sync your projects from the cloud.</div>`;
+      return;
+    }
+
     if (activeTab === 'magnet') {
       renderMagnetTab(host, project, fb, slug);
     } else if (activeTab === 'civil3d') {
@@ -1990,5 +2036,903 @@ export function renderImportExport(container, { store, openViewer, toast, autoSy
     });
   }
 
+  /* =========================================================
+   * TAB 5: Firebase (Firestore Live Sync + Auth + Storage)
+   * ========================================================= */
+  async function loadFirebaseStorageListing(subfolder = fbStorageSubfolder) {
+    if (!firebaseClient) return;
+    const cfg = store.getFirebaseConfig();
+    if (!isFirebaseConfigValid(cfg) || !cfg.storageBucket) return;
+    fbStorageLoading = true;
+    fbStorageError = '';
+    fbStorageSubfolder = subfolder;
+    draw();
+    try {
+      await firebaseClient.connect(cfg);
+      const res = await firebaseClient.listStorageFiles(subfolder);
+      fbStorageSubfolder = res.path;
+      fbStorageFiles = res.items;
+      fbStorageLoaded = true;
+    } catch (err) {
+      fbStorageError = err?.message || 'Could not list Firebase Storage files.';
+    } finally {
+      fbStorageLoading = false;
+      draw();
+    }
+  }
+
+  async function uploadProjectToFirebaseStorage(kind, project, fb, slug) {
+    if (!firebaseClient) return;
+    if (!project) {
+      toast('Select or create a project first');
+      return;
+    }
+    const cfg = store.getFirebaseConfig();
+    let fileName = '';
+    let content = '';
+    let mime = 'text/plain;charset=utf-8';
+    let targetSub = fbStorageSubfolder;
+
+    switch (kind) {
+      case 'backup': {
+        const bundle = store.exportProjectBundle(project.id);
+        fileName = `${safeSlug(`${project.jobNumber}-${slug}`)}-fieldops-backup.json`;
+        content = JSON.stringify(bundle, null, 2);
+        mime = 'application/json';
+        targetSub = targetSub || 'Backups';
+        break;
+      }
+      case 'csv':
+        fileName = `${slug}-points-pnezd.csv`;
+        content = serializeCsvPoints(project.points || []);
+        mime = 'text/csv;charset=utf-8';
+        break;
+      case 'dxf':
+        fileName = `${slug}.dxf`;
+        content = serializeDxf(project);
+        mime = 'application/dxf';
+        break;
+      case 'landxml':
+        fileName = `${slug}-civil3d.xml`;
+        content = serializeCivil3dLandXmlEnhanced(project, fb);
+        mime = 'application/xml';
+        break;
+      case 'fbk':
+        fileName = `${slug}-civil3d.fbk`;
+        content = serializeCivil3dFbkEnhanced(project, fb);
+        break;
+      case 'rw5':
+        fileName = `${slug}-magnet.rw5`;
+        content = serializeMagnetRawRw5(project, fb);
+        break;
+      case 'mxl':
+        fileName = `${slug}-codes.mxl`;
+        content = serializeMagnetCodeLibraryMxl(project);
+        mime = 'application/xml';
+        break;
+      case 'geojson':
+        fileName = `${slug}.geojson`;
+        content = JSON.stringify(serializeGeoJson(project), null, 2);
+        mime = 'application/geo+json';
+        break;
+      case 'scr':
+        fileName = `${slug}.scr`;
+        content = serializeAutoCadScript(project);
+        break;
+      default:
+        return;
+    }
+
+    fbBusyText = `Uploading ${fileName} to Firebase Storage…`;
+    fbError = '';
+    draw();
+    try {
+      await firebaseClient.connect(cfg);
+      const uploaded = await firebaseClient.uploadStorageFile({
+        subfolder: targetSub,
+        fileName,
+        content,
+        contentType: mime
+      });
+      if (kind === 'dxf') markFieldBookExport('exportedDxf');
+      if (kind === 'csv') markFieldBookExport('exportedPnezd');
+      store.updateFirebaseConfig({
+        lastSyncAt: Date.now(),
+        lastSyncStatus: `Uploaded ${uploaded.name}`
+      });
+      toast(`Uploaded to Firebase Storage: ${uploaded.fullPath}`);
+      fbStorageLoaded = false;
+      await loadFirebaseStorageListing(targetSub);
+    } catch (err) {
+      fbError = err?.message || 'Firebase Storage upload failed';
+      toast(fbError);
+    } finally {
+      fbBusyText = '';
+      draw();
+    }
+  }
+
+  function renderFirebaseTab(host, project, fb, slug) {
+    const cfg = store.getFirebaseConfig();
+    const configured = isFirebaseConfigValid(cfg);
+    const status = firebaseClient?.getStatus?.() || {
+      configured,
+      connected: false,
+      live: false,
+      storageReady: false,
+      user: null,
+      lastError: ''
+    };
+    const user = status.user;
+    const state = store.getState();
+    const totalPoints = (state.projects || []).reduce((acc, p) => acc + (p.points?.length || 0), 0);
+    const fleetDevices = store.getSyncedDevices();
+    const selfInfo = getPlatformInfo();
+    const storageEnabled = Boolean(configured && cfg.storageBucket);
+    const subSegs = fbStorageSubfolder.split('/').filter(Boolean);
+    const parentSub = subSegs.length > 1 ? subSegs.slice(0, -1).join('/') : '';
+
+    if (storageEnabled && status.connected && !fbStorageLoaded && !fbStorageLoading && !fbStorageError) {
+      loadFirebaseStorageListing(fbStorageSubfolder);
+    }
+
+    const statusBadgeClass = status.live
+      ? 'fb-chip-live'
+      : status.connected
+        ? 'od-chip-connected'
+        : '';
+    const statusBadgeText = status.live
+      ? '🔥 Live Sync'
+      : status.connected
+        ? '● Connected'
+        : configured
+          ? '○ Ready to connect'
+          : '○ Not configured';
+
+    host.innerHTML = `
+      <div class="od-stack">
+        <!-- Firebase Connection & Firestore Live Sync -->
+        <section class="panel ie-card">
+          <div class="panel-header">
+            <div>
+              <h3>🔥 Firebase Cloud Sync (Firestore, Auth &amp; Storage)</h3>
+              <p class="panel-sub">
+                ${configured
+                  ? `Project <code class="mono">${escapeHtml(cfg.projectId)}</code> • Workspace <code class="mono">workspaces/${escapeHtml(cfg.workspaceId)}</code>`
+                  : 'Connect your Firebase project for instant real-time Firestore sync across Desktop, Android, iOS &amp; Web, crew Authentication, and CAD file Storage.'}
+              </p>
+            </div>
+            <div class="od-head-badges">
+              <span class="chip ${statusBadgeClass}">${statusBadgeText}</span>
+              <button type="button" class="btn btn-sm btn-secondary" id="fb-toggle-setup">${fbShowSetup ? 'Hide Setup' : 'Configure'}</button>
+              ${status.connected ? `<button type="button" class="btn btn-sm btn-danger" id="fb-disconnect-btn">Disconnect</button>` : ''}
+            </div>
+          </div>
+
+          <div class="od-autosync-bar">
+            <div class="fb-toggle-group">
+              <label class="ditfa-check-pill od-autosync-toggle">
+                <input type="checkbox" id="fb-enabled-toggle" ${cfg.enabled !== false ? 'checked' : ''} />
+                <span><strong>Enable Firebase Sync</strong></span>
+              </label>
+              <label class="ditfa-check-pill od-autosync-toggle">
+                <input type="checkbox" id="fb-realtime-toggle" ${cfg.realtimeEnabled !== false ? 'checked' : ''} />
+                <span><strong>Real-time live updates</strong> (onSnapshot)</span>
+              </label>
+              <label class="ditfa-check-pill od-autosync-toggle">
+                <input type="checkbox" id="fb-require-auth-toggle" ${cfg.requireAuth ? 'checked' : ''} />
+                <span>Require sign-in</span>
+              </label>
+            </div>
+            <div class="od-autosync-controls">
+              <button type="button" class="btn btn-sm btn-secondary" id="fb-test-btn" ${!configured ? 'disabled' : ''}>Test Connection</button>
+              <button type="button" class="btn btn-sm btn-primary" id="fb-sync-now-btn" ${!configured || (cfg.requireAuth && !user) ? 'disabled' : ''}>Sync Now</button>
+            </div>
+          </div>
+
+          <div class="fb-metrics-row">
+            <div class="fb-metric-card">
+              <span class="fb-metric-label">Projects</span>
+              <strong>${escapeHtml((state.projects || []).length)}</strong>
+            </div>
+            <div class="fb-metric-card">
+              <span class="fb-metric-label">Total Points</span>
+              <strong>${escapeHtml(totalPoints)}</strong>
+            </div>
+            <div class="fb-metric-card">
+              <span class="fb-metric-label">Messages</span>
+              <strong>${escapeHtml((state.messages || []).length)}</strong>
+            </div>
+            <div class="fb-metric-card">
+              <span class="fb-metric-label">Fleet Devices</span>
+              <strong>${escapeHtml(fleetDevices.length || 1)}</strong>
+            </div>
+          </div>
+
+          ${cfg.lastSyncAt ? `
+            <div class="od-sync-strip">
+              <span>Last Firebase sync: <strong>${escapeHtml(formatRelativeTime(cfg.lastSyncAt))}</strong></span>
+              ${cfg.lastSyncStatus ? `<span>• ${escapeHtml(cfg.lastSyncStatus)}</span>` : ''}
+              <span>• Device: <code class="mono">${escapeHtml(selfInfo.deviceLabel)}</code></span>
+            </div>
+          ` : ''}
+
+          ${fbTestResult ? `
+            <div class="fb-test-banner ${fbTestResult.ok ? 'is-ok' : 'is-err'}">
+              ${fbTestResult.ok
+                ? `✔ Connected to Firestore in ${escapeHtml(fbTestResult.latencyMs)} ms — found ${escapeHtml(fbTestResult.projectCount)} project(s), ${escapeHtml(fbTestResult.messageCount)} message(s), ${escapeHtml(fbTestResult.deviceCount)} device(s).`
+                : `✖ ${escapeHtml(fbTestResult.error)}`}
+            </div>
+          ` : ''}
+
+          ${fbBusyText ? `<div class="od-busy-banner">${escapeHtml(fbBusyText)}</div>` : ''}
+          ${fbError || status.lastError ? `<div class="od-error-box">${escapeHtml(fbError || status.lastError)}</div>` : ''}
+
+          ${fbShowSetup ? `
+            <div class="fb-paste-box">
+              <label class="field">
+                <span><strong>Quick Setup:</strong> Paste your <code>firebaseConfig</code> snippet from Firebase Console (or JSON)</span>
+                <textarea class="input mono" id="fb-snippet-input" rows="4" placeholder="const firebaseConfig = {&#10;  apiKey: &quot;AIza...&quot;,&#10;  authDomain: &quot;your-project.firebaseapp.com&quot;,&#10;  projectId: &quot;your-project&quot;,&#10;  storageBucket: &quot;your-project.firebasestorage.app&quot;,&#10;  messagingSenderId: &quot;123456789&quot;,&#10;  appId: &quot;1:123456789:web:abcdef&quot;&#10;};">${escapeHtml(fbSnippetText)}</textarea>
+              </label>
+              <div class="form-actions" style="margin-top:8px;">
+                <button type="button" class="btn btn-sm btn-secondary" id="fb-parse-snippet-btn">Parse &amp; Fill Fields</button>
+              </div>
+            </div>
+
+            <form class="od-setup-form" id="fb-setup-form">
+              <div class="form-grid">
+                <label class="field">
+                  <span>Project ID *</span>
+                  <input class="input mono" name="projectId" required value="${escapeHtml(cfg.projectId)}" placeholder="my-jsi-fieldops" />
+                </label>
+                <label class="field">
+                  <span>Web API Key *</span>
+                  <input class="input mono" name="apiKey" required value="${escapeHtml(cfg.apiKey)}" placeholder="AIzaSy..." />
+                </label>
+                <label class="field">
+                  <span>Auth Domain</span>
+                  <input class="input mono" name="authDomain" value="${escapeHtml(cfg.authDomain)}" placeholder="my-jsi-fieldops.firebaseapp.com" />
+                </label>
+                <label class="field">
+                  <span>Storage Bucket</span>
+                  <input class="input mono" name="storageBucket" value="${escapeHtml(cfg.storageBucket)}" placeholder="my-jsi-fieldops.firebasestorage.app" />
+                </label>
+                <label class="field">
+                  <span>App ID</span>
+                  <input class="input mono" name="appId" value="${escapeHtml(cfg.appId)}" placeholder="1:123456789:web:abcdef" />
+                </label>
+                <label class="field">
+                  <span>Messaging Sender ID</span>
+                  <input class="input mono" name="messagingSenderId" value="${escapeHtml(cfg.messagingSenderId)}" placeholder="123456789" />
+                </label>
+                <label class="field">
+                  <span>Shared Workspace ID (Firestore path)</span>
+                  <input class="input mono" name="workspaceId" value="${escapeHtml(cfg.workspaceId || DEFAULT_FIREBASE_WORKSPACE_ID)}" placeholder="jsi-fieldops-sync-v1" />
+                </label>
+                <label class="field">
+                  <span>Measurement ID (optional)</span>
+                  <input class="input mono" name="measurementId" value="${escapeHtml(cfg.measurementId)}" placeholder="G-XXXXXXXXXX" />
+                </label>
+              </div>
+
+              <div class="form-actions">
+                <button type="submit" class="btn btn-primary">Save &amp; Connect Firebase</button>
+                <button type="button" class="btn btn-secondary" id="fb-clear-config-btn">Clear Config</button>
+              </div>
+            </form>
+          ` : ''}
+        </section>
+
+        <!-- Firebase Authentication -->
+        <section class="panel ie-card">
+          <div class="panel-header">
+            <div>
+              <h3>🔐 Firebase Crew Authentication</h3>
+              <p class="panel-sub">
+                ${user
+                  ? `Signed in as <strong>${escapeHtml(user.displayName || user.email || (user.isAnonymous ? 'Guest Crew' : user.uid))}</strong>${user.email ? ` (${escapeHtml(user.email)})` : ''}`
+                  : 'Sign in with your Firebase account to access secured Firestore &amp; Storage rules.'}
+              </p>
+            </div>
+            <div class="od-head-badges">
+              <span class="chip ${user ? 'od-chip-connected' : ''}">${user ? (user.isAnonymous ? '● Guest' : '● Signed In') : '○ Signed Out'}</span>
+              ${user ? `<button type="button" class="btn btn-sm btn-danger" id="fb-signout-btn">Sign Out</button>` : ''}
+            </div>
+          </div>
+
+          ${user ? `
+            <div class="od-sync-strip">
+              <span>UID: <code class="mono">${escapeHtml(user.uid)}</code></span>
+              ${user.displayName ? `<span>• Name: <strong>${escapeHtml(user.displayName)}</strong></span>` : ''}
+              ${user.email ? `<span>• Email: <strong>${escapeHtml(user.email)}</strong></span>` : ''}
+            </div>
+          ` : `
+            <form class="fb-auth-form" id="fb-auth-form">
+              <div class="form-grid">
+                <label class="field">
+                  <span>Email</span>
+                  <input class="input" type="email" name="email" id="fb-auth-email" value="${escapeHtml(fbAuthEmail)}" placeholder="crew@johnstonssurveying.com" />
+                </label>
+                <label class="field">
+                  <span>Password</span>
+                  <input class="input" type="password" name="password" id="fb-auth-password" placeholder="••••••••" />
+                </label>
+                <label class="field field-span-2">
+                  <span>Crew Display Name (for new accounts)</span>
+                  <input class="input" type="text" name="displayName" id="fb-auth-name" value="${escapeHtml(fbAuthName)}" placeholder="e.g. Alex — Party Chief" />
+                </label>
+              </div>
+              <div class="form-actions">
+                <button type="submit" class="btn btn-primary" id="fb-signin-email-btn" ${!configured ? 'disabled' : ''}>Sign In with Email</button>
+                <button type="button" class="btn btn-secondary" id="fb-signup-email-btn" ${!configured ? 'disabled' : ''}>Create Account</button>
+                <button type="button" class="btn btn-secondary" id="fb-signin-google-btn" ${!configured ? 'disabled' : ''}>Sign In with Google</button>
+                <button type="button" class="btn btn-secondary" id="fb-signin-anon-btn" ${!configured ? 'disabled' : ''}>Guest Access</button>
+              </div>
+            </form>
+          `}
+        </section>
+
+        <!-- Firebase Storage Deliverables & File Browser -->
+        <div class="ie-grid">
+          <section class="panel ie-card">
+            <div class="panel-header">
+              <div>
+                <h3>Send Project to Firebase Storage</h3>
+                <p class="panel-sub">
+                  ${project
+                    ? `Active job: <strong>${escapeHtml(project.jobNumber)} • ${escapeHtml(project.name)}</strong>`
+                    : 'Create or sync a project to upload deliverables.'}
+                </p>
+              </div>
+            </div>
+
+            <div class="export-list">
+              <div class="export-row">
+                <div>
+                  <strong>Full Project Backup (.json)</strong>
+                  <p class="muted-small">Saves points, linework, notes, field book &amp; sketch to <code>Backups/</code></p>
+                </div>
+                <button type="button" class="btn btn-sm btn-primary" data-fb-upload="backup" ${!storageEnabled || !project ? 'disabled' : ''}>Backup Now</button>
+              </div>
+              <div class="export-row">
+                <div>
+                  <strong>AutoCAD Drawing (.dxf)</strong>
+                  <p class="muted-small">2D/3D points, linework &amp; layers for CAD drafting</p>
+                </div>
+                <button type="button" class="btn btn-sm btn-secondary" data-fb-upload="dxf" ${!storageEnabled || !project ? 'disabled' : ''}>Upload DXF</button>
+              </div>
+              <div class="export-row">
+                <div>
+                  <strong>Civil 3D LandXML 1.2 (.xml)</strong>
+                  <p class="muted-small">CgPoints, PlanFeatures, Parcels &amp; coordinate system</p>
+                </div>
+                <button type="button" class="btn btn-sm btn-secondary" data-fb-upload="landxml" ${!storageEnabled || !project ? 'disabled' : ''}>Upload XML</button>
+              </div>
+              <div class="export-row">
+                <div>
+                  <strong>Points PNEZD (.csv)</strong>
+                  <p class="muted-small">Survey point table ready for Civil 3D &amp; MAGNET</p>
+                </div>
+                <button type="button" class="btn btn-sm btn-secondary" data-fb-upload="csv" ${!storageEnabled || !project ? 'disabled' : ''}>Upload CSV</button>
+              </div>
+              <div class="export-row">
+                <div>
+                  <strong>Topcon MAGNET Raw (.rw5)</strong>
+                  <p class="muted-small">Raw observation log with setup &amp; F2F codes</p>
+                </div>
+                <button type="button" class="btn btn-sm btn-secondary" data-fb-upload="rw5" ${!storageEnabled || !project ? 'disabled' : ''}>Upload RW5</button>
+              </div>
+              <div class="export-row">
+                <div>
+                  <strong>Upload Any Local File (.dwg, .dxf, .pdf, photos)</strong>
+                  <p class="muted-small">Uploads directly into current Firebase Storage folder</p>
+                </div>
+                <label class="btn btn-sm btn-secondary od-file-label ${!storageEnabled ? 'is-disabled' : ''}">
+                  Choose File
+                  <input type="file" id="fb-storage-upload-input" hidden ${!storageEnabled ? 'disabled' : ''} />
+                </label>
+              </div>
+            </div>
+          </section>
+
+          <section class="panel ie-card">
+            <div class="panel-header">
+              <div>
+                <h3>Firebase Storage Browser</h3>
+                <p class="panel-sub">
+                  ${storageEnabled
+                    ? `Bucket: <code class="mono">${escapeHtml(cfg.storageBucket)}</code>`
+                    : 'Add your Firebase Storage Bucket above to browse and share files.'}
+                </p>
+              </div>
+              <div class="od-browser-controls">
+                <button type="button" class="btn btn-sm btn-secondary" id="fb-storage-up-btn" ${!storageEnabled || !fbStorageSubfolder ? 'disabled' : ''}>↑ Up</button>
+                <button type="button" class="btn btn-sm btn-secondary" id="fb-storage-refresh-btn" ${!storageEnabled ? 'disabled' : ''}>↻ Refresh</button>
+              </div>
+            </div>
+
+            ${storageEnabled ? `
+              <div class="od-path-bar">
+                <span class="mono">fieldops/${escapeHtml(cfg.workspaceId)}${fbStorageSubfolder ? `/${escapeHtml(fbStorageSubfolder)}` : ''}</span>
+              </div>
+              ${fbStorageError ? `<div class="od-error-box">${escapeHtml(fbStorageError)}</div>` : ''}
+              ${fbStorageLoading
+                ? `<div class="empty-state">Loading Firebase Storage files…</div>`
+                : fbStorageFiles.length === 0
+                  ? `<div class="empty-state">No files in this folder yet. Upload a backup or deliverable on the left.</div>`
+                  : `<div class="od-file-list">
+                      ${fbStorageFiles.map((item) => `
+                        <div class="od-file-row">
+                          <div class="od-file-info">
+                            <strong>${item.isFolder ? '📁' : '📄'} ${escapeHtml(item.name)}</strong>
+                            <span class="muted-small">${item.isFolder ? 'Folder' : `${escapeHtml(formatFileSize(item.size))}${item.updated ? ` • ${escapeHtml(formatRelativeTime(item.updated))}` : ''}`}</span>
+                          </div>
+                          <div class="od-file-actions">
+                            ${item.isFolder
+                              ? `<button type="button" class="btn btn-sm btn-secondary" data-fb-open-dir="${escapeHtml(item.name)}">Open</button>`
+                              : `
+                                <button type="button" class="btn btn-sm btn-primary" data-fb-import="${escapeHtml(item.fullPath)}">Import</button>
+                                <button type="button" class="btn btn-sm btn-secondary" data-fb-dl="${escapeHtml(item.fullPath)}">Download</button>
+                                <button type="button" class="btn btn-sm btn-secondary" data-fb-copy="${escapeHtml(item.fullPath)}">Link</button>
+                                <button type="button" class="btn btn-sm btn-danger" data-fb-del="${escapeHtml(item.fullPath)}">Delete</button>
+                              `}
+                          </div>
+                        </div>
+                      `).join('')}
+                    </div>`}
+            ` : `
+              <div class="empty-state">
+                Configure your Firebase <code>storageBucket</code> above to back up and share DWG/DXF drawings, backups, and field files.
+              </div>
+            `}
+          </section>
+        </div>
+      </div>
+    `;
+
+    // --- Event bindings for Firebase tab ---
+    host.querySelector('#fb-toggle-setup')?.addEventListener('click', () => {
+      fbShowSetup = !fbShowSetup;
+      draw();
+    });
+
+    host.querySelector('#fb-snippet-input')?.addEventListener('input', (e) => {
+      fbSnippetText = e.target.value;
+    });
+
+    host.querySelector('#fb-parse-snippet-btn')?.addEventListener('click', () => {
+      const parsed = parseFirebaseConfigInput(fbSnippetText);
+      if (!parsed.ok) {
+        fbError = parsed.error;
+        toast(parsed.error);
+        draw();
+        return;
+      }
+      fbError = '';
+      store.updateFirebaseConfig(parsed.config);
+      toast(`Parsed Firebase config for project "${parsed.config.projectId}"`);
+      draw();
+    });
+
+    host.querySelector('#fb-setup-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const nextCfg = store.updateFirebaseConfig({
+        enabled: true,
+        projectId: String(fd.get('projectId') || '').trim(),
+        apiKey: String(fd.get('apiKey') || '').trim(),
+        authDomain: String(fd.get('authDomain') || '').trim(),
+        storageBucket: String(fd.get('storageBucket') || '').trim(),
+        appId: String(fd.get('appId') || '').trim(),
+        messagingSenderId: String(fd.get('messagingSenderId') || '').trim(),
+        workspaceId: normalizeWorkspaceId(fd.get('workspaceId') || DEFAULT_FIREBASE_WORKSPACE_ID),
+        measurementId: String(fd.get('measurementId') || '').trim()
+      });
+
+      if (!isFirebaseConfigValid(nextCfg)) {
+        toast('Project ID and Web API Key are required');
+        return;
+      }
+
+      fbBusyText = 'Connecting to Firebase…';
+      fbError = '';
+      fbTestResult = null;
+      draw();
+      try {
+        if (firebaseClient) {
+          await firebaseClient.connect(nextCfg);
+        }
+        fbShowSetup = false;
+        fbStorageLoaded = false;
+        autoSync?.refreshStatus?.();
+        if (!nextCfg.requireAuth || firebaseClient?.getCurrentUser?.()) {
+          const res = await autoSync?.syncNow?.({ reason: 'firebase-connect', force: true });
+          if (res?.ok) {
+            toast(`Firebase connected & synced: ${res.summary}`);
+          } else if (res?.error) {
+            fbError = res.error;
+            toast(`Firebase connected — sync note: ${res.error}`);
+          } else {
+            toast(`Connected to Firebase (${nextCfg.projectId})`);
+          }
+        } else {
+          toast(`Connected to Firebase (${nextCfg.projectId}) — sign in below to sync`);
+        }
+      } catch (err) {
+        fbError = err?.message || 'Could not connect to Firebase';
+        toast(fbError);
+      } finally {
+        fbBusyText = '';
+        draw();
+      }
+    });
+
+    host.querySelector('#fb-clear-config-btn')?.addEventListener('click', async () => {
+      await firebaseClient?.disconnect?.();
+      store.updateFirebaseConfig({
+        apiKey: '',
+        authDomain: '',
+        projectId: '',
+        storageBucket: '',
+        messagingSenderId: '',
+        appId: '',
+        measurementId: '',
+        accountEmail: '',
+        accountName: '',
+        lastSyncAt: null,
+        lastSyncStatus: ''
+      });
+      fbSnippetText = '';
+      fbTestResult = null;
+      fbError = '';
+      fbStorageFiles = [];
+      fbStorageLoaded = false;
+      fbShowSetup = true;
+      autoSync?.refreshStatus?.();
+      toast('Firebase configuration cleared');
+      draw();
+    });
+
+    host.querySelector('#fb-disconnect-btn')?.addEventListener('click', async () => {
+      await firebaseClient?.disconnect?.();
+      store.updateFirebaseConfig({ enabled: false });
+      fbStorageLoaded = false;
+      fbStorageFiles = [];
+      fbTestResult = null;
+      autoSync?.refreshStatus?.();
+      toast('Disconnected from Firebase');
+      draw();
+    });
+
+    host.querySelector('#fb-enabled-toggle')?.addEventListener('change', async (e) => {
+      const enabled = e.target.checked;
+      store.updateFirebaseConfig({ enabled });
+      if (!enabled) {
+        firebaseClient?.stopRealtimeSync?.();
+      }
+      autoSync?.refreshStatus?.();
+      toast(enabled ? 'Firebase Sync enabled' : 'Firebase Sync paused');
+      if (enabled && isFirebaseConfigValid(store.getFirebaseConfig())) {
+        autoSync?.syncNow?.({ reason: 'firebase-toggle', force: true });
+      }
+      draw();
+    });
+
+    host.querySelector('#fb-realtime-toggle')?.addEventListener('change', async (e) => {
+      const realtimeEnabled = e.target.checked;
+      store.updateFirebaseConfig({ realtimeEnabled });
+      if (realtimeEnabled) {
+        await autoSync?.ensureFirebaseRealtime?.();
+        toast('Real-time Firestore sync enabled');
+      } else {
+        firebaseClient?.stopRealtimeSync?.();
+        toast('Real-time Firestore listener paused');
+      }
+      autoSync?.refreshStatus?.();
+      draw();
+    });
+
+    host.querySelector('#fb-require-auth-toggle')?.addEventListener('change', (e) => {
+      store.updateFirebaseConfig({ requireAuth: e.target.checked });
+      autoSync?.refreshStatus?.();
+      toast(e.target.checked ? 'Sync now requires Firebase sign-in' : 'Sync allowed without sign-in');
+      draw();
+    });
+
+    host.querySelector('#fb-test-btn')?.addEventListener('click', async () => {
+      if (!firebaseClient) return;
+      fbBusyText = 'Testing Firestore connection…';
+      fbError = '';
+      fbTestResult = null;
+      draw();
+      try {
+        await firebaseClient.connect(store.getFirebaseConfig());
+        fbTestResult = await firebaseClient.testConnection();
+        toast(fbTestResult.ok ? 'Firebase Firestore connection succeeded!' : fbTestResult.error);
+      } catch (err) {
+        fbTestResult = { ok: false, error: err?.message || 'Connection test failed' };
+        toast(fbTestResult.error);
+      } finally {
+        fbBusyText = '';
+        draw();
+      }
+    });
+
+    host.querySelector('#fb-sync-now-btn')?.addEventListener('click', async () => {
+      if (!autoSync) return;
+      fbBusyText = 'Syncing with Firebase Firestore…';
+      fbError = '';
+      draw();
+      try {
+        const res = await autoSync.syncNow({ reason: 'manual', force: true });
+        if (res.ok) {
+          toast(`Firebase sync complete: ${res.summary}`);
+          if (storageEnabled) {
+            fbStorageLoaded = false;
+            await loadFirebaseStorageListing(fbStorageSubfolder);
+          }
+        } else if (res.offline) {
+          toast('Offline — changes queued for auto sync');
+        } else if (res.error) {
+          fbError = res.error;
+          toast(res.error);
+        }
+      } finally {
+        fbBusyText = '';
+        draw();
+      }
+    });
+
+    // Auth handlers
+    host.querySelector('#fb-auth-email')?.addEventListener('input', (e) => {
+      fbAuthEmail = e.target.value;
+    });
+    host.querySelector('#fb-auth-name')?.addEventListener('input', (e) => {
+      fbAuthName = e.target.value;
+    });
+
+    async function afterSignIn(signedUser) {
+      if (!signedUser) return;
+      store.updateFirebaseConfig({
+        accountEmail: signedUser.email || '',
+        accountName: signedUser.displayName || ''
+      });
+      if (!store.getState().senderIdentity && (signedUser.displayName || signedUser.email)) {
+        store.setSenderIdentity(signedUser.displayName || signedUser.email.split('@')[0]);
+      }
+      autoSync?.refreshStatus?.();
+      toast(`Signed in to Firebase${signedUser.displayName ? ` as ${signedUser.displayName}` : signedUser.email ? ` (${signedUser.email})` : ''}`);
+      await autoSync?.syncNow?.({ reason: 'firebase-signin', force: true });
+    }
+
+    host.querySelector('#fb-auth-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!firebaseClient) return;
+      const fd = new FormData(e.target);
+      const email = String(fd.get('email') || '').trim();
+      const password = String(fd.get('password') || '');
+      fbBusyText = 'Signing in to Firebase…';
+      fbError = '';
+      draw();
+      try {
+        await firebaseClient.connect(store.getFirebaseConfig());
+        const signedUser = await firebaseClient.signInWithEmail(email, password);
+        await afterSignIn(signedUser);
+      } catch (err) {
+        fbError = err?.message || 'Sign-in failed';
+        toast(fbError);
+      } finally {
+        fbBusyText = '';
+        draw();
+      }
+    });
+
+    host.querySelector('#fb-signup-email-btn')?.addEventListener('click', async () => {
+      if (!firebaseClient) return;
+      const form = host.querySelector('#fb-auth-form');
+      if (!form) return;
+      const fd = new FormData(form);
+      const email = String(fd.get('email') || '').trim();
+      const password = String(fd.get('password') || '');
+      const displayName = String(fd.get('displayName') || '').trim();
+      fbBusyText = 'Creating Firebase account…';
+      fbError = '';
+      draw();
+      try {
+        await firebaseClient.connect(store.getFirebaseConfig());
+        const signedUser = await firebaseClient.signUpWithEmail(email, password, displayName);
+        await afterSignIn(signedUser);
+      } catch (err) {
+        fbError = err?.message || 'Account creation failed';
+        toast(fbError);
+      } finally {
+        fbBusyText = '';
+        draw();
+      }
+    });
+
+    host.querySelector('#fb-signin-google-btn')?.addEventListener('click', async () => {
+      if (!firebaseClient) return;
+      fbBusyText = 'Signing in with Google…';
+      fbError = '';
+      draw();
+      try {
+        await firebaseClient.connect(store.getFirebaseConfig());
+        const signedUser = await firebaseClient.signInWithGoogle();
+        await afterSignIn(signedUser);
+      } catch (err) {
+        fbError = err?.message || 'Google sign-in failed';
+        toast(fbError);
+      } finally {
+        fbBusyText = '';
+        draw();
+      }
+    });
+
+    host.querySelector('#fb-signin-anon-btn')?.addEventListener('click', async () => {
+      if (!firebaseClient) return;
+      fbBusyText = 'Signing in as guest…';
+      fbError = '';
+      draw();
+      try {
+        await firebaseClient.connect(store.getFirebaseConfig());
+        const signedUser = await firebaseClient.signInAnonymously();
+        await afterSignIn(signedUser);
+      } catch (err) {
+        fbError = err?.message || 'Anonymous sign-in failed';
+        toast(fbError);
+      } finally {
+        fbBusyText = '';
+        draw();
+      }
+    });
+
+    host.querySelector('#fb-signout-btn')?.addEventListener('click', async () => {
+      if (!firebaseClient) return;
+      try {
+        await firebaseClient.signOut();
+        store.updateFirebaseConfig({ accountEmail: '', accountName: '' });
+        autoSync?.refreshStatus?.();
+        toast('Signed out of Firebase');
+      } catch (err) {
+        toast(err?.message || 'Sign-out failed');
+      }
+      draw();
+    });
+
+    // Firebase Storage handlers
+    host.querySelectorAll('[data-fb-upload]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        uploadProjectToFirebaseStorage(btn.getAttribute('data-fb-upload'), project, fb, slug);
+      });
+    });
+
+    host.querySelector('#fb-storage-upload-input')?.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      if (!file || !firebaseClient) return;
+      fbBusyText = `Uploading ${file.name} to Firebase Storage…`;
+      fbError = '';
+      draw();
+      try {
+        await firebaseClient.connect(store.getFirebaseConfig());
+        const buf = await file.arrayBuffer();
+        const uploaded = await firebaseClient.uploadStorageFile({
+          subfolder: fbStorageSubfolder,
+          fileName: file.name,
+          content: buf,
+          contentType: file.type || 'application/octet-stream'
+        });
+        toast(`Uploaded ${uploaded.name} to Firebase Storage`);
+        await loadFirebaseStorageListing(fbStorageSubfolder);
+      } catch (err) {
+        fbError = err?.message || 'Storage upload failed';
+        toast(fbError);
+      } finally {
+        fbBusyText = '';
+        draw();
+      }
+    });
+
+    host.querySelector('#fb-storage-refresh-btn')?.addEventListener('click', () => {
+      loadFirebaseStorageListing(fbStorageSubfolder);
+    });
+
+    host.querySelector('#fb-storage-up-btn')?.addEventListener('click', () => {
+      loadFirebaseStorageListing(parentSub);
+    });
+
+    host.querySelectorAll('[data-fb-open-dir]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const name = btn.getAttribute('data-fb-open-dir');
+        const next = fbStorageSubfolder ? `${fbStorageSubfolder}/${name}` : name;
+        loadFirebaseStorageListing(next);
+      });
+    });
+
+    host.querySelectorAll('[data-fb-import]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const fullPath = btn.getAttribute('data-fb-import');
+        const item = fbStorageFiles.find((f) => f.fullPath === fullPath);
+        if (!item || !firebaseClient) return;
+        fbBusyText = `Downloading ${item.name} from Firebase Storage…`;
+        draw();
+        try {
+          await firebaseClient.connect(store.getFirebaseConfig());
+          const isBin = item.name.toLowerCase().endsWith('.dwg');
+          const file = await firebaseClient.downloadStorageFile({
+            fullPath: item.fullPath,
+            downloadUrl: item.downloadUrl,
+            asArrayBuffer: isBin
+          });
+          await importContentIntoProject(item.name, file.content, isBin);
+        } catch (err) {
+          toast(err?.message || 'Could not import file from Firebase Storage');
+        } finally {
+          fbBusyText = '';
+          draw();
+        }
+      });
+    });
+
+    host.querySelectorAll('[data-fb-dl]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const fullPath = btn.getAttribute('data-fb-dl');
+        const item = fbStorageFiles.find((f) => f.fullPath === fullPath);
+        if (!item || !firebaseClient) return;
+        try {
+          await firebaseClient.connect(store.getFirebaseConfig());
+          const file = await firebaseClient.downloadStorageFile({
+            fullPath: item.fullPath,
+            downloadUrl: item.downloadUrl,
+            asArrayBuffer: true
+          });
+          triggerDownload(item.name, new Blob([file.content]));
+          toast(`Downloaded ${item.name}`);
+        } catch (err) {
+          toast(err?.message || 'Download failed');
+        }
+      });
+    });
+
+    host.querySelectorAll('[data-fb-copy]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const fullPath = btn.getAttribute('data-fb-copy');
+        const item = fbStorageFiles.find((f) => f.fullPath === fullPath);
+        if (!item?.downloadUrl) {
+          toast('Download URL unavailable');
+          return;
+        }
+        try {
+          await navigator.clipboard.writeText(item.downloadUrl);
+          toast(`Copied Firebase Storage link for ${item.name}`);
+        } catch {
+          toast('Clipboard unavailable');
+        }
+      });
+    });
+
+    host.querySelectorAll('[data-fb-del]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const fullPath = btn.getAttribute('data-fb-del');
+        const item = fbStorageFiles.find((f) => f.fullPath === fullPath);
+        if (!item || !firebaseClient) return;
+        try {
+          await firebaseClient.connect(store.getFirebaseConfig());
+          await firebaseClient.deleteStorageFile(item.fullPath);
+          toast(`Deleted ${item.name} from Firebase Storage`);
+          await loadFirebaseStorageListing(fbStorageSubfolder);
+        } catch (err) {
+          toast(err?.message || 'Delete failed');
+        }
+      });
+    });
+  }
+
   draw();
+
+  return () => {
+    if (typeof unsubFirebaseStatus === 'function') {
+      unsubFirebaseStatus();
+    }
+  };
 }
