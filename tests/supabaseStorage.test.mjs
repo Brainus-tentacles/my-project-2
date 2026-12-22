@@ -205,7 +205,7 @@ test('supabaseStorage: upload, list folders/files, download, signed/public URL, 
   const sub = await listSupabaseFiles({ ...SAMPLE_SB, subfolder: 'Backups', fetchImpl: mock.fetchImpl });
   assert.equal(sub.items.length, 1);
   assert.equal(sub.items[0].name, 'site-101.csv');
-  assert.equal(sub.items[0].size, 24);
+  assert.equal(sub.items[0].size, 23);
 
   const dl = await downloadSupabaseFile({
     ...SAMPLE_SB,

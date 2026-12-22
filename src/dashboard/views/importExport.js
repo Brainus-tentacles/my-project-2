@@ -2815,9 +2815,6 @@ export function renderImportExport(container, { store, openViewer, toast, autoSy
       }
       draw();
     });
-
-      draw();
-    });
   }
 
   /* =========================================================
