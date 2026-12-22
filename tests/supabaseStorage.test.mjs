@@ -153,6 +153,10 @@ const SAMPLE_SB = {
 test('supabaseStorage: URL, bucket, path normalization & SQL policy builder', () => {
   assert.equal(normalizeSupabaseUrl('https://demo.supabase.co///'), 'https://demo.supabase.co');
   assert.equal(normalizeSupabaseUrl('demo.supabase.co'), 'https://demo.supabase.co');
+  assert.equal(
+    normalizeSupabaseUrl('https://supabase.com/dashboard/project/listqozneoqycpuicnux/sql/35dcae47-cd8e-4481-bdf0-7543ab5acabb'),
+    'https://listqozneoqycpuicnux.supabase.co'
+  );
   assert.equal(normalizeSupabaseUrl('http://insecure.example.com'), '');
   assert.equal(normalizeSupabaseUrl('http://localhost:54321/'), 'http://localhost:54321');
   assert.equal(normalizeSupabaseBucket('/My Bucket/'), 'My-Bucket');

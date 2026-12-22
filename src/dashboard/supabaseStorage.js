@@ -10,6 +10,7 @@
  * field notes, and Messenger attachments in Supabase Storage.
  */
 
+export const DEFAULT_SUPABASE_URL = 'https://listqozneoqycpuicnux.supabase.co';
 export const DEFAULT_SUPABASE_BUCKET = 'fieldops';
 export const DEFAULT_SUPABASE_PREFIX = 'jsi-fieldops-sync-v1';
 export const SUPABASE_SUBFOLDERS = ['Backups', 'CAD', 'FieldNotes', 'Messenger'];
@@ -17,6 +18,10 @@ export const SUPABASE_SUBFOLDERS = ['Backups', 'CAD', 'FieldNotes', 'Messenger']
 export function normalizeSupabaseUrl(raw = '') {
   const cleaned = String(raw || '').trim().replace(/\/+$/, '');
   if (!cleaned) return '';
+  const dashboardMatch = cleaned.match(/supabase\.com\/dashboard\/project\/([a-z0-9]+)/i);
+  if (dashboardMatch) {
+    return `https://${dashboardMatch[1].toLowerCase()}.supabase.co`;
+  }
   try {
     const u = new URL(cleaned.includes('://') ? cleaned : `https://${cleaned}`);
     if (
@@ -78,7 +83,10 @@ export function encodeSupabasePath(path = '') {
 
 export function normalizeSupabaseConfig(raw = {}) {
   const src = raw && typeof raw === 'object' ? raw : {};
-  const projectUrl = normalizeSupabaseUrl(src.projectUrl || '');
+  const projectUrl =
+    src.projectUrl === undefined
+      ? DEFAULT_SUPABASE_URL
+      : normalizeSupabaseUrl(src.projectUrl || '');
   const anonKey = String(src.anonKey || '').trim();
   const bucket = normalizeSupabaseBucket(src.bucket || DEFAULT_SUPABASE_BUCKET);
   const prefix =
