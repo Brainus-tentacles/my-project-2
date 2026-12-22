@@ -1,5 +1,8 @@
 /**
- * Firebase integration for JSI FieldOps (Firestore + Auth + Storage + FCM Web Push).
+ * Firebase integration for JSI FieldOps (Firestore Sync + Auth + FCM Web Push Messaging).
+ *
+ * File storage is intentionally handled separately (Supabase Storage / Microsoft OneDrive)
+ * so Firebase stays strictly for real-time syncing and crew messaging on the free Spark plan.
  *
  * Architecture:
  *  - Pure ESM, zero build-step required. Loads official Firebase v11 modular Web SDK
@@ -14,7 +17,6 @@
  *    via the same conflict-safe `applySyncEnvelope` pipeline used by cross-platform fleet sync.
  *  - Firebase Cloud Messaging (FCM) registers device push tokens using the Web Push VAPID
  *    public key and routes background pushes through the app's Service Worker (`sw.js`).
- *  - Firebase Storage browser & deliverable uploader under `fieldops/{workspaceId}/...`.
  */
 
 import {
@@ -36,12 +38,11 @@ const CONFIG_KEYS = [
   'apiKey',
   'authDomain',
   'projectId',
-  'storageBucket',
   'messagingSenderId',
   'appId',
   'measurementId'
 ];
-const PARSE_KEYS = [...CONFIG_KEYS, 'vapidKey'];
+const PARSE_KEYS = [...CONFIG_KEYS, 'storageBucket', 'vapidKey'];
 
 let cachedSdkPromise = null;
 
@@ -52,29 +53,6 @@ export function normalizeWorkspaceId(raw = DEFAULT_FIREBASE_WORKSPACE_ID) {
     .replace(/[^a-z0-9_-]+/g, '-')
     .replace(/^-+|-+$/g, '');
   return cleaned || DEFAULT_FIREBASE_WORKSPACE_ID;
-}
-
-export function normalizeStorageSubfolder(raw = '') {
-  return String(raw || '')
-    .trim()
-    .replace(/\\/g, '/')
-    .split('/')
-    .map((s) => s.trim())
-    .filter((s) => s && s !== '.' && s !== '..')
-    .join('/');
-}
-
-export function buildFirebaseStoragePath(workspaceId, subfolder = '', fileName = '') {
-  const ws = normalizeWorkspaceId(workspaceId);
-  const parts = ['fieldops', ws];
-  const sub = normalizeStorageSubfolder(subfolder);
-  if (sub) parts.push(sub);
-  const safeName = String(fileName || '')
-    .trim()
-    .replace(/[\\/]+/g, '_')
-    .replace(/^\.+/, '');
-  if (safeName) parts.push(safeName);
-  return parts.join('/');
 }
 
 export function normalizeFirebaseConfig(raw = {}) {
@@ -92,10 +70,6 @@ export function normalizeFirebaseConfig(raw = {}) {
   const authDomain =
     String(src.authDomain ?? effectiveDefaults.authDomain ?? '').trim() ||
     (projectId ? `${projectId}.firebaseapp.com` : '');
-  const storageBucket = String(src.storageBucket ?? effectiveDefaults.storageBucket ?? '')
-    .trim()
-    .replace(/^gs:\/\//i, '')
-    .replace(/\/+$/, '');
   const messagingSenderId = String(src.messagingSenderId ?? effectiveDefaults.messagingSenderId ?? '').trim();
   const appId = String(src.appId ?? effectiveDefaults.appId ?? '').trim();
   const measurementId = String(src.measurementId ?? effectiveDefaults.measurementId ?? '').trim();
@@ -109,7 +83,6 @@ export function normalizeFirebaseConfig(raw = {}) {
     apiKey,
     authDomain,
     projectId,
-    storageBucket,
     messagingSenderId,
     appId,
     measurementId,
@@ -217,7 +190,6 @@ export function extractSdkWebConfig(cfg = {}) {
     authDomain: norm.authDomain || `${norm.projectId}.firebaseapp.com`,
     projectId: norm.projectId
   };
-  if (norm.storageBucket) webCfg.storageBucket = norm.storageBucket;
   if (norm.messagingSenderId) webCfg.messagingSenderId = norm.messagingSenderId;
   if (norm.appId) webCfg.appId = norm.appId;
   if (norm.measurementId) webCfg.measurementId = norm.measurementId;
@@ -241,7 +213,6 @@ function configFingerprint(cfg) {
     n.apiKey,
     n.authDomain,
     n.projectId,
-    n.storageBucket,
     n.messagingSenderId,
     n.appId,
     n.workspaceId
@@ -257,14 +228,12 @@ export async function loadFirebaseSdk() {
       import(`${FIREBASE_CDN_BASE}/firebase-app.js`),
       import(`${FIREBASE_CDN_BASE}/firebase-auth.js`),
       import(`${FIREBASE_CDN_BASE}/firebase-firestore.js`),
-      import(`${FIREBASE_CDN_BASE}/firebase-storage.js`),
       import(`${FIREBASE_CDN_BASE}/firebase-messaging.js`).catch(() => null)
     ])
-      .then(([app, auth, firestore, storage, messaging]) => ({
+      .then(([app, auth, firestore, messaging]) => ({
         app,
         auth,
         firestore,
-        storage,
         messaging
       }))
       .catch((err) => {
@@ -277,11 +246,10 @@ export async function loadFirebaseSdk() {
 
 /**
  * Create a managed Firebase client supporting Auth, Firestore Sync (manual + live onSnapshot),
- * Firebase Cloud Messaging (FCM Web Push), and Firebase Storage file operations.
+ * and Firebase Cloud Messaging (FCM Web Push).
  */
 export function createFirebaseClient({
   sdkLoader = loadFirebaseSdk,
-  fetchImpl = globalThis.fetch ? globalThis.fetch.bind(globalThis) : null,
   notificationApi = undefined,
   serviceWorkerContainer = undefined
 } = {}) {
@@ -289,7 +257,6 @@ export function createFirebaseClient({
   let app = null;
   let auth = null;
   let db = null;
-  let storage = null;
   let messaging = null;
   let activeConfig = null;
   let activeFingerprint = '';
@@ -328,7 +295,6 @@ export function createFirebaseClient({
       live: liveActive,
       projectId: activeConfig?.projectId || '',
       workspaceId: activeConfig?.workspaceId || DEFAULT_FIREBASE_WORKSPACE_ID,
-      storageReady: Boolean(storage && activeConfig?.storageBucket),
       fcmSupported: Boolean(sdk?.messaging?.getMessaging),
       fcmActive: Boolean(fcmToken),
       fcmToken,
@@ -392,7 +358,6 @@ export function createFirebaseClient({
     app = null;
     auth = null;
     db = null;
-    storage = null;
     messaging = null;
     fcmToken = '';
     currentUser = null;
@@ -431,10 +396,6 @@ export function createFirebaseClient({
     app = sdk.app.initializeApp(webCfg, appName);
     db = sdk.firestore.getFirestore(app);
     auth = sdk.auth?.getAuth ? sdk.auth.getAuth(app) : null;
-    storage =
-      norm.storageBucket && sdk.storage?.getStorage
-        ? sdk.storage.getStorage(app, `gs://${norm.storageBucket}`)
-        : null;
     fcmToken = norm.fcmToken || '';
     lastError = '';
 
@@ -460,13 +421,6 @@ export function createFirebaseClient({
     ensureConnected();
     if (!auth || !sdk.auth) {
       throw new Error('Firebase Auth is unavailable.');
-    }
-  }
-
-  function ensureStorage() {
-    ensureConnected();
-    if (!storage || !sdk.storage) {
-      throw new Error('Firebase Storage requires a storageBucket in your Firebase config.');
     }
   }
 
@@ -778,186 +732,6 @@ export function createFirebaseClient({
     }
   }
 
-  function extractServerResponse(err) {
-    const raw = err?.customData?.serverResponse || err?.serverResponse || '';
-    if (!raw) return '';
-    try {
-      const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
-      const msg = parsed?.error?.message || parsed?.message || '';
-      const status = parsed?.error?.code || parsed?.code || '';
-      if (msg) return status ? `HTTP ${status}: ${msg}` : String(msg);
-    } catch {
-      // Non-JSON response body
-    }
-    return String(raw).trim().slice(0, 220);
-  }
-
-  function formatStorageError(err) {
-    const code = String(err?.code || '');
-    const bucket = activeConfig?.storageBucket || '';
-    const baseMsg = String(err?.message || '').trim();
-    const serverDetail = extractServerResponse(err);
-    switch (code) {
-      case 'storage/unauthorized':
-        return 'Permission denied (storage/unauthorized): Sign in under Firebase Crew Authentication above and publish storage.rules.';
-      case 'storage/unauthenticated':
-        return 'Sign-in required (storage/unauthenticated): Sign in under Firebase Crew Authentication above to use Storage.';
-      case 'storage/bucket-not-found':
-        return `Storage bucket "${bucket}" not found (storage/bucket-not-found): Enable Build → Storage in Firebase Console (new Firebase projects require the Blaze plan).`;
-      case 'storage/project-not-found':
-        return 'Firebase project not found (storage/project-not-found): Verify your Project ID and Web API Key.';
-      case 'storage/retry-limit-exceeded':
-        return `Storage request timed out (storage/retry-limit-exceeded): Make sure Build → Storage is enabled for "${bucket}" and apply storage.cors.json.`;
-      case 'storage/object-not-found':
-        return 'File not found in Firebase Storage (storage/object-not-found).';
-      case 'storage/quota-exceeded':
-        return 'Firebase Storage quota exceeded (storage/quota-exceeded).';
-      case 'storage/canceled':
-        return 'Storage operation was canceled.';
-      case 'storage/unknown':
-        return serverDetail
-          ? `Firebase Storage error (storage/unknown — ${serverDetail}). Check bucket "${bucket}" exists in Firebase Console → Storage, rules allow access, and CORS is configured.`
-          : `Firebase Storage error (storage/unknown): No readable server response for bucket "${bucket}". Common causes: (1) Storage bucket isn't created yet in Firebase Console → Build → Storage (requires Blaze plan), (2) bucket name mismatch (check exact gs:// name), or (3) CORS/network block.`;
-      default:
-        return serverDetail ? `${baseMsg} (${serverDetail})` : baseMsg || 'Firebase Storage request failed.';
-    }
-  }
-
-  function wrapStorageError(err) {
-    if (err && err._storageFormatted) return err;
-    const wrapped = new Error(formatStorageError(err));
-    wrapped.code = err?.code || '';
-    if (err?.customData) wrapped.customData = err.customData;
-    wrapped._storageFormatted = true;
-    return wrapped;
-  }
-
-  // --- Firebase Storage ---
-  async function listStorageFiles(subfolder = '') {
-    ensureStorage();
-    const st = sdk.storage;
-    const basePath = buildFirebaseStoragePath(activeConfig.workspaceId, subfolder);
-    const folderRef = st.ref(storage, basePath);
-    let res;
-    try {
-      res = await st.listAll(folderRef);
-    } catch (err) {
-      throw wrapStorageError(err);
-    }
-
-    const items = [];
-    for (const prefix of res.prefixes || []) {
-      items.push({
-        name: prefix.name,
-        fullPath: prefix.fullPath,
-        isFolder: true,
-        size: 0,
-        updated: '',
-        contentType: '',
-        downloadUrl: ''
-      });
-    }
-
-    for (const itemRef of res.items || []) {
-      let meta = {};
-      let downloadUrl = '';
-      try {
-        if (st.getMetadata) meta = await st.getMetadata(itemRef);
-      } catch {
-        // Non-fatal metadata error
-      }
-      try {
-        if (st.getDownloadURL) downloadUrl = await st.getDownloadURL(itemRef);
-      } catch {
-        // Non-fatal URL error
-      }
-      items.push({
-        name: itemRef.name,
-        fullPath: itemRef.fullPath,
-        isFolder: false,
-        size: Number(meta.size) || 0,
-        updated: meta.updated || '',
-        contentType: meta.contentType || '',
-        downloadUrl
-      });
-    }
-
-    items.sort((a, b) => {
-      if (a.isFolder !== b.isFolder) return a.isFolder ? -1 : 1;
-      return a.name.localeCompare(b.name);
-    });
-
-    return { path: normalizeStorageSubfolder(subfolder), fullPath: basePath, items };
-  }
-
-  async function uploadStorageFile({
-    subfolder = '',
-    fileName,
-    content,
-    contentType = 'application/octet-stream'
-  }) {
-    ensureStorage();
-    if (!fileName) throw new Error('File name is required.');
-    const st = sdk.storage;
-    const fullPath = buildFirebaseStoragePath(activeConfig.workspaceId, subfolder, fileName);
-    const fileRef = st.ref(storage, fullPath);
-    const metadata = { contentType };
-
-    let uploadRes = null;
-    try {
-      if (typeof content === 'string') {
-        const bytes = new TextEncoder().encode(content);
-        uploadRes = await st.uploadBytes(fileRef, bytes, metadata);
-      } else if (content instanceof ArrayBuffer) {
-        uploadRes = await st.uploadBytes(fileRef, new Uint8Array(content), metadata);
-      } else {
-        uploadRes = await st.uploadBytes(fileRef, content, metadata);
-      }
-    } catch (err) {
-      throw wrapStorageError(err);
-    }
-
-    const downloadUrl = st.getDownloadURL ? await st.getDownloadURL(uploadRes?.ref || fileRef) : '';
-    return {
-      name: fileName,
-      fullPath,
-      size: Number(uploadRes?.metadata?.size) || 0,
-      downloadUrl
-    };
-  }
-
-  async function downloadStorageFile({ fullPath, downloadUrl = '', asArrayBuffer = false }) {
-    ensureStorage();
-    const st = sdk.storage;
-    if (fullPath && st.getBytes && !downloadUrl) {
-      try {
-        const buf = await st.getBytes(st.ref(storage, fullPath));
-        return {
-          content: asArrayBuffer ? buf : new TextDecoder('utf-8').decode(buf)
-        };
-      } catch (err) {
-        const wrapped = new Error(formatStorageError(err));
-        wrapped.code = err?.code || '';
-        throw wrapped;
-      }
-    }
-
-    let url = downloadUrl;
-    if (!url && fullPath && st.getDownloadURL) {
-      url = await st.getDownloadURL(st.ref(storage, fullPath));
-    }
-    if (!url || !fetchImpl) {
-      throw new Error('Could not resolve Firebase Storage download URL.');
-    }
-    const resp = await fetchImpl(url);
-    if (!resp.ok) {
-      throw new Error(`Firebase Storage download failed (HTTP ${resp.status})`);
-    }
-    return {
-      content: asArrayBuffer ? await resp.arrayBuffer() : await resp.text()
-    };
-  }
-
   // --- Firebase Cloud Messaging (FCM Web Push) ---
   function onForegroundMessage(handler) {
     if (typeof handler !== 'function') return () => {};
@@ -1169,40 +943,6 @@ export function createFirebaseClient({
     return tokens;
   }
 
-  async function testStorageConnection() {
-    ensureStorage();
-    const start = Date.now();
-    const basePath = buildFirebaseStoragePath(activeConfig.workspaceId);
-    try {
-      const res = await listStorageFiles('');
-      lastError = '';
-      emitStatus();
-      return {
-        ok: true,
-        bucket: activeConfig.storageBucket,
-        fullPath: basePath,
-        itemCount: res.items.length,
-        latencyMs: Date.now() - start
-      };
-    } catch (err) {
-      const wrapped = wrapStorageError(err);
-      lastError = wrapped.message;
-      emitStatus();
-      return { ok: false, error: wrapped.message, code: String(wrapped.code || '') };
-    }
-  }
-
-  async function deleteStorageFile(fullPath) {
-    ensureStorage();
-    if (!fullPath) throw new Error('File path is required.');
-    try {
-      await sdk.storage.deleteObject(sdk.storage.ref(storage, fullPath));
-    } catch (err) {
-      throw wrapStorageError(err);
-    }
-    return { deleted: true, fullPath };
-  }
-
   return {
     connect,
     disconnect,
@@ -1219,15 +959,10 @@ export function createFirebaseClient({
     startRealtimeSync,
     stopRealtimeSync,
     testConnection,
-    testStorageConnection,
     enablePushNotifications,
     disablePushNotifications,
     registerFcmTokenDoc,
     listFcmTokens,
-    onForegroundMessage,
-    listStorageFiles,
-    uploadStorageFile,
-    downloadStorageFile,
-    deleteStorageFile
+    onForegroundMessage
   };
 }

@@ -19,7 +19,7 @@ const NAV_ITEMS = [
   { id: 'field-notes', labelHtml: 'Field Notes', title: 'Field Notes', subtitle: 'Observations, stations, sketches & field book logs' },
   { id: 'projects', labelHtml: 'Projects', title: 'Projects', subtitle: 'Jobs, datums, active project & Field/CAD roster' },
   { id: 'messenger', labelHtml: 'Messenger', title: 'Messenger', subtitle: 'Field & office CAD coordination channels' },
-  { id: 'import-export', labelHtml: 'Import / Export', title: 'Import / Export', subtitle: 'Firebase Live Sync, OneDrive, MAGNET Field, Civil 3D, DWG/DXF & LandXML' },
+  { id: 'import-export', labelHtml: 'Import / Export', title: 'Import / Export', subtitle: 'Firebase Sync & Messaging, Supabase Storage, OneDrive, MAGNET Field, Civil 3D, DWG/DXF & LandXML' },
   { id: 'viewer', labelHtml: 'CAD Viewer', title: 'CAD Viewer', subtitle: 'Interactive 2D plot & CAD layer inspection' },
   { id: 'linework-points', labelHtml: 'Linework & Points', title: 'Linework & Points', subtitle: 'Separate points by code, isolate & connect linework, closure & parcel area' }
 ];

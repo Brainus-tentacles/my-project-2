@@ -5,6 +5,7 @@
  */
 
 import { normalizeFirebaseConfig } from './firebase.js';
+import { normalizeSupabaseConfig } from './supabaseStorage.js';
 
 export const STORAGE_KEY = 'fieldops_dashboard_v2';
 const MESSENGER_CHANNEL = 'fieldops_messenger_v1';
@@ -346,6 +347,14 @@ function mergeFirebaseState(existing) {
   return normalizeFirebaseConfig(existing || {});
 }
 
+function createDefaultSupabaseState() {
+  return normalizeSupabaseConfig({});
+}
+
+function mergeSupabaseState(existing) {
+  return normalizeSupabaseConfig(existing || {});
+}
+
 function createMemoryStorage() {
   const map = new Map();
   return {
@@ -373,6 +382,7 @@ export function createSeedState() {
     ditfa: createDefaultDitfaState(),
     onedrive: createDefaultOneDriveState(),
     firebase: createDefaultFirebaseState(),
+    supabase: createDefaultSupabaseState(),
     learnedCodes: {},
     syncedDevices: [],
     projects: [],
@@ -437,6 +447,7 @@ export function createStore(storageAdapter = null) {
           parsed.ditfa = mergeDitfaState(parsed.ditfa);
           parsed.onedrive = mergeOneDriveState(parsed.onedrive);
           parsed.firebase = mergeFirebaseState(parsed.firebase);
+          parsed.supabase = mergeSupabaseState(parsed.supabase);
           parsed.learnedCodes = mergeLearnedCodesState(parsed.learnedCodes);
           parsed.syncedDevices = Array.isArray(parsed.syncedDevices) ? parsed.syncedDevices : [];
           return parsed;
@@ -1670,6 +1681,22 @@ export function createStore(storageAdapter = null) {
     return state.firebase;
   }
 
+  // --- Supabase Storage Config (stored locally; excluded from project exports & sync envelopes) ---
+  function getSupabaseConfig() {
+    state.supabase = mergeSupabaseState(state.supabase);
+    return state.supabase;
+  }
+
+  function updateSupabaseConfig(patch = {}) {
+    state.supabase = mergeSupabaseState({
+      ...getSupabaseConfig(),
+      ...patch
+    });
+    save();
+    notify();
+    return state.supabase;
+  }
+
   return {
     subscribe,
     getState,
@@ -1719,6 +1746,8 @@ export function createStore(storageAdapter = null) {
     updateOneDriveConfig,
     getFirebaseConfig,
     updateFirebaseConfig,
+    getSupabaseConfig,
+    updateSupabaseConfig,
     getLearnedCodes,
     learnCode,
     learnCodesBatch,
