@@ -80,15 +80,22 @@ export function buildFirebaseStoragePath(workspaceId, subfolder = '', fileName =
 export function normalizeFirebaseConfig(raw = {}) {
   const src = raw && typeof raw === 'object' ? raw : {};
   const defaults = DEFAULT_FIREBASE_CONFIG || {};
-  const projectId = String(src.projectId ?? defaults.projectId ?? '').trim();
-  const apiKey = String(src.apiKey ?? defaults.apiKey ?? '').trim();
+  const hasExplicitProject = Object.prototype.hasOwnProperty.call(src, 'projectId');
+  const hasExplicitApiKey = Object.prototype.hasOwnProperty.call(src, 'apiKey');
+  const rawProjectId = String(src.projectId ?? '').trim();
+  const isCustomProject = Boolean(rawProjectId && defaults.projectId && rawProjectId !== defaults.projectId);
+  const isClearedOrPartial = (hasExplicitProject || hasExplicitApiKey) && !rawProjectId;
+  const effectiveDefaults = isCustomProject || isClearedOrPartial ? {} : defaults;
+
+  const projectId = String(src.projectId ?? effectiveDefaults.projectId ?? '').trim();
+  const apiKey = String(src.apiKey ?? effectiveDefaults.apiKey ?? '').trim();
   const authDomain =
-    String(src.authDomain ?? defaults.authDomain ?? '').trim() ||
+    String(src.authDomain ?? effectiveDefaults.authDomain ?? '').trim() ||
     (projectId ? `${projectId}.firebaseapp.com` : '');
-  const storageBucket = String(src.storageBucket ?? defaults.storageBucket ?? '').trim();
-  const messagingSenderId = String(src.messagingSenderId ?? defaults.messagingSenderId ?? '').trim();
-  const appId = String(src.appId ?? defaults.appId ?? '').trim();
-  const measurementId = String(src.measurementId ?? defaults.measurementId ?? '').trim();
+  const storageBucket = String(src.storageBucket ?? effectiveDefaults.storageBucket ?? '').trim();
+  const messagingSenderId = String(src.messagingSenderId ?? effectiveDefaults.messagingSenderId ?? '').trim();
+  const appId = String(src.appId ?? effectiveDefaults.appId ?? '').trim();
+  const measurementId = String(src.measurementId ?? effectiveDefaults.measurementId ?? '').trim();
   const vapidKey =
     src.vapidKey === undefined
       ? String(DEFAULT_FIREBASE_VAPID_KEY || '').trim()

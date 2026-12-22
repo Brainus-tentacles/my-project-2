@@ -22,10 +22,10 @@ export const DEFAULT_FIREBASE_VAPID_KEY =
 
 export const DEFAULT_FIREBASE_CONFIG = {
   apiKey: '',
-  authDomain: '',
-  projectId: '',
-  storageBucket: '',
-  messagingSenderId: '',
-  appId: '',
+  authDomain: 'jsi-chat.firebaseapp.com',
+  projectId: 'jsi-chat',
+  storageBucket: 'jsi-chat.firebasestorage.app',
+  messagingSenderId: '834975796426',
+  appId: '1:834975796426:web:38978596ad37d1ffd6f833',
   measurementId: ''
 };
