@@ -575,6 +575,26 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
       customCombinedSequence: builderManualCombinedSeq
     });
 
+    // Smart Auto-Connect Reasoner calculation
+    const smartResult = reasonAutoLinework(pts, {
+      prompt: smartPrompt,
+      splitParallel: smartSplitParallel,
+      splitGaps: smartSplitGaps,
+      gapSensitivity: smartGapSensitivity,
+      autoClose: smartAutoClose,
+      uncrossPolygons: smartUncrossPolygons,
+      forceCodes: Array.from(smartForceCodes),
+      excludeCodes: Array.from(smartExcludeCodes),
+      isolateCodes: smartOnlyIsolated && isolatedCodes.size > 0 ? Array.from(isolatedCodes) : null
+    });
+    const smartActiveProposals = smartResult.proposals.filter((p) => !smartDisabledProposalIds.has(p.id));
+    const smartCorridors = smartResult.insights.filter(
+      (ins) =>
+        ins.type === 'corridor' &&
+        ins.centerlinePoints?.length >= 2 &&
+        !(ins.sourceIds || []).some((sid) => smartDisabledProposalIds.has(sid))
+    );
+
     const editPt = editingPtNum !== null ? pts.find((p) => Number(p.number) === Number(editingPtNum)) : null;
     const editLw = editingLwId ? lws.find((lw) => lw.id === editingLwId) : null;
 
@@ -587,6 +607,7 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
       <div class="module-toolbar">
         <div class="subtab-bar" role="tablist">
           <button type="button" class="subtab-btn ${subTab === 'points' ? 'active' : ''}" data-subtab="points">Points (${pts.length})</button>
+          <button type="button" class="subtab-btn ${subTab === 'smart' ? 'active' : ''}" data-subtab="smart">✨ Smart Connect (${smartResult.proposals.length})</button>
           <button type="button" class="subtab-btn ${subTab === 'by-code' ? 'active' : ''}" data-subtab="by-code">Connect by Code (${codeGroups.length})</button>
           <button type="button" class="subtab-btn ${subTab === 'linework' ? 'active' : ''}" data-subtab="linework">Linework (${lws.length})</button>
         </div>
@@ -598,7 +619,214 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
               <button type="button" class="lp-seg-btn ${ptViewMode === 'table' ? 'active' : ''}" data-pt-view="table">All Points</button>
             </div>
             <button type="button" class="btn btn-primary" id="lp-add-pt-btn">${ptFormOpen && editingPtNum === null ? 'Close' : '+ Add Point'}</button>
-          ` : subTab === 'by-code' ? `
+          ` : subTab === 'smart' ? `
+            ${isolatedCodes.size > 0 ? `
+              <label class="toggle-chip">
+                <input type="checkbox" id="sm-only-iso" ${smartOnlyIsolated ? 'checked' : ''} />
+                <span>Isolated codes only (${isolatedCodes.size})</span>
+              </label>
+            ` : ''}
+            <button type="button" class="btn btn-secondary btn-sm" id="sm-select-all">Select All</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="sm-clear-sel">Select None</button>
+          ` : subTab === 'smart' ? `
+        ${pts.length === 0 ? `
+          <div class="empty-state">Add or import survey points first. Smart Connect reasons over point codes and geometry to auto-build roads, sidewalks, buildings, fences, and utilities.</div>
+        ` : `
+          <div class="panel smart-goal-panel">
+            <div class="smart-goal-row">
+              <label class="field smart-prompt-field">
+                <span>Reasoning Goal (optional plain English)</span>
+                <input class="input" id="sm-prompt" type="text" value="${escapeHtml(smartPrompt)}" placeholder="e.g. connect roads and sidewalks, close buildings, skip fences, split gaps over 30 ft" />
+              </label>
+              <button type="button" class="btn btn-primary" id="sm-rerun">✨ Re-Analyze</button>
+            </div>
+            <div class="smart-preset-row">
+              ${REASONER_PRESETS.map((pr) => `
+                <button type="button" class="code-chip ${smartPrompt.trim().toLowerCase() === pr.prompt.toLowerCase() ? 'is-active' : ''}" data-sm-preset="${escapeHtml(pr.prompt)}">${escapeHtml(pr.label)}</button>
+              `).join('')}
+            </div>
+            ${smartResult.intent.notes.length > 0 ? `
+              <div class="smart-intent-notes">
+                <strong>Applied reasoning instructions:</strong> ${smartResult.intent.notes.map((n) => escapeHtml(n)).join(' • ')}
+              </div>
+            ` : ''}
+            <div class="smart-options-row">
+              <label class="toggle-chip">
+                <input type="checkbox" id="sm-split-parallel" ${smartSplitParallel ? 'checked' : ''} />
+                <span>Split parallel road/sidewalk edges</span>
+              </label>
+              <label class="toggle-chip">
+                <input type="checkbox" id="sm-split-gaps" ${smartSplitGaps ? 'checked' : ''} />
+                <span>Split large gaps</span>
+              </label>
+              <label class="inline-field">
+                <span>Gap sensitivity:</span>
+                <select class="input input-sm" id="sm-gap-sens" ${!smartSplitGaps ? 'disabled' : ''}>
+                  <option value="tight" ${smartGapSensitivity === 'tight' ? 'selected' : ''}>Tight (split more)</option>
+                  <option value="balanced" ${smartGapSensitivity === 'balanced' ? 'selected' : ''}>Balanced</option>
+                  <option value="loose" ${smartGapSensitivity === 'loose' ? 'selected' : ''}>Loose (bridge wider)</option>
+                </select>
+              </label>
+              <label class="toggle-chip">
+                <input type="checkbox" id="sm-auto-close" ${smartAutoClose ? 'checked' : ''} />
+                <span>Auto-close buildings & boundary</span>
+              </label>
+              <label class="toggle-chip">
+                <input type="checkbox" id="sm-uncross" ${smartUncrossPolygons ? 'checked' : ''} />
+                <span>Uncross bowties (2-opt)</span>
+              </label>
+              <label class="toggle-chip">
+                <input type="checkbox" id="sm-show-cl" ${smartShowCenterlines ? 'checked' : ''} />
+                <span>Show corridor centerlines</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="cb-workspace">
+            <div class="panel smart-proposals-panel">
+              <div class="panel-header">
+                <div>
+                  <h3>1. Reasoned Linework Proposals</h3>
+                  <p class="panel-sub">
+                    ${smartActiveProposals.length} / ${smartResult.proposals.length} strings selected •
+                    ${smartResult.summary.totalPointsConnected} points connected •
+                    ${smartResult.summary.corridorsDetected} corridor${smartResult.summary.corridorsDetected === 1 ? '' : 's'} detected
+                  </p>
+                </div>
+                <span class="chip">${smartResult.proposals.length} proposed</span>
+              </div>
+
+              ${smartResult.insights.length > 0 ? `
+                <div class="smart-insights-box">
+                  ${smartResult.insights.map((ins) => `
+                    <div class="smart-insight-item">
+                      <span class="smart-insight-icon">${ins.type === 'corridor' ? '🛣️' : '↔️'}</span>
+                      <div>
+                        <strong>${escapeHtml(ins.title)}</strong>
+                        <span class="muted-small"> — ${escapeHtml(ins.detail)}</span>
+                      </div>
+                    </div>
+                  `).join('')}
+                </div>
+              ` : ''}
+
+              ${smartResult.proposals.length === 0 ? `
+                <div class="muted-text cb-empty-hint">
+                  No connectable linework found with the current goal. Try switching preset to <strong>All Features</strong> or forcing a skipped code below.
+                </div>
+              ` : `
+                <div class="smart-proposal-list">
+                  ${smartResult.proposals.map((prop) => {
+                    const checked = !smartDisabledProposalIds.has(prop.id);
+                    const propName = smartNameOverrides[prop.id] !== undefined ? smartNameOverrides[prop.id] : prop.name;
+                    const propLayer = smartLayerOverrides[prop.id] || prop.layer;
+                    const propClosed = smartClosedOverrides[prop.id] !== undefined ? Boolean(smartClosedOverrides[prop.id]) : prop.closed;
+                    const confClass = prop.confidenceLevel === 'high' ? 'conf-high' : prop.confidenceLevel === 'medium' ? 'conf-med' : 'conf-rev';
+
+                    return `
+                      <article class="smart-prop-card ${checked ? 'is-selected' : ''} ${prop.hasWarning ? 'has-warn' : ''}" data-sm-card="${escapeHtml(prop.id)}">
+                        <div class="smart-prop-top">
+                          <label class="smart-prop-check">
+                            <input type="checkbox" data-sm-toggle="${escapeHtml(prop.id)}" ${checked ? 'checked' : ''} />
+                            <i class="code-dot code-dot-lg" style="background:${escapeHtml(prop.color)}"></i>
+                            <span class="smart-prop-title">
+                              <strong>${escapeHtml(prop.categoryIcon)} ${escapeHtml(propName)}</strong>
+                              <span class="chip">${escapeHtml(prop.categoryLabel)}</span>
+                            </span>
+                          </label>
+                          <span class="smart-conf-badge ${confClass}" title="Reasoning confidence score">${prop.confidence}%</span>
+                        </div>
+
+                        <div class="smart-prop-edit">
+                          <input class="input input-sm" type="text" data-sm-name="${escapeHtml(prop.id)}" value="${escapeHtml(propName)}" aria-label="Name for ${escapeHtml(prop.name)}" />
+                          <select class="input input-sm" data-sm-layer="${escapeHtml(prop.id)}" aria-label="Layer for ${escapeHtml(prop.name)}">
+                            ${POINT_LAYERS.map((l) => `<option value="${escapeHtml(l)}" ${propLayer === l ? 'selected' : ''}>${escapeHtml(l)}</option>`).join('')}
+                          </select>
+                          <label class="toggle-chip">
+                            <input type="checkbox" data-sm-closed="${escapeHtml(prop.id)}" ${propClosed ? 'checked' : ''} ${prop.points.length < 3 ? 'disabled' : ''} />
+                            <span>Closed</span>
+                          </label>
+                        </div>
+
+                        <div class="smart-prop-meta mono">
+                          ${prop.pointNumbers.length} pts • ${formatNumber(prop.length, 1)} ft${prop.area && propClosed ? ` • ${formatNumber(prop.area.sqFt, 0)} sf` : ''}${prop.widthFt ? ` • ~${prop.widthFt.toFixed(1)} ft wide` : ''}
+                        </div>
+                        <div class="cb-spec-chain mono">${prop.pointNumbers.map((n) => `Pt ${n}`).join(' → ')}${propClosed ? ` → Pt ${prop.pointNumbers[0]}` : ''}</div>
+
+                        <ul class="smart-reason-list">
+                          ${prop.reasons.map((r) => `<li>${escapeHtml(r)}</li>`).join('')}
+                        </ul>
+                      </article>
+                    `;
+                  }).join('')}
+                </div>
+              `}
+
+              ${smartResult.skipped.length > 0 ? `
+                <div class="smart-skipped-panel">
+                  <div class="smart-skipped-head">
+                    <strong>Kept Unconnected (${smartResult.skipped.length})</strong>
+                    <span class="muted-small">Point-only, single-shot, or filtered codes</span>
+                  </div>
+                  <div class="smart-skipped-list">
+                    ${smartResult.skipped.map((sk) => `
+                      <div class="smart-skipped-row">
+                        <div>
+                          <strong>${escapeHtml(sk.codeKey)}</strong>
+                          <span class="chip">${sk.count} pt${sk.count === 1 ? '' : 's'}</span>
+                          <div class="muted-small">${escapeHtml(sk.reason)}</div>
+                        </div>
+                        ${sk.canForce ? `
+                          <button type="button" class="btn btn-sm btn-secondary" data-sm-force="${escapeHtml(sk.codeKey)}">Force Connect</button>
+                        ` : ''}
+                      </div>
+                    `).join('')}
+                  </div>
+                </div>
+              ` : ''}
+            </div>
+
+            <div class="cb-preview-col">
+              <div class="panel cb-preview-panel">
+                <div class="panel-header">
+                  <div>
+                    <h3>2. Spatial Reasoning Preview</h3>
+                    <p class="panel-sub">Hover any proposal card to highlight it on the plot. Dashed lines mark detected road/sidewalk centerlines.</p>
+                  </div>
+                  <button type="button" class="btn btn-sm btn-secondary" id="sm-open-cad">📐 CAD Viewer</button>
+                </div>
+
+                <div class="cb-canvas-wrap smart-canvas-wrap">
+                  <canvas id="sm-preview-canvas" class="cb-preview-canvas"></canvas>
+                </div>
+
+                <div class="smart-legend">
+                  <span><i class="code-dot" style="background:#EA580C"></i> Road / Curb</span>
+                  <span><i class="code-dot" style="background:#0D9488"></i> Sidewalk</span>
+                  <span><i class="code-dot" style="background:#181615"></i> Building</span>
+                  <span><i class="code-dot" style="background:#4E3BC9"></i> Boundary</span>
+                  <span><i class="code-dot" style="background:#7C3AED"></i> Fence</span>
+                  <span><i class="code-dot" style="background:#2563EB"></i> Utility</span>
+                  <span><i class="code-dot" style="background:#0284C7"></i> Breakline</span>
+                </div>
+
+                ${smartCorridors.length > 0 ? `
+                  <label class="toggle-chip smart-cl-opt">
+                    <input type="checkbox" id="sm-create-cl" ${smartCreateCenterlines ? 'checked' : ''} />
+                    <span>Also add synthesized centerline points & strings (${smartCorridors.length} corridor${smartCorridors.length === 1 ? '' : 's'})</span>
+                  </label>
+                ` : ''}
+
+                <div class="form-actions">
+                  <button type="button" class="btn btn-primary" id="sm-create-btn" ${smartActiveProposals.length === 0 ? 'disabled' : ''}>
+                    ✨ Create Selected Linework (${smartActiveProposals.length}${smartCreateCenterlines && smartCorridors.length ? ` + ${smartCorridors.length} CL` : ''})
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        `}
+      ` : subTab === 'by-code' ? `
             <label class="inline-field">
               <span>Group by:</span>
               <select class="input input-sm" id="lp-code-mode">
@@ -608,6 +836,7 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
             <button type="button" class="btn btn-secondary btn-sm" id="cb-select-all">Select Connectable</button>
             <button type="button" class="btn btn-secondary btn-sm" id="cb-clear-all" ${builderSelectedCodes.size === 0 ? 'disabled' : ''}>Clear</button>
           ` : `
+            <button type="button" class="btn btn-secondary" id="lp-goto-smart">✨ Smart Connect</button>
             <button type="button" class="btn btn-secondary" id="lp-goto-by-code">🔗 Connect by Code</button>
             <button type="button" class="btn btn-primary" id="lp-add-lw-btn">${lwFormOpen && !editingLwId ? 'Close' : '+ New Linework'}</button>
           `}
@@ -664,12 +893,14 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
               </div>
               <div class="code-filter-actions">
                 ${isolatedCodes.size > 0 ? `
-                  <button type="button" class="btn btn-sm btn-primary" id="lp-connect-isolated">🔗 Connect Isolated (${isolatedCodes.size})</button>
+                  <button type="button" class="btn btn-sm btn-primary" id="lp-smart-isolated">✨ Smart Connect (${isolatedCodes.size})</button>
+                  <button type="button" class="btn btn-sm btn-secondary" id="lp-connect-isolated">🔗 Connect Isolated</button>
                   <button type="button" class="btn btn-sm btn-secondary" id="lp-view-isolated">📐 Isolate in CAD</button>
                   <button type="button" class="btn btn-sm btn-secondary" id="lp-export-isolated">⬇ Export CSV</button>
                   <button type="button" class="btn btn-sm btn-secondary" id="lp-clear-isolate">Show All</button>
                 ` : `
-                  <button type="button" class="btn btn-sm btn-secondary" id="lp-open-builder">🔗 Build Linework by Code</button>
+                  <button type="button" class="btn btn-sm btn-primary" id="lp-open-smart">✨ Smart Connect</button>
+                  <button type="button" class="btn btn-sm btn-secondary" id="lp-open-builder">🔗 Build by Code</button>
                 `}
               </div>
             </div>
@@ -813,6 +1044,204 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
                       .join('')}
               </tbody>
             </table>
+          </div>
+        `}
+      ` : subTab === 'smart' ? `
+        ${pts.length === 0 ? `
+          <div class="empty-state">Add or import survey points first. Smart Connect reasons over point codes and geometry to auto-build roads, sidewalks, buildings, fences, and utilities.</div>
+        ` : `
+          <div class="panel smart-goal-panel">
+            <div class="smart-goal-row">
+              <label class="field smart-prompt-field">
+                <span>Reasoning Goal (optional plain English)</span>
+                <input class="input" id="sm-prompt" type="text" value="${escapeHtml(smartPrompt)}" placeholder="e.g. connect roads and sidewalks, close buildings, skip fences, split gaps over 30 ft" />
+              </label>
+              <button type="button" class="btn btn-primary" id="sm-rerun">✨ Re-Analyze</button>
+            </div>
+            <div class="smart-preset-row">
+              ${REASONER_PRESETS.map((pr) => `
+                <button type="button" class="code-chip ${smartPrompt.trim().toLowerCase() === pr.prompt.toLowerCase() ? 'is-active' : ''}" data-sm-preset="${escapeHtml(pr.prompt)}">${escapeHtml(pr.label)}</button>
+              `).join('')}
+            </div>
+            ${smartResult.intent.notes.length > 0 ? `
+              <div class="smart-intent-notes">
+                <strong>Applied reasoning instructions:</strong> ${smartResult.intent.notes.map((n) => escapeHtml(n)).join(' • ')}
+              </div>
+            ` : ''}
+            <div class="smart-options-row">
+              <label class="toggle-chip">
+                <input type="checkbox" id="sm-split-parallel" ${smartSplitParallel ? 'checked' : ''} />
+                <span>Split parallel road/sidewalk edges</span>
+              </label>
+              <label class="toggle-chip">
+                <input type="checkbox" id="sm-split-gaps" ${smartSplitGaps ? 'checked' : ''} />
+                <span>Split large gaps</span>
+              </label>
+              <label class="inline-field">
+                <span>Gap sensitivity:</span>
+                <select class="input input-sm" id="sm-gap-sens" ${!smartSplitGaps ? 'disabled' : ''}>
+                  <option value="tight" ${smartGapSensitivity === 'tight' ? 'selected' : ''}>Tight (split more)</option>
+                  <option value="balanced" ${smartGapSensitivity === 'balanced' ? 'selected' : ''}>Balanced</option>
+                  <option value="loose" ${smartGapSensitivity === 'loose' ? 'selected' : ''}>Loose (bridge wider)</option>
+                </select>
+              </label>
+              <label class="toggle-chip">
+                <input type="checkbox" id="sm-auto-close" ${smartAutoClose ? 'checked' : ''} />
+                <span>Auto-close buildings & boundary</span>
+              </label>
+              <label class="toggle-chip">
+                <input type="checkbox" id="sm-uncross" ${smartUncrossPolygons ? 'checked' : ''} />
+                <span>Uncross bowties (2-opt)</span>
+              </label>
+              <label class="toggle-chip">
+                <input type="checkbox" id="sm-show-cl" ${smartShowCenterlines ? 'checked' : ''} />
+                <span>Show corridor centerlines</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="cb-workspace">
+            <div class="panel smart-proposals-panel">
+              <div class="panel-header">
+                <div>
+                  <h3>1. Reasoned Linework Proposals</h3>
+                  <p class="panel-sub">
+                    ${smartActiveProposals.length} / ${smartResult.proposals.length} strings selected •
+                    ${smartResult.summary.totalPointsConnected} points connected •
+                    ${smartResult.summary.corridorsDetected} corridor${smartResult.summary.corridorsDetected === 1 ? '' : 's'} detected
+                  </p>
+                </div>
+                <span class="chip">${smartResult.proposals.length} proposed</span>
+              </div>
+
+              ${smartResult.insights.length > 0 ? `
+                <div class="smart-insights-box">
+                  ${smartResult.insights.map((ins) => `
+                    <div class="smart-insight-item">
+                      <span class="smart-insight-icon">${ins.type === 'corridor' ? '🛣️' : '↔️'}</span>
+                      <div>
+                        <strong>${escapeHtml(ins.title)}</strong>
+                        <span class="muted-small"> — ${escapeHtml(ins.detail)}</span>
+                      </div>
+                    </div>
+                  `).join('')}
+                </div>
+              ` : ''}
+
+              ${smartResult.proposals.length === 0 ? `
+                <div class="muted-text cb-empty-hint">
+                  No connectable linework found with the current goal. Try switching preset to <strong>All Features</strong> or forcing a skipped code below.
+                </div>
+              ` : `
+                <div class="smart-proposal-list">
+                  ${smartResult.proposals.map((prop) => {
+                    const checked = !smartDisabledProposalIds.has(prop.id);
+                    const propName = smartNameOverrides[prop.id] !== undefined ? smartNameOverrides[prop.id] : prop.name;
+                    const propLayer = smartLayerOverrides[prop.id] || prop.layer;
+                    const propClosed = smartClosedOverrides[prop.id] !== undefined ? Boolean(smartClosedOverrides[prop.id]) : prop.closed;
+                    const confClass = prop.confidenceLevel === 'high' ? 'conf-high' : prop.confidenceLevel === 'medium' ? 'conf-med' : 'conf-rev';
+
+                    return `
+                      <article class="smart-prop-card ${checked ? 'is-selected' : ''} ${prop.hasWarning ? 'has-warn' : ''}" data-sm-card="${escapeHtml(prop.id)}">
+                        <div class="smart-prop-top">
+                          <label class="smart-prop-check">
+                            <input type="checkbox" data-sm-toggle="${escapeHtml(prop.id)}" ${checked ? 'checked' : ''} />
+                            <i class="code-dot code-dot-lg" style="background:${escapeHtml(prop.color)}"></i>
+                            <span class="smart-prop-title">
+                              <strong>${escapeHtml(prop.categoryIcon)} ${escapeHtml(propName)}</strong>
+                              <span class="chip">${escapeHtml(prop.categoryLabel)}</span>
+                            </span>
+                          </label>
+                          <span class="smart-conf-badge ${confClass}" title="Reasoning confidence score">${prop.confidence}%</span>
+                        </div>
+
+                        <div class="smart-prop-edit">
+                          <input class="input input-sm" type="text" data-sm-name="${escapeHtml(prop.id)}" value="${escapeHtml(propName)}" aria-label="Name for ${escapeHtml(prop.name)}" />
+                          <select class="input input-sm" data-sm-layer="${escapeHtml(prop.id)}" aria-label="Layer for ${escapeHtml(prop.name)}">
+                            ${POINT_LAYERS.map((l) => `<option value="${escapeHtml(l)}" ${propLayer === l ? 'selected' : ''}>${escapeHtml(l)}</option>`).join('')}
+                          </select>
+                          <label class="toggle-chip">
+                            <input type="checkbox" data-sm-closed="${escapeHtml(prop.id)}" ${propClosed ? 'checked' : ''} ${prop.points.length < 3 ? 'disabled' : ''} />
+                            <span>Closed</span>
+                          </label>
+                        </div>
+
+                        <div class="smart-prop-meta mono">
+                          ${prop.pointNumbers.length} pts • ${formatNumber(prop.length, 1)} ft${prop.area && propClosed ? ` • ${formatNumber(prop.area.sqFt, 0)} sf` : ''}${prop.widthFt ? ` • ~${prop.widthFt.toFixed(1)} ft wide` : ''}
+                        </div>
+                        <div class="cb-spec-chain mono">${prop.pointNumbers.map((n) => `Pt ${n}`).join(' → ')}${propClosed ? ` → Pt ${prop.pointNumbers[0]}` : ''}</div>
+
+                        <ul class="smart-reason-list">
+                          ${prop.reasons.map((r) => `<li>${escapeHtml(r)}</li>`).join('')}
+                        </ul>
+                      </article>
+                    `;
+                  }).join('')}
+                </div>
+              `}
+
+              ${smartResult.skipped.length > 0 ? `
+                <div class="smart-skipped-panel">
+                  <div class="smart-skipped-head">
+                    <strong>Kept Unconnected (${smartResult.skipped.length})</strong>
+                    <span class="muted-small">Point-only, single-shot, or filtered codes</span>
+                  </div>
+                  <div class="smart-skipped-list">
+                    ${smartResult.skipped.map((sk) => `
+                      <div class="smart-skipped-row">
+                        <div>
+                          <strong>${escapeHtml(sk.codeKey)}</strong>
+                          <span class="chip">${sk.count} pt${sk.count === 1 ? '' : 's'}</span>
+                          <div class="muted-small">${escapeHtml(sk.reason)}</div>
+                        </div>
+                        ${sk.canForce ? `
+                          <button type="button" class="btn btn-sm btn-secondary" data-sm-force="${escapeHtml(sk.codeKey)}">Force Connect</button>
+                        ` : ''}
+                      </div>
+                    `).join('')}
+                  </div>
+                </div>
+              ` : ''}
+            </div>
+
+            <div class="cb-preview-col">
+              <div class="panel cb-preview-panel">
+                <div class="panel-header">
+                  <div>
+                    <h3>2. Spatial Reasoning Preview</h3>
+                    <p class="panel-sub">Hover any proposal card to highlight it on the plot. Dashed lines mark detected road/sidewalk centerlines.</p>
+                  </div>
+                  <button type="button" class="btn btn-sm btn-secondary" id="sm-open-cad">📐 CAD Viewer</button>
+                </div>
+
+                <div class="cb-canvas-wrap smart-canvas-wrap">
+                  <canvas id="sm-preview-canvas" class="cb-preview-canvas"></canvas>
+                </div>
+
+                <div class="smart-legend">
+                  <span><i class="code-dot" style="background:#EA580C"></i> Road / Curb</span>
+                  <span><i class="code-dot" style="background:#0D9488"></i> Sidewalk</span>
+                  <span><i class="code-dot" style="background:#181615"></i> Building</span>
+                  <span><i class="code-dot" style="background:#4E3BC9"></i> Boundary</span>
+                  <span><i class="code-dot" style="background:#7C3AED"></i> Fence</span>
+                  <span><i class="code-dot" style="background:#2563EB"></i> Utility</span>
+                  <span><i class="code-dot" style="background:#0284C7"></i> Breakline</span>
+                </div>
+
+                ${smartCorridors.length > 0 ? `
+                  <label class="toggle-chip smart-cl-opt">
+                    <input type="checkbox" id="sm-create-cl" ${smartCreateCenterlines ? 'checked' : ''} />
+                    <span>Also add synthesized centerline points & strings (${smartCorridors.length} corridor${smartCorridors.length === 1 ? '' : 's'})</span>
+                  </label>
+                ` : ''}
+
+                <div class="form-actions">
+                  <button type="button" class="btn btn-primary" id="sm-create-btn" ${smartActiveProposals.length === 0 ? 'disabled' : ''}>
+                    ✨ Create Selected Linework (${smartActiveProposals.length}${smartCreateCenterlines && smartCorridors.length ? ` + ${smartCorridors.length} CL` : ''})
+                  </button>
+                </div>
+              </div>
+            </div>
           </div>
         `}
       ` : subTab === 'by-code' ? `
