@@ -59,6 +59,22 @@ import {
   normalizeWorkspaceId,
   parseFirebaseConfigInput
 } from '../firebase.js';
+import {
+  DEFAULT_SUPABASE_BUCKET,
+  DEFAULT_SUPABASE_PREFIX,
+  SUPABASE_SUBFOLDERS,
+  buildSupabasePolicySql,
+  createSupabaseShareUrl,
+  deleteSupabaseFile,
+  downloadSupabaseFile,
+  isSupabaseConfigValid,
+  listSupabaseFiles,
+  normalizeSupabaseBucket,
+  normalizeSupabaseSubfolder,
+  normalizeSupabaseUrl,
+  testSupabaseStorage,
+  uploadSupabaseFile
+} from '../supabaseStorage.js';
 
 function triggerDownload(filename, content, mimeType) {
   const blob = content instanceof Blob ? content : new Blob([content], { type: mimeType });
@@ -84,7 +100,8 @@ export function renderImportExport(container, { store, openViewer, toast, autoSy
     initialTab === 'magnet' ||
     initialTab === 'civil3d' ||
     initialTab === 'onedrive' ||
-    initialTab === 'firebase'
+    initialTab === 'firebase' ||
+    initialTab === 'supabase'
       ? initialTab
       : 'general';
   let pasteText = '';
@@ -108,24 +125,29 @@ export function renderImportExport(container, { store, openViewer, toast, autoSy
   let odLocalSubfolder = '';
   let odShowSetup = !isOneDriveConnected();
 
-  // Firebase UI state
+  // Firebase UI state (Firestore Sync, Auth & FCM Messaging)
   let fbShowSetup = !isFirebaseConfigValid(store.getFirebaseConfig());
   let fbSnippetText = '';
   let fbBusyText = '';
   let fbError = '';
   let fbTestResult = null;
-  let fbStorageSubfolder = '';
-  let fbStorageFiles = [];
-  let fbStorageLoaded = false;
-  let fbStorageLoading = false;
-  let fbStorageError = '';
-  let fbStorageTestResult = null;
   let fbAuthEmail = store.getFirebaseConfig().accountEmail || '';
   let fbAuthName = store.getState().senderIdentity || store.getFirebaseConfig().accountName || '';
   let fbFcmDevices = [];
   let fbFcmDevicesLoaded = false;
   let fbFcmBusy = false;
   let fbFcmError = '';
+
+  // Supabase Storage UI state
+  let sbShowSetup = !isSupabaseConfigValid(store.getSupabaseConfig());
+  let sbShowSql = false;
+  let sbSubfolder = '';
+  let sbFiles = [];
+  let sbLoaded = false;
+  let sbLoading = false;
+  let sbBusyText = '';
+  let sbError = '';
+  let sbTestResult = null;
 
   const unsubFirebaseStatus = firebaseClient?.subscribeStatus
     ? firebaseClient.subscribeStatus((st) => {
@@ -330,6 +352,7 @@ export function renderImportExport(container, { store, openViewer, toast, autoSy
           <button type="button" role="tab" aria-selected="${activeTab === 'magnet'}" class="subtab-btn ${activeTab === 'magnet' ? 'active' : ''}" data-ie-tab="magnet">📡 Topcon MAGNET Field</button>
           <button type="button" role="tab" aria-selected="${activeTab === 'civil3d'}" class="subtab-btn ${activeTab === 'civil3d' ? 'active' : ''}" data-ie-tab="civil3d">📐 Autodesk Civil 3D</button>
           <button type="button" role="tab" aria-selected="${activeTab === 'firebase'}" class="subtab-btn ${activeTab === 'firebase' ? 'active' : ''}" data-ie-tab="firebase">🔥 Firebase</button>
+          <button type="button" role="tab" aria-selected="${activeTab === 'supabase'}" class="subtab-btn ${activeTab === 'supabase' ? 'active' : ''}" data-ie-tab="supabase">⚡ Supabase</button>
           <button type="button" role="tab" aria-selected="${activeTab === 'onedrive'}" class="subtab-btn ${activeTab === 'onedrive' ? 'active' : ''}" data-ie-tab="onedrive">☁ OneDrive</button>
         </div>
         ${project
@@ -351,9 +374,13 @@ export function renderImportExport(container, { store, openViewer, toast, autoSy
       renderFirebaseTab(host, project, fb, slug);
       return;
     }
+    if (activeTab === 'supabase') {
+      renderSupabaseTab(host, project, fb, slug);
+      return;
+    }
 
     if (!project) {
-      host.innerHTML = `<div class="empty-state">Select or create a project first — or open the <strong>🔥 Firebase</strong> tab to sync your projects from the cloud.</div>`;
+      host.innerHTML = `<div class="empty-state">Select or create a project first — open <strong>🔥 Firebase</strong> to sync your crew workspace, or <strong>⚡ Supabase</strong> / <strong>☁ OneDrive</strong> to import a saved project file.</div>`;
       return;
     }
 
@@ -2044,122 +2071,8 @@ export function renderImportExport(container, { store, openViewer, toast, autoSy
   }
 
   /* =========================================================
-   * TAB 5: Firebase (Firestore Live Sync + Auth + Storage)
+   * TAB 5: Firebase (Firestore Sync, Auth & FCM Messaging)
    * ========================================================= */
-  async function loadFirebaseStorageListing(subfolder = fbStorageSubfolder) {
-    if (!firebaseClient) return;
-    const cfg = store.getFirebaseConfig();
-    if (!isFirebaseConfigValid(cfg) || !cfg.storageBucket) return;
-    fbStorageLoading = true;
-    fbStorageError = '';
-    fbStorageSubfolder = subfolder;
-    draw();
-    try {
-      await firebaseClient.connect(cfg);
-      const res = await firebaseClient.listStorageFiles(subfolder);
-      fbStorageSubfolder = res.path;
-      fbStorageFiles = res.items;
-      fbStorageLoaded = true;
-    } catch (err) {
-      fbStorageError = err?.message || 'Could not list Firebase Storage files.';
-    } finally {
-      fbStorageLoading = false;
-      draw();
-    }
-  }
-
-  async function uploadProjectToFirebaseStorage(kind, project, fb, slug) {
-    if (!firebaseClient) return;
-    if (!project) {
-      toast('Select or create a project first');
-      return;
-    }
-    const cfg = store.getFirebaseConfig();
-    let fileName = '';
-    let content = '';
-    let mime = 'text/plain;charset=utf-8';
-    let targetSub = fbStorageSubfolder;
-
-    switch (kind) {
-      case 'backup': {
-        const bundle = store.exportProjectBundle(project.id);
-        fileName = `${safeSlug(`${project.jobNumber}-${slug}`)}-fieldops-backup.json`;
-        content = JSON.stringify(bundle, null, 2);
-        mime = 'application/json';
-        targetSub = targetSub || 'Backups';
-        break;
-      }
-      case 'csv':
-        fileName = `${slug}-points-pnezd.csv`;
-        content = serializeCsvPoints(project.points || []);
-        mime = 'text/csv;charset=utf-8';
-        break;
-      case 'dxf':
-        fileName = `${slug}.dxf`;
-        content = serializeDxf(project);
-        mime = 'application/dxf';
-        break;
-      case 'landxml':
-        fileName = `${slug}-civil3d.xml`;
-        content = serializeCivil3dLandXmlEnhanced(project, fb);
-        mime = 'application/xml';
-        break;
-      case 'fbk':
-        fileName = `${slug}-civil3d.fbk`;
-        content = serializeCivil3dFbkEnhanced(project, fb);
-        break;
-      case 'rw5':
-        fileName = `${slug}-magnet.rw5`;
-        content = serializeMagnetRawRw5(project, fb);
-        break;
-      case 'mxl':
-        fileName = `${slug}-codes.mxl`;
-        content = serializeMagnetCodeLibraryMxl(project);
-        mime = 'application/xml';
-        break;
-      case 'geojson':
-        fileName = `${slug}.geojson`;
-        content = JSON.stringify(serializeGeoJson(project), null, 2);
-        mime = 'application/geo+json';
-        break;
-      case 'scr':
-        fileName = `${slug}.scr`;
-        content = serializeAutoCadScript(project);
-        break;
-      default:
-        return;
-    }
-
-    fbBusyText = `Uploading ${fileName} to Firebase Storage…`;
-    fbError = '';
-    draw();
-    try {
-      await firebaseClient.connect(cfg);
-      const uploaded = await firebaseClient.uploadStorageFile({
-        subfolder: targetSub,
-        fileName,
-        content,
-        contentType: mime
-      });
-      if (kind === 'dxf') markFieldBookExport('exportedDxf');
-      if (kind === 'csv') markFieldBookExport('exportedPnezd');
-      store.updateFirebaseConfig({
-        lastSyncAt: Date.now(),
-        lastSyncStatus: `Uploaded ${uploaded.name}`
-      });
-      toast(`Uploaded to Firebase Storage: ${uploaded.fullPath}`);
-      fbStorageLoaded = false;
-      await loadFirebaseStorageListing(targetSub);
-    } catch (err) {
-      fbStorageError = err?.message || 'Firebase Storage upload failed';
-      fbError = fbStorageError;
-      toast(fbStorageError);
-    } finally {
-      fbBusyText = '';
-      draw();
-    }
-  }
-
   async function loadFcmDevices() {
     if (!firebaseClient?.listFcmTokens) return;
     const cfg = store.getFirebaseConfig();
@@ -2174,7 +2087,7 @@ export function renderImportExport(container, { store, openViewer, toast, autoSy
     if (activeTab === 'firebase') draw();
   }
 
-  function renderFirebaseTab(host, project, fb, slug) {
+  function renderFirebaseTab(host) {
     const cfg = store.getFirebaseConfig();
     const configured = isFirebaseConfigValid(cfg);
     const fcmReady = isFcmConfigReady(cfg);
@@ -2182,7 +2095,6 @@ export function renderImportExport(container, { store, openViewer, toast, autoSy
       configured,
       connected: false,
       live: false,
-      storageReady: false,
       fcmSupported: false,
       fcmActive: false,
       fcmToken: cfg.fcmToken || '',
@@ -2199,24 +2111,7 @@ export function renderImportExport(container, { store, openViewer, toast, autoSy
     const totalPoints = (state.projects || []).reduce((acc, p) => acc + (p.points?.length || 0), 0);
     const fleetDevices = store.getSyncedDevices();
     const selfInfo = getPlatformInfo();
-    const storageEnabled = Boolean(configured && cfg.storageBucket);
-    const subSegs = fbStorageSubfolder.split('/').filter(Boolean);
-    const parentSub = subSegs.length > 1 ? subSegs.slice(0, -1).join('/') : '';
 
-    if (
-      storageEnabled &&
-      status.connected &&
-      (!cfg.requireAuth || user) &&
-      !fbStorageLoaded &&
-      !fbStorageLoading &&
-      !fbStorageError
-    ) {
-      queueMicrotask(() => {
-        if (activeTab === 'firebase' && !fbStorageLoaded && !fbStorageLoading) {
-          loadFirebaseStorageListing(fbStorageSubfolder);
-        }
-      });
-    }
     if (configured && status.connected && !fbFcmDevicesLoaded) {
       loadFcmDevices();
     }
@@ -2240,15 +2135,16 @@ export function renderImportExport(container, { store, openViewer, toast, autoSy
         <section class="panel ie-card">
           <div class="panel-header">
             <div>
-              <h3>🔥 Firebase Cloud Sync (Firestore, Auth &amp; Storage)</h3>
+              <h3>🔥 Firebase Sync &amp; Messaging (Firestore, Auth &amp; FCM)</h3>
               <p class="panel-sub">
                 ${configured
-                  ? `Project <code class="mono">${escapeHtml(cfg.projectId)}</code> • Workspace <code class="mono">workspaces/${escapeHtml(cfg.workspaceId)}</code>`
-                  : 'Connect your Firebase project for instant real-time Firestore sync across Desktop, Android, iOS &amp; Web, crew Authentication, and CAD file Storage.'}
+                  ? `Project <code class="mono">${escapeHtml(cfg.projectId)}</code> • Workspace <code class="mono">workspaces/${escapeHtml(cfg.workspaceId)}</code> • Files stored in Supabase / OneDrive.`
+                  : 'Connect your Firebase project for real-time Firestore sync across Desktop, Android, iOS &amp; Web, crew Authentication, and FCM push messaging.'}
               </p>
             </div>
             <div class="od-head-badges">
               <span class="chip ${statusBadgeClass}">${statusBadgeText}</span>
+              <button type="button" class="btn btn-sm btn-secondary" id="fb-open-supabase-btn">⚡ File Storage</button>
               <button type="button" class="btn btn-sm btn-secondary" id="fb-toggle-setup">${fbShowSetup ? 'Hide Setup' : 'Configure'}</button>
               ${status.connected ? `<button type="button" class="btn btn-sm btn-danger" id="fb-disconnect-btn">Disconnect</button>` : ''}
             </div>
@@ -2317,7 +2213,7 @@ export function renderImportExport(container, { store, openViewer, toast, autoSy
             <div class="fb-paste-box">
               <label class="field">
                 <span><strong>Quick Setup:</strong> Paste your <code>firebaseConfig</code> snippet from Firebase Console (or JSON)</span>
-                <textarea class="input mono" id="fb-snippet-input" rows="4" placeholder="const firebaseConfig = {&#10;  apiKey: &quot;AIza...&quot;,&#10;  authDomain: &quot;your-project.firebaseapp.com&quot;,&#10;  projectId: &quot;your-project&quot;,&#10;  storageBucket: &quot;your-project.firebasestorage.app&quot;,&#10;  messagingSenderId: &quot;123456789&quot;,&#10;  appId: &quot;1:123456789:web:abcdef&quot;&#10;};">${escapeHtml(fbSnippetText)}</textarea>
+                <textarea class="input mono" id="fb-snippet-input" rows="4" placeholder="const firebaseConfig = {&#10;  apiKey: &quot;AIza...&quot;,&#10;  authDomain: &quot;your-project.firebaseapp.com&quot;,&#10;  projectId: &quot;your-project&quot;,&#10;  messagingSenderId: &quot;123456789&quot;,&#10;  appId: &quot;1:123456789:web:abcdef&quot;&#10;};">${escapeHtml(fbSnippetText)}</textarea>
               </label>
               <div class="form-actions" style="margin-top:8px;">
                 <button type="button" class="btn btn-sm btn-secondary" id="fb-parse-snippet-btn">Parse &amp; Fill Fields</button>
@@ -2339,8 +2235,8 @@ export function renderImportExport(container, { store, openViewer, toast, autoSy
                   <input class="input mono" name="authDomain" value="${escapeHtml(cfg.authDomain)}" placeholder="my-jsi-fieldops.firebaseapp.com" />
                 </label>
                 <label class="field">
-                  <span>Storage Bucket</span>
-                  <input class="input mono" name="storageBucket" value="${escapeHtml(cfg.storageBucket)}" placeholder="my-jsi-fieldops.firebasestorage.app" />
+                  <span>Shared Workspace ID (Firestore path)</span>
+                  <input class="input mono" name="workspaceId" value="${escapeHtml(cfg.workspaceId || DEFAULT_FIREBASE_WORKSPACE_ID)}" placeholder="jsi-fieldops-sync-v1" />
                 </label>
                 <label class="field">
                   <span>App ID</span>
@@ -2349,10 +2245,6 @@ export function renderImportExport(container, { store, openViewer, toast, autoSy
                 <label class="field">
                   <span>Messaging Sender ID</span>
                   <input class="input mono" name="messagingSenderId" value="${escapeHtml(cfg.messagingSenderId)}" placeholder="123456789" />
-                </label>
-                <label class="field">
-                  <span>Shared Workspace ID (Firestore path)</span>
-                  <input class="input mono" name="workspaceId" value="${escapeHtml(cfg.workspaceId || DEFAULT_FIREBASE_WORKSPACE_ID)}" placeholder="jsi-fieldops-sync-v1" />
                 </label>
                 <label class="field">
                   <span>Measurement ID (optional)</span>
@@ -2380,7 +2272,7 @@ export function renderImportExport(container, { store, openViewer, toast, autoSy
               <p class="panel-sub">
                 ${user
                   ? `Signed in as <strong>${escapeHtml(user.displayName || user.email || (user.isAnonymous ? 'Guest Crew' : user.uid))}</strong>${user.email ? ` (${escapeHtml(user.email)})` : ''}`
-                  : 'Sign in with your Firebase account to access secured Firestore &amp; Storage rules.'}
+                  : 'Sign in with your Firebase account to access secured Firestore sync and FCM push messaging rules.'}
               </p>
             </div>
             <div class="od-head-badges">
@@ -2477,141 +2369,15 @@ export function renderImportExport(container, { store, openViewer, toast, autoSy
 
           ${fbFcmError ? `<div class="od-error-box">${escapeHtml(fbFcmError)}</div>` : ''}
         </section>
-
-        <!-- Firebase Storage Deliverables & File Browser -->
-        <div class="ie-grid">
-          <section class="panel ie-card">
-            <div class="panel-header">
-              <div>
-                <h3>Send Project to Firebase Storage</h3>
-                <p class="panel-sub">
-                  ${project
-                    ? `Active job: <strong>${escapeHtml(project.jobNumber)} • ${escapeHtml(project.name)}</strong>`
-                    : 'Create or sync a project to upload deliverables.'}
-                </p>
-              </div>
-            </div>
-
-            <div class="export-list">
-              <div class="export-row">
-                <div>
-                  <strong>Full Project Backup (.json)</strong>
-                  <p class="muted-small">Saves points, linework, notes, field book &amp; sketch to <code>Backups/</code></p>
-                </div>
-                <button type="button" class="btn btn-sm btn-primary" data-fb-upload="backup" ${!storageEnabled || !project ? 'disabled' : ''}>Backup Now</button>
-              </div>
-              <div class="export-row">
-                <div>
-                  <strong>AutoCAD Drawing (.dxf)</strong>
-                  <p class="muted-small">2D/3D points, linework &amp; layers for CAD drafting</p>
-                </div>
-                <button type="button" class="btn btn-sm btn-secondary" data-fb-upload="dxf" ${!storageEnabled || !project ? 'disabled' : ''}>Upload DXF</button>
-              </div>
-              <div class="export-row">
-                <div>
-                  <strong>Civil 3D LandXML 1.2 (.xml)</strong>
-                  <p class="muted-small">CgPoints, PlanFeatures, Parcels &amp; coordinate system</p>
-                </div>
-                <button type="button" class="btn btn-sm btn-secondary" data-fb-upload="landxml" ${!storageEnabled || !project ? 'disabled' : ''}>Upload XML</button>
-              </div>
-              <div class="export-row">
-                <div>
-                  <strong>Points PNEZD (.csv)</strong>
-                  <p class="muted-small">Survey point table ready for Civil 3D &amp; MAGNET</p>
-                </div>
-                <button type="button" class="btn btn-sm btn-secondary" data-fb-upload="csv" ${!storageEnabled || !project ? 'disabled' : ''}>Upload CSV</button>
-              </div>
-              <div class="export-row">
-                <div>
-                  <strong>Topcon MAGNET Raw (.rw5)</strong>
-                  <p class="muted-small">Raw observation log with setup &amp; F2F codes</p>
-                </div>
-                <button type="button" class="btn btn-sm btn-secondary" data-fb-upload="rw5" ${!storageEnabled || !project ? 'disabled' : ''}>Upload RW5</button>
-              </div>
-              <div class="export-row">
-                <div>
-                  <strong>Upload Any Local File (.dwg, .dxf, .pdf, photos)</strong>
-                  <p class="muted-small">Uploads directly into current Firebase Storage folder</p>
-                </div>
-                <label class="btn btn-sm btn-secondary od-file-label ${!storageEnabled ? 'is-disabled' : ''}">
-                  Choose File
-                  <input type="file" id="fb-storage-upload-input" hidden ${!storageEnabled ? 'disabled' : ''} />
-                </label>
-              </div>
-            </div>
-          </section>
-
-          <section class="panel ie-card">
-            <div class="panel-header">
-              <div>
-                <h3>Firebase Storage Browser</h3>
-                <p class="panel-sub">
-                  ${storageEnabled
-                    ? `Bucket: <code class="mono">${escapeHtml(cfg.storageBucket)}</code>`
-                    : 'Add your Firebase Storage Bucket above to browse and share files.'}
-                </p>
-              </div>
-              <div class="od-browser-controls">
-                <button type="button" class="btn btn-sm btn-secondary" id="fb-storage-test-btn" ${!storageEnabled ? 'disabled' : ''}>Test Bucket</button>
-                <button type="button" class="btn btn-sm btn-secondary" id="fb-storage-up-btn" ${!storageEnabled || !fbStorageSubfolder ? 'disabled' : ''}>↑ Up</button>
-                <button type="button" class="btn btn-sm btn-secondary" id="fb-storage-refresh-btn" ${!storageEnabled ? 'disabled' : ''}>↻ Refresh</button>
-              </div>
-            </div>
-
-            ${storageEnabled ? `
-              <div class="od-path-bar" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
-                <span class="mono">fieldops/${escapeHtml(cfg.workspaceId)}${fbStorageSubfolder ? `/${escapeHtml(fbStorageSubfolder)}` : ''}</span>
-                <div style="display:flex;gap:4px;flex-wrap:wrap;">
-                  ${['', 'Backups', 'CAD', 'FieldNotes', 'Messenger'].map((sub) => {
-                    const label = sub || 'Root';
-                    const active = fbStorageSubfolder === sub;
-                    return `<button type="button" class="btn btn-sm ${active ? 'btn-primary' : 'btn-secondary'}" data-fb-jump-dir="${escapeHtml(sub)}">${label}</button>`;
-                  }).join('')}
-                </div>
-              </div>
-              ${fbStorageTestResult ? `
-                <div class="fb-test-banner ${fbStorageTestResult.ok ? 'is-ok' : 'is-err'}">
-                  ${fbStorageTestResult.ok
-                    ? `✔ Storage bucket <code class="mono">${escapeHtml(fbStorageTestResult.bucket)}</code> ready (${escapeHtml(fbStorageTestResult.latencyMs)} ms, ${escapeHtml(fbStorageTestResult.itemCount)} item(s) at root).`
-                    : `✖ ${escapeHtml(fbStorageTestResult.error)}`}
-                </div>
-              ` : ''}
-              ${fbStorageError ? `<div class="od-error-box">${escapeHtml(fbStorageError)}</div>` : ''}
-              ${fbStorageLoading
-                ? `<div class="empty-state">Loading Firebase Storage files…</div>`
-                : fbStorageFiles.length === 0
-                  ? `<div class="empty-state">No files in this folder yet. Upload a backup or deliverable on the left.</div>`
-                  : `<div class="od-file-list">
-                      ${fbStorageFiles.map((item) => `
-                        <div class="od-file-row">
-                          <div class="od-file-info">
-                            <strong>${item.isFolder ? '📁' : '📄'} ${escapeHtml(item.name)}</strong>
-                            <span class="muted-small">${item.isFolder ? 'Folder' : `${escapeHtml(formatFileSize(item.size))}${item.updated ? ` • ${escapeHtml(formatRelativeTime(item.updated))}` : ''}`}</span>
-                          </div>
-                          <div class="od-file-actions">
-                            ${item.isFolder
-                              ? `<button type="button" class="btn btn-sm btn-secondary" data-fb-open-dir="${escapeHtml(item.name)}">Open</button>`
-                              : `
-                                <button type="button" class="btn btn-sm btn-primary" data-fb-import="${escapeHtml(item.fullPath)}">Import</button>
-                                <button type="button" class="btn btn-sm btn-secondary" data-fb-dl="${escapeHtml(item.fullPath)}">Download</button>
-                                <button type="button" class="btn btn-sm btn-secondary" data-fb-copy="${escapeHtml(item.fullPath)}">Link</button>
-                                <button type="button" class="btn btn-sm btn-danger" data-fb-del="${escapeHtml(item.fullPath)}">Delete</button>
-                              `}
-                          </div>
-                        </div>
-                      `).join('')}
-                    </div>`}
-            ` : `
-              <div class="empty-state">
-                Configure your Firebase <code>storageBucket</code> above to back up and share DWG/DXF drawings, backups, and field files.
-              </div>
-            `}
-          </section>
-        </div>
       </div>
     `;
 
     // --- Event bindings for Firebase tab ---
+    host.querySelector('#fb-open-supabase-btn')?.addEventListener('click', () => {
+      activeTab = 'supabase';
+      draw();
+    });
+
     host.querySelector('#fb-toggle-setup')?.addEventListener('click', () => {
       fbShowSetup = !fbShowSetup;
       draw();
@@ -2643,7 +2409,6 @@ export function renderImportExport(container, { store, openViewer, toast, autoSy
         projectId: String(fd.get('projectId') || '').trim(),
         apiKey: String(fd.get('apiKey') || '').trim(),
         authDomain: String(fd.get('authDomain') || '').trim(),
-        storageBucket: String(fd.get('storageBucket') || '').trim(),
         appId: String(fd.get('appId') || '').trim(),
         messagingSenderId: String(fd.get('messagingSenderId') || '').trim(),
         workspaceId: normalizeWorkspaceId(fd.get('workspaceId') || DEFAULT_FIREBASE_WORKSPACE_ID),
@@ -2665,7 +2430,6 @@ export function renderImportExport(container, { store, openViewer, toast, autoSy
           await firebaseClient.connect(nextCfg);
         }
         fbShowSetup = false;
-        fbStorageLoaded = false;
         autoSync?.refreshStatus?.();
         if (!nextCfg.requireAuth || firebaseClient?.getCurrentUser?.()) {
           const res = await autoSync?.syncNow?.({ reason: 'firebase-connect', force: true });
@@ -2695,7 +2459,6 @@ export function renderImportExport(container, { store, openViewer, toast, autoSy
         apiKey: '',
         authDomain: '',
         projectId: '',
-        storageBucket: '',
         messagingSenderId: '',
         appId: '',
         measurementId: '',
@@ -2712,8 +2475,6 @@ export function renderImportExport(container, { store, openViewer, toast, autoSy
       fbFcmError = '';
       fbFcmDevices = [];
       fbFcmDevicesLoaded = false;
-      fbStorageFiles = [];
-      fbStorageLoaded = false;
       fbShowSetup = true;
       autoSync?.refreshStatus?.();
       toast('Firebase configuration cleared');
@@ -2723,8 +2484,6 @@ export function renderImportExport(container, { store, openViewer, toast, autoSy
     host.querySelector('#fb-disconnect-btn')?.addEventListener('click', async () => {
       await firebaseClient?.disconnect?.();
       store.updateFirebaseConfig({ enabled: false });
-      fbStorageLoaded = false;
-      fbStorageFiles = [];
       fbTestResult = null;
       autoSync?.refreshStatus?.();
       toast('Disconnected from Firebase');
@@ -2794,10 +2553,6 @@ export function renderImportExport(container, { store, openViewer, toast, autoSy
         const res = await autoSync.syncNow({ reason: 'manual', force: true });
         if (res.ok) {
           toast(`Firebase sync complete: ${res.summary}`);
-          if (storageEnabled) {
-            fbStorageLoaded = false;
-            await loadFirebaseStorageListing(fbStorageSubfolder);
-          }
         } else if (res.offline) {
           toast('Offline — changes queued for auto sync');
         } else if (res.error) {
@@ -2827,8 +2582,6 @@ export function renderImportExport(container, { store, openViewer, toast, autoSy
       if (!store.getState().senderIdentity && (signedUser.displayName || signedUser.email)) {
         store.setSenderIdentity(signedUser.displayName || signedUser.email.split('@')[0]);
       }
-      fbStorageLoaded = false;
-      fbStorageError = '';
       autoSync?.refreshStatus?.();
       toast(`Signed in to Firebase${signedUser.displayName ? ` as ${signedUser.displayName}` : signedUser.email ? ` (${signedUser.email})` : ''}`);
       await autoSync?.syncNow?.({ reason: 'firebase-signin', force: true });
@@ -3063,115 +2816,539 @@ export function renderImportExport(container, { store, openViewer, toast, autoSy
       draw();
     });
 
-    // Firebase Storage handlers
-    host.querySelectorAll('[data-fb-upload]').forEach((btn) => {
+      draw();
+    });
+  }
+
+  /* =========================================================
+   * TAB 6: Supabase Storage (Files, CAD Deliverables & Backups)
+   * ========================================================= */
+  async function loadSupabaseListing(subfolder = sbSubfolder) {
+    const cfg = store.getSupabaseConfig();
+    if (!isSupabaseConfigValid(cfg)) return;
+    sbLoading = true;
+    sbError = '';
+    sbSubfolder = normalizeSupabaseSubfolder(subfolder);
+    draw();
+    try {
+      const res = await listSupabaseFiles({
+        projectUrl: cfg.projectUrl,
+        anonKey: cfg.anonKey,
+        bucket: cfg.bucket,
+        prefix: cfg.prefix,
+        subfolder: sbSubfolder,
+        publicBucket: cfg.publicBucket
+      });
+      sbSubfolder = res.path;
+      sbFiles = res.items;
+      sbLoaded = true;
+    } catch (err) {
+      sbError = err?.message || 'Could not list Supabase Storage files.';
+    } finally {
+      sbLoading = false;
+      draw();
+    }
+  }
+
+  async function uploadProjectToSupabase(kind, project, fb, slug) {
+    if (!project) {
+      toast('Select or create a project first');
+      return;
+    }
+    const cfg = store.getSupabaseConfig();
+    if (!isSupabaseConfigValid(cfg)) {
+      toast('Configure Supabase Storage first');
+      return;
+    }
+    let fileName = '';
+    let content = '';
+    let mime = 'text/plain;charset=utf-8';
+    let targetSub = sbSubfolder;
+
+    switch (kind) {
+      case 'backup': {
+        const bundle = store.exportProjectBundle(project.id);
+        fileName = `${safeSlug(`${project.jobNumber}-${slug}`)}-fieldops-backup.json`;
+        content = JSON.stringify(bundle, null, 2);
+        mime = 'application/json';
+        targetSub = targetSub || 'Backups';
+        break;
+      }
+      case 'csv':
+        fileName = `${slug}-points-pnezd.csv`;
+        content = serializeCsvPoints(project.points || []);
+        mime = 'text/csv;charset=utf-8';
+        targetSub = targetSub || 'CAD';
+        break;
+      case 'dxf':
+        fileName = `${slug}.dxf`;
+        content = serializeDxf(project);
+        mime = 'application/dxf';
+        targetSub = targetSub || 'CAD';
+        break;
+      case 'landxml':
+        fileName = `${slug}-civil3d.xml`;
+        content = serializeCivil3dLandXmlEnhanced(project, fb);
+        mime = 'application/xml';
+        targetSub = targetSub || 'CAD';
+        break;
+      case 'rw5':
+        fileName = `${slug}-magnet.rw5`;
+        content = serializeMagnetRawRw5(project, fb);
+        targetSub = targetSub || 'CAD';
+        break;
+      default:
+        return;
+    }
+
+    sbBusyText = `Uploading ${fileName} to Supabase Storage…`;
+    sbError = '';
+    draw();
+    try {
+      const uploaded = await uploadSupabaseFile({
+        projectUrl: cfg.projectUrl,
+        anonKey: cfg.anonKey,
+        bucket: cfg.bucket,
+        prefix: cfg.prefix,
+        subfolder: targetSub,
+        fileName,
+        content,
+        contentType: mime,
+        publicBucket: cfg.publicBucket
+      });
+      if (kind === 'dxf') markFieldBookExport('exportedDxf');
+      if (kind === 'csv') markFieldBookExport('exportedPnezd');
+      store.updateSupabaseConfig({
+        lastSyncAt: Date.now(),
+        lastSyncStatus: `Uploaded ${uploaded.name}`
+      });
+      toast(`Uploaded to Supabase: ${uploaded.fullPath}`);
+      sbLoaded = false;
+      await loadSupabaseListing(targetSub);
+    } catch (err) {
+      sbError = err?.message || 'Supabase Storage upload failed';
+      toast(sbError);
+    } finally {
+      sbBusyText = '';
+      draw();
+    }
+  }
+
+  function renderSupabaseTab(host, project, fb, slug) {
+    const cfg = store.getSupabaseConfig();
+    const configured = isSupabaseConfigValid(cfg);
+    const subSegs = sbSubfolder.split('/').filter(Boolean);
+    const parentSub = subSegs.length > 1 ? subSegs.slice(0, -1).join('/') : '';
+    const displayPath = [cfg.prefix, sbSubfolder].filter(Boolean).join('/') || '/';
+    const policySql = buildSupabasePolicySql(cfg.bucket || DEFAULT_SUPABASE_BUCKET);
+
+    if (configured && !sbLoaded && !sbLoading && !sbError) {
+      queueMicrotask(() => {
+        if (activeTab === 'supabase' && !sbLoaded && !sbLoading) {
+          loadSupabaseListing(sbSubfolder);
+        }
+      });
+    }
+
+    host.innerHTML = `
+      <div class="od-stack">
+        <section class="panel ie-card">
+          <div class="panel-header">
+            <div>
+              <h3>⚡ Supabase Storage (CAD Files, Backups &amp; Attachments)</h3>
+              <p class="panel-sub">
+                ${configured
+                  ? `Bucket <code class="mono">${escapeHtml(cfg.bucket)}</code>${cfg.prefix ? ` • Prefix <code class="mono">${escapeHtml(cfg.prefix)}</code>` : ''} • Free tier: 1 GB storage, no credit card required.`
+                  : 'Connect a free Supabase project for CAD drawings, backups, field notes &amp; attachments (keeps Firebase strictly for syncing and messaging).'}
+              </p>
+            </div>
+            <div class="od-head-badges">
+              <span class="chip ${configured ? 'sb-chip-connected' : ''}">${configured ? '● Configured' : '○ Not configured'}</span>
+              <button type="button" class="btn btn-sm btn-secondary" id="sb-toggle-sql">${sbShowSql ? 'Hide SQL' : 'SQL Policies'}</button>
+              <button type="button" class="btn btn-sm btn-secondary" id="sb-toggle-setup">${sbShowSetup ? 'Hide Setup' : 'Configure'}</button>
+            </div>
+          </div>
+
+          ${cfg.lastSyncAt ? `
+            <div class="od-sync-strip">
+              <span>Last Supabase action: <strong>${escapeHtml(formatRelativeTime(cfg.lastSyncAt))}</strong></span>
+              ${cfg.lastSyncStatus ? `<span>• ${escapeHtml(cfg.lastSyncStatus)}</span>` : ''}
+            </div>
+          ` : ''}
+
+          ${sbTestResult ? `
+            <div class="fb-test-banner ${sbTestResult.ok ? 'is-ok' : 'is-err'}">
+              ${sbTestResult.ok
+                ? `✔ Supabase bucket <code class="mono">${escapeHtml(sbTestResult.bucket)}</code> ready (${escapeHtml(sbTestResult.latencyMs)} ms, ${escapeHtml(sbTestResult.itemCount)} item(s) at root).`
+                : `✖ ${escapeHtml(sbTestResult.error)}`}
+            </div>
+          ` : ''}
+
+          ${sbBusyText ? `<div class="od-busy-banner">${escapeHtml(sbBusyText)}</div>` : ''}
+
+          ${sbShowSetup ? `
+            <form class="od-setup-form" id="sb-setup-form">
+              <div class="form-grid">
+                <label class="field">
+                  <span>Project URL *</span>
+                  <input class="input mono" name="projectUrl" required value="${escapeHtml(cfg.projectUrl)}" placeholder="https://xyzcompany.supabase.co" />
+                </label>
+                <label class="field">
+                  <span>Bucket Name *</span>
+                  <input class="input mono" name="bucket" required value="${escapeHtml(cfg.bucket || DEFAULT_SUPABASE_BUCKET)}" placeholder="fieldops" />
+                </label>
+                <label class="field field-span-2">
+                  <span>Anon / Publishable Key *</span>
+                  <input class="input mono" name="anonKey" required value="${escapeHtml(cfg.anonKey)}" placeholder="sb_publishable_... or eyJhbGci..." />
+                </label>
+                <label class="field">
+                  <span>Root Folder Prefix (optional)</span>
+                  <input class="input mono" name="prefix" value="${escapeHtml(cfg.prefix ?? DEFAULT_SUPABASE_PREFIX)}" placeholder="jsi-fieldops-sync-v1" />
+                </label>
+                <label class="field" style="justify-content:flex-end;">
+                  <span style="display:flex;align-items:center;gap:8px;">
+                    <input type="checkbox" name="publicBucket" ${cfg.publicBucket ? 'checked' : ''} />
+                    <span>Public bucket (uses direct public links)</span>
+                  </span>
+                </label>
+              </div>
+              <div class="form-actions">
+                <button type="submit" class="btn btn-primary">Save &amp; Test Bucket</button>
+                <button type="button" class="btn btn-secondary" id="sb-clear-config-btn">Clear Config</button>
+              </div>
+              <p class="muted-small" style="margin-top:8px;">
+                Find these in Supabase Dashboard → <strong>Project Settings → API</strong> (Project URL &amp; Publishable/Anon key). Create the bucket under <strong>Storage → New bucket</strong>.
+              </p>
+            </form>
+          ` : ''}
+
+          ${sbShowSql ? `
+            <div class="sb-sql-box">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;">
+                <strong>Supabase Storage Bucket &amp; RLS Policy SQL</strong>
+                <button type="button" class="btn btn-sm btn-secondary" id="sb-copy-sql-btn">Copy SQL</button>
+              </div>
+              <pre class="mono sb-sql-pre">${escapeHtml(policySql)}</pre>
+              <p class="muted-small" style="margin:6px 0 0;">
+                Paste into Supabase Dashboard → <strong>SQL Editor → New query</strong> and click <strong>Run</strong>. Restrict the policies to your crew role or IP/domain as needed.
+              </p>
+            </div>
+          ` : ''}
+        </section>
+
+        <div class="ie-grid">
+          <section class="panel ie-card">
+            <div class="panel-header">
+              <div>
+                <h3>Send Project to Supabase Storage</h3>
+                <p class="panel-sub">
+                  ${project
+                    ? `Active job: <strong>${escapeHtml(project.jobNumber)} • ${escapeHtml(project.name)}</strong>`
+                    : 'Create or sync a project to upload deliverables.'}
+                </p>
+              </div>
+            </div>
+
+            <div class="export-list">
+              <div class="export-row">
+                <div>
+                  <strong>Full Project Backup (.json)</strong>
+                  <p class="muted-small">Saves points, linework, notes, field book &amp; sketch to <code>Backups/</code></p>
+                </div>
+                <button type="button" class="btn btn-sm btn-primary" data-sb-upload="backup" ${!configured || !project ? 'disabled' : ''}>Backup Now</button>
+              </div>
+              <div class="export-row">
+                <div>
+                  <strong>AutoCAD Drawing (.dxf)</strong>
+                  <p class="muted-small">2D/3D points, linework &amp; layers for CAD drafting</p>
+                </div>
+                <button type="button" class="btn btn-sm btn-secondary" data-sb-upload="dxf" ${!configured || !project ? 'disabled' : ''}>Upload DXF</button>
+              </div>
+              <div class="export-row">
+                <div>
+                  <strong>Civil 3D LandXML 1.2 (.xml)</strong>
+                  <p class="muted-small">CgPoints, PlanFeatures, Parcels &amp; coordinate system</p>
+                </div>
+                <button type="button" class="btn btn-sm btn-secondary" data-sb-upload="landxml" ${!configured || !project ? 'disabled' : ''}>Upload XML</button>
+              </div>
+              <div class="export-row">
+                <div>
+                  <strong>Points PNEZD (.csv)</strong>
+                  <p class="muted-small">Survey point table ready for Civil 3D &amp; MAGNET</p>
+                </div>
+                <button type="button" class="btn btn-sm btn-secondary" data-sb-upload="csv" ${!configured || !project ? 'disabled' : ''}>Upload CSV</button>
+              </div>
+              <div class="export-row">
+                <div>
+                  <strong>Topcon MAGNET Raw (.rw5)</strong>
+                  <p class="muted-small">Raw observation log with setup &amp; F2F codes</p>
+                </div>
+                <button type="button" class="btn btn-sm btn-secondary" data-sb-upload="rw5" ${!configured || !project ? 'disabled' : ''}>Upload RW5</button>
+              </div>
+              <div class="export-row">
+                <div>
+                  <strong>Upload Any Local File (.dwg, .dxf, .pdf, photos)</strong>
+                  <p class="muted-small">Uploads directly into current Supabase Storage folder (up to 50 MB)</p>
+                </div>
+                <label class="btn btn-sm btn-secondary od-file-label ${!configured ? 'is-disabled' : ''}">
+                  Choose File
+                  <input type="file" id="sb-upload-input" hidden ${!configured ? 'disabled' : ''} />
+                </label>
+              </div>
+            </div>
+          </section>
+
+          <section class="panel ie-card">
+            <div class="panel-header">
+              <div>
+                <h3>Supabase Storage Browser</h3>
+                <p class="panel-sub">
+                  ${configured
+                    ? `Bucket: <code class="mono">${escapeHtml(cfg.bucket)}</code>`
+                    : 'Enter your Supabase URL, key &amp; bucket above to browse and share files.'}
+                </p>
+              </div>
+              <div class="od-browser-controls">
+                <button type="button" class="btn btn-sm btn-secondary" id="sb-test-btn" ${!configured ? 'disabled' : ''}>Test Bucket</button>
+                <button type="button" class="btn btn-sm btn-secondary" id="sb-up-btn" ${!configured || !sbSubfolder ? 'disabled' : ''}>↑ Up</button>
+                <button type="button" class="btn btn-sm btn-secondary" id="sb-refresh-btn" ${!configured ? 'disabled' : ''}>↻ Refresh</button>
+              </div>
+            </div>
+
+            ${configured ? `
+              <div class="od-path-bar" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
+                <span class="mono">${escapeHtml(displayPath)}</span>
+                <div style="display:flex;gap:4px;flex-wrap:wrap;">
+                  ${['', ...SUPABASE_SUBFOLDERS].map((sub) => {
+                    const label = sub || 'Root';
+                    const active = sbSubfolder === sub;
+                    return `<button type="button" class="btn btn-sm ${active ? 'btn-primary' : 'btn-secondary'}" data-sb-jump-dir="${escapeHtml(sub)}">${label}</button>`;
+                  }).join('')}
+                </div>
+              </div>
+              ${sbError ? `<div class="od-error-box">${escapeHtml(sbError)}</div>` : ''}
+              ${sbLoading
+                ? `<div class="empty-state">Loading Supabase Storage files…</div>`
+                : sbFiles.length === 0
+                  ? `<div class="empty-state">No files in this folder yet. Upload a backup or deliverable on the left.</div>`
+                  : `<div class="od-file-list">
+                      ${sbFiles.map((item) => `
+                        <div class="od-file-row">
+                          <div class="od-file-info">
+                            <strong>${item.isFolder ? '📁' : '📄'} ${escapeHtml(item.name)}</strong>
+                            <span class="muted-small">${item.isFolder ? 'Folder' : `${escapeHtml(formatFileSize(item.size))}${item.updated ? ` • ${escapeHtml(formatRelativeTime(item.updated))}` : ''}`}</span>
+                          </div>
+                          <div class="od-file-actions">
+                            ${item.isFolder
+                              ? `<button type="button" class="btn btn-sm btn-secondary" data-sb-open-dir="${escapeHtml(item.name)}">Open</button>`
+                              : `
+                                <button type="button" class="btn btn-sm btn-primary" data-sb-import="${escapeHtml(item.fullPath)}">Import</button>
+                                <button type="button" class="btn btn-sm btn-secondary" data-sb-dl="${escapeHtml(item.fullPath)}">Download</button>
+                                <button type="button" class="btn btn-sm btn-secondary" data-sb-copy="${escapeHtml(item.fullPath)}">Link</button>
+                                <button type="button" class="btn btn-sm btn-danger" data-sb-del="${escapeHtml(item.fullPath)}">Delete</button>
+                              `}
+                          </div>
+                        </div>
+                      `).join('')}
+                    </div>`}
+            ` : `
+              <div class="empty-state">
+                Connect your free Supabase Storage bucket above to back up and share DWG/DXF drawings, backups, and field files.
+              </div>
+            `}
+          </section>
+        </div>
+      </div>
+    `;
+
+    // --- Event bindings for Supabase Storage tab ---
+    host.querySelector('#sb-toggle-setup')?.addEventListener('click', () => {
+      sbShowSetup = !sbShowSetup;
+      draw();
+    });
+
+    host.querySelector('#sb-toggle-sql')?.addEventListener('click', () => {
+      sbShowSql = !sbShowSql;
+      draw();
+    });
+
+    host.querySelector('#sb-copy-sql-btn')?.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(policySql);
+        toast('Copied Supabase RLS policy SQL');
+      } catch {
+        toast('Clipboard unavailable');
+      }
+    });
+
+    host.querySelector('#sb-setup-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const rawUrl = String(fd.get('projectUrl') || '').trim();
+      const normalizedUrl = normalizeSupabaseUrl(rawUrl);
+      if (!normalizedUrl) {
+        sbError = 'Enter a valid https:// Supabase Project URL (e.g. https://xyz.supabase.co).';
+        toast(sbError);
+        draw();
+        return;
+      }
+      const nextCfg = store.updateSupabaseConfig({
+        enabled: true,
+        projectUrl: normalizedUrl,
+        bucket: normalizeSupabaseBucket(fd.get('bucket') || DEFAULT_SUPABASE_BUCKET),
+        anonKey: String(fd.get('anonKey') || '').trim(),
+        prefix: normalizeSupabaseSubfolder(fd.get('prefix') || ''),
+        publicBucket: Boolean(fd.get('publicBucket'))
+      });
+      if (!isSupabaseConfigValid(nextCfg)) {
+        toast('Project URL, Anon/Publishable Key, and Bucket name are required');
+        return;
+      }
+      sbBusyText = 'Testing Supabase Storage bucket…';
+      sbError = '';
+      sbTestResult = null;
+      draw();
+      try {
+        sbTestResult = await testSupabaseStorage(nextCfg);
+        if (sbTestResult.ok) {
+          sbShowSetup = false;
+          sbLoaded = false;
+          toast(`Connected to Supabase bucket "${nextCfg.bucket}"`);
+          await loadSupabaseListing(sbSubfolder);
+        } else {
+          sbError = sbTestResult.error;
+          toast(sbTestResult.error);
+        }
+      } finally {
+        sbBusyText = '';
+        draw();
+      }
+    });
+
+    host.querySelector('#sb-clear-config-btn')?.addEventListener('click', () => {
+      store.updateSupabaseConfig({
+        projectUrl: '',
+        anonKey: '',
+        bucket: DEFAULT_SUPABASE_BUCKET,
+        prefix: DEFAULT_SUPABASE_PREFIX,
+        publicBucket: false,
+        lastSyncAt: null,
+        lastSyncStatus: ''
+      });
+      sbFiles = [];
+      sbLoaded = false;
+      sbError = '';
+      sbTestResult = null;
+      sbShowSetup = true;
+      toast('Supabase Storage configuration cleared');
+      draw();
+    });
+
+    host.querySelector('#sb-test-btn')?.addEventListener('click', async () => {
+      sbBusyText = 'Testing Supabase Storage bucket…';
+      sbError = '';
+      sbTestResult = null;
+      draw();
+      try {
+        sbTestResult = await testSupabaseStorage(store.getSupabaseConfig());
+        toast(sbTestResult.ok ? 'Supabase Storage bucket is ready!' : sbTestResult.error);
+      } finally {
+        sbBusyText = '';
+        draw();
+      }
+    });
+
+    host.querySelectorAll('[data-sb-upload]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        uploadProjectToFirebaseStorage(btn.getAttribute('data-fb-upload'), project, fb, slug);
+        uploadProjectToSupabase(btn.getAttribute('data-sb-upload'), project, fb, slug);
       });
     });
 
-    host.querySelector('#fb-storage-upload-input')?.addEventListener('change', async (e) => {
+    host.querySelector('#sb-upload-input')?.addEventListener('change', async (e) => {
       const file = e.target.files?.[0];
-      if (!file || !firebaseClient) return;
-      fbBusyText = `Uploading ${file.name} to Firebase Storage…`;
-      fbError = '';
+      if (!file) return;
+      sbBusyText = `Uploading ${file.name} to Supabase Storage…`;
+      sbError = '';
       draw();
       try {
-        await firebaseClient.connect(store.getFirebaseConfig());
         const buf = await file.arrayBuffer();
-        const uploaded = await firebaseClient.uploadStorageFile({
-          subfolder: fbStorageSubfolder,
+        const uploaded = await uploadSupabaseFile({
+          ...cfg,
+          subfolder: sbSubfolder,
           fileName: file.name,
           content: buf,
           contentType: file.type || 'application/octet-stream'
         });
-        toast(`Uploaded ${uploaded.name} to Firebase Storage`);
-        await loadFirebaseStorageListing(fbStorageSubfolder);
+        store.updateSupabaseConfig({
+          lastSyncAt: Date.now(),
+          lastSyncStatus: `Uploaded ${uploaded.name}`
+        });
+        toast(`Uploaded ${uploaded.name} to Supabase Storage`);
+        await loadSupabaseListing(sbSubfolder);
       } catch (err) {
-        fbError = err?.message || 'Storage upload failed';
-        toast(fbError);
+        sbError = err?.message || 'Supabase Storage upload failed';
+        toast(sbError);
       } finally {
-        fbBusyText = '';
+        sbBusyText = '';
         draw();
       }
     });
 
-    host.querySelector('#fb-storage-test-btn')?.addEventListener('click', async () => {
-      if (!firebaseClient?.testStorageConnection) return;
-      fbBusyText = 'Testing Firebase Storage bucket…';
-      fbStorageError = '';
-      fbStorageTestResult = null;
-      draw();
-      try {
-        await firebaseClient.connect(store.getFirebaseConfig());
-        fbStorageTestResult = await firebaseClient.testStorageConnection();
-        toast(fbStorageTestResult.ok ? 'Firebase Storage bucket is ready!' : fbStorageTestResult.error);
-      } catch (err) {
-        fbStorageTestResult = { ok: false, error: err?.message || 'Storage test failed' };
-        toast(fbStorageTestResult.error);
-      } finally {
-        fbBusyText = '';
-        draw();
-      }
-    });
-
-    host.querySelectorAll('[data-fb-jump-dir]').forEach((btn) => {
+    host.querySelectorAll('[data-sb-jump-dir]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        loadFirebaseStorageListing(btn.getAttribute('data-fb-jump-dir') || '');
+        loadSupabaseListing(btn.getAttribute('data-sb-jump-dir') || '');
       });
     });
 
-    host.querySelector('#fb-storage-refresh-btn')?.addEventListener('click', () => {
-      loadFirebaseStorageListing(fbStorageSubfolder);
+    host.querySelector('#sb-refresh-btn')?.addEventListener('click', () => {
+      loadSupabaseListing(sbSubfolder);
     });
 
-    host.querySelector('#fb-storage-up-btn')?.addEventListener('click', () => {
-      loadFirebaseStorageListing(parentSub);
+    host.querySelector('#sb-up-btn')?.addEventListener('click', () => {
+      loadSupabaseListing(parentSub);
     });
 
-    host.querySelectorAll('[data-fb-open-dir]').forEach((btn) => {
+    host.querySelectorAll('[data-sb-open-dir]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const name = btn.getAttribute('data-fb-open-dir');
-        const next = fbStorageSubfolder ? `${fbStorageSubfolder}/${name}` : name;
-        loadFirebaseStorageListing(next);
+        const name = btn.getAttribute('data-sb-open-dir');
+        const next = sbSubfolder ? `${sbSubfolder}/${name}` : name;
+        loadSupabaseListing(next);
       });
     });
 
-    host.querySelectorAll('[data-fb-import]').forEach((btn) => {
+    host.querySelectorAll('[data-sb-import]').forEach((btn) => {
       btn.addEventListener('click', async () => {
-        const fullPath = btn.getAttribute('data-fb-import');
-        const item = fbStorageFiles.find((f) => f.fullPath === fullPath);
-        if (!item || !firebaseClient) return;
-        fbBusyText = `Downloading ${item.name} from Firebase Storage…`;
+        const fullPath = btn.getAttribute('data-sb-import');
+        const item = sbFiles.find((f) => f.fullPath === fullPath);
+        if (!item) return;
+        sbBusyText = `Downloading ${item.name} from Supabase Storage…`;
         draw();
         try {
-          await firebaseClient.connect(store.getFirebaseConfig());
           const isBin = item.name.toLowerCase().endsWith('.dwg');
-          const file = await firebaseClient.downloadStorageFile({
+          const file = await downloadSupabaseFile({
+            ...cfg,
             fullPath: item.fullPath,
-            downloadUrl: item.downloadUrl,
             asArrayBuffer: isBin
           });
           await importContentIntoProject(item.name, file.content, isBin);
         } catch (err) {
-          toast(err?.message || 'Could not import file from Firebase Storage');
+          toast(err?.message || 'Could not import file from Supabase Storage');
         } finally {
-          fbBusyText = '';
+          sbBusyText = '';
           draw();
         }
       });
     });
 
-    host.querySelectorAll('[data-fb-dl]').forEach((btn) => {
+    host.querySelectorAll('[data-sb-dl]').forEach((btn) => {
       btn.addEventListener('click', async () => {
-        const fullPath = btn.getAttribute('data-fb-dl');
-        const item = fbStorageFiles.find((f) => f.fullPath === fullPath);
-        if (!item || !firebaseClient) return;
+        const fullPath = btn.getAttribute('data-sb-dl');
+        const item = sbFiles.find((f) => f.fullPath === fullPath);
+        if (!item) return;
         try {
-          await firebaseClient.connect(store.getFirebaseConfig());
-          const file = await firebaseClient.downloadStorageFile({
+          const file = await downloadSupabaseFile({
+            ...cfg,
             fullPath: item.fullPath,
-            downloadUrl: item.downloadUrl,
             asArrayBuffer: true
           });
           triggerDownload(item.name, new Blob([file.content]));
@@ -3182,33 +3359,43 @@ export function renderImportExport(container, { store, openViewer, toast, autoSy
       });
     });
 
-    host.querySelectorAll('[data-fb-copy]').forEach((btn) => {
+    host.querySelectorAll('[data-sb-copy]').forEach((btn) => {
       btn.addEventListener('click', async () => {
-        const fullPath = btn.getAttribute('data-fb-copy');
-        const item = fbStorageFiles.find((f) => f.fullPath === fullPath);
-        if (!item?.downloadUrl) {
-          toast('Download URL unavailable');
-          return;
-        }
+        const fullPath = btn.getAttribute('data-sb-copy');
+        const item = sbFiles.find((f) => f.fullPath === fullPath);
+        if (!item) return;
         try {
-          await navigator.clipboard.writeText(item.downloadUrl);
-          toast(`Copied Firebase Storage link for ${item.name}`);
-        } catch {
-          toast('Clipboard unavailable');
+          const url =
+            item.publicUrl ||
+            (await createSupabaseShareUrl({
+              ...cfg,
+              fullPath: item.fullPath,
+              expiresIn: 3600
+            }));
+          await navigator.clipboard.writeText(url);
+          toast(
+            cfg.publicBucket
+              ? `Copied public link for ${item.name}`
+              : `Copied 1-hour share link for ${item.name}`
+          );
+        } catch (err) {
+          toast(err?.message || 'Could not create Supabase link');
         }
       });
     });
 
-    host.querySelectorAll('[data-fb-del]').forEach((btn) => {
+    host.querySelectorAll('[data-sb-del]').forEach((btn) => {
       btn.addEventListener('click', async () => {
-        const fullPath = btn.getAttribute('data-fb-del');
-        const item = fbStorageFiles.find((f) => f.fullPath === fullPath);
-        if (!item || !firebaseClient) return;
+        const fullPath = btn.getAttribute('data-sb-del');
+        const item = sbFiles.find((f) => f.fullPath === fullPath);
+        if (!item) return;
         try {
-          await firebaseClient.connect(store.getFirebaseConfig());
-          await firebaseClient.deleteStorageFile(item.fullPath);
-          toast(`Deleted ${item.name} from Firebase Storage`);
-          await loadFirebaseStorageListing(fbStorageSubfolder);
+          await deleteSupabaseFile({
+            ...cfg,
+            fullPath: item.fullPath
+          });
+          toast(`Deleted ${item.name} from Supabase Storage`);
+          await loadSupabaseListing(sbSubfolder);
         } catch (err) {
           toast(err?.message || 'Delete failed');
         }

@@ -82,35 +82,40 @@ In Xcode, pick your Apple Developer Team under **Signing & Capabilities**, then 
 
 ---
 
-## 6. Auto Sync Setup (Firebase / Microsoft OneDrive / Local Folder)
+## 6. Auto Sync & Cloud Storage Setup (Firebase / Supabase / OneDrive)
 
-### Firebase (Real-Time Firestore Sync, Auth, Storage & FCM Web Push)
+### Firebase (Real-Time Firestore Sync, Auth & FCM Web Push Messaging)
+
+Firebase is used strictly for **syncing and messaging** (keeping you on the free Spark plan — no Blaze billing needed). File storage is handled by **Supabase Storage** or **Microsoft OneDrive**.
 
 Open **Import / Export → 🔥 Firebase** (or click the **☁ Sync** pill in the top bar):
 
 1. In [Firebase Console](https://console.firebase.google.com/), create a project and add a **Web App**.
-2. Enable **Cloud Firestore**, **Authentication** (Email/Password, Google, and/or Anonymous), and optionally **Storage**.
-3. Copy your `firebaseConfig` snippet and paste it into the **Quick Setup** box in the app (or paste the keys directly into `src/dashboard/firebaseConfig.js` to pre-configure all builds).
+2. Enable **Cloud Firestore** and **Authentication** (Email/Password, Google, and/or Anonymous).
+3. Copy your `firebaseConfig` snippet and paste it into the **Quick Setup** box in the app (or update `src/dashboard/firebaseConfig.js` to pre-configure all builds).
 4. Click **Save & Connect Firebase** (and sign in if your Firestore rules require authentication).
 5. **Web Push Notifications (FCM):** The project's VAPID public key is pre-configured as `DEFAULT_FIREBASE_VAPID_KEY` in `src/dashboard/firebaseConfig.js`. Once connected, click **Enable Push Notifications** in the **🔔 Push Notifications (FCM)** panel to register your device token under `workspaces/{workspaceId}/fcmTokens/{deviceId}` and receive alerts via `sw.js`.
 
 Projects, field notes, sketches, points, linework, Messenger channels/messages, learned codes, and fleet devices sync in real time across Desktop, Android, iOS, and Web via `workspaces/{workspaceId}`.
 
-To deploy Firestore/Storage security rules and optional Firebase Hosting (project default in `.firebaserc` is `jchat-chat`):
+To deploy Firestore security rules and optional Firebase Hosting (project default in `.firebaserc` is `jchat-chat`):
 
 ```bash
 npm run build:web
 npx firebase-tools login
-npx firebase-tools deploy --only firestore:rules,storage
+npx firebase-tools deploy --only firestore:rules
 # Optional Hosting deploy:
 npx firebase-tools deploy --only hosting
 ```
 
-To allow browser downloads/imports from Firebase Storage (`jchat-chat.firebasestorage.app`), apply `storage.cors.json` using Google Cloud CLI (or Cloud Shell inside [Google Cloud Console](https://console.cloud.google.com/)):
+### Supabase Storage (CAD Files, Backups & Attachments — Free Tier)
 
-```bash
-gcloud storage buckets update gs://jchat-chat.firebasestorage.app --cors-file=storage.cors.json
-```
+Open **Import / Export → ⚡ Supabase**:
+
+1. Create a free project at [supabase.com](https://supabase.com/) (1 GB storage, 5 GB egress/mo, no credit card required).
+2. In **Storage → New bucket**, create a bucket named `fieldops` (or any name you enter in the app).
+3. In the app's **SQL Policies** box, copy the generated SQL and run it in **SQL Editor → New query** so browser uploads/lists/downloads/deletes are allowed.
+4. Enter your **Project URL** (`https://xxxx.supabase.co`), **Anon / Publishable Key**, and **Bucket Name**, then click **Save & Test Bucket**.
 
 ### Microsoft OneDrive / Local Folder
 

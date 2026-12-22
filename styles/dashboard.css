@@ -6630,8 +6630,35 @@ body {
 }
 
 /* =========================================================
- * Firebase Cloud Sync, Auth & Storage UI
+ * Firebase Sync & Messaging + Supabase Storage UI
  * ========================================================= */
+.sb-chip-connected {
+  background: #ECFDF5;
+  color: #065F46;
+  border: 1px solid #6EE7B7;
+  font-weight: 800;
+}
+
+.sb-sql-box {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: #F8FAFC;
+}
+
+.sb-sql-pre {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #0F172A;
+  color: #E2E8F0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  overflow-x: auto;
+  white-space: pre;
+}
+
 .fb-chip-live {
   background: #FFF7ED;
   color: #C2410C;
