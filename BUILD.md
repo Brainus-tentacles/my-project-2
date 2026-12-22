@@ -84,7 +84,7 @@ In Xcode, pick your Apple Developer Team under **Signing & Capabilities**, then 
 
 ## 6. Auto Sync Setup (Firebase / Microsoft OneDrive / Local Folder)
 
-### Firebase (Real-Time Firestore Sync, Auth & Storage)
+### Firebase (Real-Time Firestore Sync, Auth, Storage & FCM Web Push)
 
 Open **Import / Export → 🔥 Firebase** (or click the **☁ Sync** pill in the top bar):
 
@@ -92,6 +92,7 @@ Open **Import / Export → 🔥 Firebase** (or click the **☁ Sync** pill in th
 2. Enable **Cloud Firestore**, **Authentication** (Email/Password, Google, and/or Anonymous), and optionally **Storage**.
 3. Copy your `firebaseConfig` snippet and paste it into the **Quick Setup** box in the app (or paste the keys directly into `src/dashboard/firebaseConfig.js` to pre-configure all builds).
 4. Click **Save & Connect Firebase** (and sign in if your Firestore rules require authentication).
+5. **Web Push Notifications (FCM):** The project's VAPID public key is pre-configured as `DEFAULT_FIREBASE_VAPID_KEY` in `src/dashboard/firebaseConfig.js`. Once connected, click **Enable Push Notifications** in the **🔔 Push Notifications (FCM)** panel to register your device token under `workspaces/{workspaceId}/fcmTokens/{deviceId}` and receive alerts via `sw.js`.
 
 Projects, field notes, sketches, points, linework, Messenger channels/messages, learned codes, and fleet devices sync in real time across Desktop, Android, iOS, and Web via `workspaces/{workspaceId}`.
 

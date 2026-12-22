@@ -12,6 +12,14 @@
 export const FIREBASE_SDK_VERSION = '11.6.1';
 export const DEFAULT_FIREBASE_WORKSPACE_ID = 'jsi-fieldops-sync-v1';
 
+/**
+ * Web Push (FCM) VAPID public key from Firebase Console ->
+ * Project Settings -> Cloud Messaging -> Web Push certificates.
+ * Public keys are safe for client-side use; keep the matching private key secret.
+ */
+export const DEFAULT_FIREBASE_VAPID_KEY =
+  'BPL-uYREvizhZ9pOWsD2rl_IhbX1xovPuSYCIQShl7KSCgPUC75rmQRR7d3Rw-pTnIossTI786dcYl3x5rSJ0E8';
+
 export const DEFAULT_FIREBASE_CONFIG = {
   apiKey: '',
   authDomain: '',

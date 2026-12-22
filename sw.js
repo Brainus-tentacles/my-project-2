@@ -3,7 +3,7 @@
  * Caches the app shell and all dashboard modules so field crews can work offline.
  */
 
-const CACHE_NAME = 'jsi-fieldops-v26';
+const CACHE_NAME = 'jsi-fieldops-v27';
 const PRECACHE_URLS = [
   './',
   './index.html',
@@ -91,6 +91,67 @@ self.addEventListener('fetch', (event) => {
         })
         .catch(() => cached);
       return cached || fetchPromise;
+    })
+  );
+});
+
+// --- Firebase Cloud Messaging (FCM) / Web Push Notifications ---
+self.addEventListener('push', (event) => {
+  let payload = {};
+  if (event.data) {
+    try {
+      payload = event.data.json() || {};
+    } catch {
+      payload = { notification: { body: event.data.text() } };
+    }
+  }
+
+  const notif = payload.notification || {};
+  const data = payload.data || {};
+  const title = notif.title || data.title || 'JSI FieldOps';
+  const body = notif.body || data.body || 'New field update available.';
+  const view = data.view || (data.channelId ? 'messenger' : data.projectId ? 'projects' : 'overview');
+  const tag = notif.tag || data.tag || `jsi-fieldops-${view}`;
+
+  event.waitUntil(
+    self.registration.showNotification(title, {
+      body,
+      icon: notif.icon || './assets/jsi-logo.jpg',
+      badge: './assets/jsi-logo.jpg',
+      tag,
+      renotify: true,
+      data: {
+        url: data.url || './',
+        view,
+        channelId: data.channelId || '',
+        projectId: data.projectId || ''
+      }
+    })
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const data = event.notification.data || {};
+  const targetUrl = data.url || './';
+
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windowClients) => {
+      for (const client of windowClients) {
+        if (client.url.startsWith(self.location.origin) && 'focus' in client) {
+          client.postMessage({
+            type: 'jsi:notification-click',
+            view: data.view || 'messenger',
+            channelId: data.channelId || '',
+            projectId: data.projectId || ''
+          });
+          return client.focus();
+        }
+      }
+      if (self.clients.openWindow) {
+        return self.clients.openWindow(targetUrl);
+      }
+      return undefined;
     })
   );
 });
