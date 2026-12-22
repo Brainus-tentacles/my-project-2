@@ -5905,6 +5905,229 @@ body {
   white-space: nowrap;
 }
 
+/* Smart Connect Civil Engineering / Land Surveying AI Panel */
+.smart-ai-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 12px;
+  background: linear-gradient(180deg, #F8F7FF 0%, #FFFFFF 100%);
+  border: 1.5px solid #C4B5FD;
+}
+
+.smart-ai-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.smart-ai-title-wrap {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  flex: 1;
+  min-width: 220px;
+}
+
+.smart-ai-badge-icon {
+  font-size: 20px;
+  line-height: 1.1;
+}
+
+.smart-ai-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.smart-ai-status {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 800;
+}
+
+.smart-ai-status.is-offline {
+  background: #ECFEFF;
+  color: #0E7490;
+  border: 1px solid #A5F3FC;
+}
+
+.smart-ai-status.is-online {
+  background: var(--success-bg);
+  color: #065F46;
+  border: 1px solid #6EE7B7;
+}
+
+.smart-ai-settings {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #F4F2FC;
+  border: 1px solid #D9D3F5;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.smart-ai-settings-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.smart-ai-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.smart-ai-stream {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 320px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.smart-ai-msg {
+  padding: 9px 12px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.smart-ai-msg.is-user {
+  align-self: flex-end;
+  background: #4E3BC9;
+  color: #FFFFFF;
+  max-width: 85%;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.smart-ai-msg-role {
+  font-size: 10px;
+  font-weight: 800;
+  text-transform: uppercase;
+  opacity: 0.78;
+}
+
+.smart-ai-msg.is-ai {
+  background: #FFFFFF;
+  border: 1px solid #DDD6FE;
+  color: var(--text-main);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.smart-ai-msg-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  color: #5B21B6;
+}
+
+.smart-ai-fallback {
+  font-size: 11px;
+  color: #92400E;
+  background: #FEF3C7;
+  border: 1px solid #FDE68A;
+  border-radius: 6px;
+  padding: 1px 6px;
+}
+
+.smart-ai-thinking {
+  font-style: italic;
+  color: var(--text-muted);
+}
+
+.smart-ai-findings {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12px;
+}
+
+.smart-ai-findings li.sev-warn {
+  color: #92400E;
+}
+
+.smart-ai-findings li.sev-good {
+  color: #065F46;
+}
+
+.smart-ai-actions-box {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #F8F7FF;
+  border: 1px solid #DDD6FE;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.smart-ai-actions-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.smart-ai-action-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.smart-ai-action-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  background: #FFFFFF;
+  border: 1px solid #E2E8F0;
+  font-size: 12px;
+}
+
+.smart-ai-action-row.is-done {
+  opacity: 0.72;
+  background: #F0FDF4;
+  border-color: #BBF7D0;
+}
+
+.smart-ai-action-copy {
+  flex: 1;
+  min-width: 180px;
+}
+
+.smart-ai-composer {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.smart-ai-composer .input {
+  flex: 1;
+}
+
 .smart-proposal-list {
   display: flex;
   flex-direction: column;

@@ -21,6 +21,12 @@ import {
   parseCodeCombo,
   reasonAutoLinework
 } from '../lineworkReasoner.js';
+import {
+  CIVIL_AI_QUICK_PROMPTS,
+  buildLineworkAIContext,
+  formatContextPacketMarkdown,
+  requestCivilLineworkAI
+} from '../civilLineworkAI.js';
 
 function downloadTextFile(filename, content, mime = 'text/csv;charset=utf-8') {
   const blob = new Blob([content], { type: mime });
@@ -86,6 +92,15 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
   let smartReviewDraft = null; // { code, categoryId, label, layer, closed, splitParallel, examples, isEditingExisting }
   let smartLearnedPanelOpen = false;
   let smartHighlightCode = null; // baseCode highlighted on the preview canvas
+
+  // Smart Connect Civil Engineering / Land Surveying AI state
+  let smartAIOpen = true;
+  let smartAISettingsOpen = false;
+  let smartAIForceOffline = false;
+  let smartAIInput = '';
+  let smartAIBusy = false;
+  let smartAIMessages = []; // { id, role: 'user'|'ai', text, result?, appliedIds: Set }
+  let smartAIMsgSeq = 1;
 
   const REVIEW_CATEGORY_ORDER = [
     'road',
@@ -199,6 +214,9 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
       smartReviewSkippedCodes = new Set();
       smartReviewDraft = null;
       smartHighlightCode = null;
+      smartAIMessages = [];
+      smartAIInput = '';
+      smartAIBusy = false;
       resetSmartSelections();
     }
   }
@@ -792,6 +810,7 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
             </div>
             <button type="button" class="btn btn-primary" id="lp-add-pt-btn">${ptFormOpen && editingPtNum === null ? 'Close' : '+ Add Point'}</button>
           ` : subTab === 'smart' ? `
+            <button type="button" class="btn btn-sm ${smartAIOpen ? 'btn-primary' : 'btn-secondary'}" id="sm-toggle-ai">🤖 Civil / Survey AI</button>
             ${unfamiliarQueue.length > 0 ? `
               <button type="button" class="btn btn-sm smart-btn-review" id="sm-open-review">🧠 Review Unfamiliar (${unfamiliarQueue.length})</button>
             ` : ''}
@@ -1077,6 +1096,133 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
               </label>
             </div>
           </div>
+
+          ${smartAIOpen ? (() => {
+            const aiCfg = store.getDitfaConfig();
+            const hasGateway = Boolean(String(aiCfg.gatewayUrl || '').trim()) && !smartAIForceOffline;
+            const engineBadge = hasGateway
+              ? `Connected: ${escapeHtml(aiCfg.model || 'OpenAI-Compatible Gateway')}`
+              : 'Offline PE/PLS Engine';
+            return `
+            <section class="panel smart-ai-panel" aria-label="Civil Engineering and Land Surveying AI">
+              <div class="smart-ai-head">
+                <div class="smart-ai-title-wrap">
+                  <span class="smart-ai-badge-icon">🤖</span>
+                  <div>
+                    <div class="smart-ai-title-row">
+                      <strong>Civil Engineering &amp; Survey AI</strong>
+                      <span class="smart-ai-status ${hasGateway ? 'is-online' : 'is-offline'}">${engineBadge}</span>
+                    </div>
+                    <p class="panel-sub">Audits road cross-sections, curb reveals, ADA sidewalks, MUTCD crosswalks, fences/gates &amp; unfamiliar codes — with one-click fixes.</p>
+                  </div>
+                </div>
+                <div class="row-actions">
+                  <button type="button" class="btn btn-sm btn-secondary" id="sm-ai-copy-ctx" title="Copy grounded engineering context packet JSON">Copy Packet</button>
+                  <button type="button" class="btn btn-sm ${smartAISettingsOpen ? 'btn-primary' : 'btn-secondary'}" id="sm-ai-settings-btn">⚙ Engine</button>
+                  ${smartAIMessages.length > 0 ? `<button type="button" class="btn btn-sm btn-secondary" id="sm-ai-clear">Clear</button>` : ''}
+                  <button type="button" class="btn btn-sm btn-secondary" id="sm-ai-close">Hide</button>
+                </div>
+              </div>
+
+              ${smartAISettingsOpen ? `
+                <div class="smart-ai-settings">
+                  <div class="form-grid">
+                    <label class="field">
+                      <span>Optional LLM Gateway URL (OpenAI / Ollama / LM Studio)</span>
+                      <input class="input input-sm mono" id="sm-ai-gateway" type="url" placeholder="e.g. http://localhost:11434 or https://api.openai.com" value="${escapeHtml(aiCfg.gatewayUrl || '')}" />
+                    </label>
+                    <label class="field">
+                      <span>Model Name</span>
+                      <input class="input input-sm mono" id="sm-ai-model" type="text" placeholder="e.g. gpt-4o-mini, llama3.1" value="${escapeHtml(aiCfg.model || '')}" />
+                    </label>
+                    <label class="field">
+                      <span>API Key (optional, stored locally only)</span>
+                      <input class="input input-sm mono" id="sm-ai-key" type="password" placeholder="sk-..." value="${escapeHtml(aiCfg.apiKey || '')}" />
+                    </label>
+                  </div>
+                  <div class="smart-ai-settings-foot">
+                    <label class="toggle-chip">
+                      <input type="checkbox" id="sm-ai-force-offline" ${smartAIForceOffline ? 'checked' : ''} />
+                      <span>Use built-in Offline PE/PLS Engine only</span>
+                    </label>
+                    <div class="row-actions">
+                      <button type="button" class="btn btn-sm btn-primary" id="sm-ai-save-cfg">Save Engine Settings</button>
+                    </div>
+                  </div>
+                </div>
+              ` : ''}
+
+              <div class="smart-ai-chips">
+                ${CIVIL_AI_QUICK_PROMPTS.map((qp) => `
+                  <button type="button" class="code-chip" data-sm-ai-quick="${escapeHtml(qp.prompt)}" ${smartAIBusy ? 'disabled' : ''}>${escapeHtml(qp.label)}</button>
+                `).join('')}
+              </div>
+
+              ${smartAIMessages.length > 0 ? `
+                <div class="smart-ai-stream" id="sm-ai-stream" aria-live="polite">
+                  ${smartAIMessages.map((msg) => {
+                    if (msg.role === 'user') {
+                      return `<div class="smart-ai-msg is-user"><span class="smart-ai-msg-role">You</span><div>${escapeHtml(msg.text)}</div></div>`;
+                    }
+                    const res = msg.result || {};
+                    const findings = res.findings || [];
+                    const actions = res.actions || [];
+                    const appliedIds = msg.appliedIds || new Set();
+                    const remainingCount = actions.filter((a) => !appliedIds.has(a.id)).length;
+                    return `
+                      <div class="smart-ai-msg is-ai">
+                        <div class="smart-ai-msg-head">
+                          <strong>${escapeHtml(res.engineLabel || 'PE/PLS AI')}</strong>
+                          ${res.fallbackNotice ? `<span class="smart-ai-fallback">${escapeHtml(res.fallbackNotice)}</span>` : ''}
+                        </div>
+                        <div class="smart-ai-summary">${escapeHtml(res.summary || msg.text || '')}</div>
+                        ${findings.length > 0 ? `
+                          <ul class="smart-ai-findings">
+                            ${findings.map((f) => `
+                              <li class="sev-${escapeHtml(f.severity || 'info')}">
+                                <strong>${escapeHtml(f.title)}:</strong> ${escapeHtml(f.detail)}
+                              </li>
+                            `).join('')}
+                          </ul>
+                        ` : ''}
+                        ${actions.length > 0 ? `
+                          <div class="smart-ai-actions-box">
+                            <div class="smart-ai-actions-head">
+                              <strong>Recommended Changes (${actions.length})</strong>
+                              ${remainingCount > 1 ? `<button type="button" class="btn btn-sm btn-primary" data-sm-ai-apply-all="${escapeHtml(msg.id)}">Apply All (${remainingCount})</button>` : ''}
+                            </div>
+                            <div class="smart-ai-action-list">
+                              ${actions.map((act) => {
+                                const done = appliedIds.has(act.id);
+                                return `
+                                  <div class="smart-ai-action-row ${done ? 'is-done' : ''}">
+                                    <div class="smart-ai-action-copy">
+                                      <strong>${escapeHtml(act.label)}</strong>
+                                      ${act.reason ? `<span class="muted-small"> — ${escapeHtml(act.reason)}</span>` : ''}
+                                    </div>
+                                    <button type="button" class="btn btn-sm ${done ? 'btn-secondary' : 'btn-primary'}" data-sm-ai-apply="${escapeHtml(msg.id)}|${escapeHtml(act.id)}" ${done ? 'disabled' : ''}>${done ? 'Applied ✓' : 'Apply'}</button>
+                                  </div>
+                                `;
+                              }).join('')}
+                            </div>
+                          </div>
+                        ` : ''}
+                      </div>
+                    `;
+                  }).join('')}
+                  ${smartAIBusy ? `<div class="smart-ai-msg is-ai smart-ai-thinking">Analyzing linework, slopes, curbs, crosswalks &amp; fencing…</div>` : ''}
+                </div>
+              ` : smartAIBusy ? `
+                <div class="smart-ai-stream"><div class="smart-ai-msg is-ai smart-ai-thinking">Analyzing linework, slopes, curbs, crosswalks &amp; fencing…</div></div>
+              ` : ''}
+
+              <form class="smart-ai-composer" id="sm-ai-form">
+                <input class="input" id="sm-ai-input" type="text" placeholder="Ask about your linework… (e.g. 'check curb reveal', 'explain Pt 12', 'audit all')" value="${escapeHtml(smartAIInput)}" ${smartAIBusy ? 'disabled' : ''} />
+                <button type="submit" class="btn btn-primary" ${smartAIBusy ? 'disabled' : ''}>${smartAIBusy ? 'Thinking…' : 'Ask AI'}</button>
+              </form>
+            </section>
+            `;
+          })() : ''}
 
           ${unfamiliarQueue.length > 0 && !smartReviewOpen ? `
             <div class="panel smart-review-banner">
@@ -2261,6 +2407,220 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
 
     container.querySelector('#sm-open-review')?.addEventListener('click', startUnfamiliarReview);
     container.querySelector('#sm-start-review')?.addEventListener('click', startUnfamiliarReview);
+
+    // --- Civil Engineering & Land Surveying AI handlers ---
+    const applySingleAIAction = (act) => {
+      if (!act) return false;
+      if (act.type === 'enable_proposal') {
+        smartDisabledProposalIds.delete(act.proposalId);
+        return true;
+      }
+      if (act.type === 'disable_proposal') {
+        smartDisabledProposalIds.add(act.proposalId);
+        return true;
+      }
+      if (act.type === 'rename_proposal') {
+        smartNameOverrides[act.proposalId] = act.name;
+        return true;
+      }
+      if (act.type === 'set_layer') {
+        smartLayerOverrides[act.proposalId] = act.layer;
+        return true;
+      }
+      if (act.type === 'set_closed') {
+        smartClosedOverrides[act.proposalId] = Boolean(act.closed);
+        return true;
+      }
+      if (act.type === 'force_code') {
+        smartExcludeCodes.delete(act.codeKey);
+        smartForceCodes.add(act.codeKey);
+        return true;
+      }
+      if (act.type === 'exclude_code') {
+        smartForceCodes.delete(act.codeKey);
+        smartExcludeCodes.add(act.codeKey);
+        return true;
+      }
+      if (act.type === 'learn_code') {
+        store.learnCode({
+          code: act.code,
+          categoryId: act.categoryId,
+          label: act.codeLabel || '',
+          layer: act.layer || FEATURE_CATEGORIES[act.categoryId]?.layer || 'Topo',
+          closed: typeof act.closed === 'boolean' ? act.closed : null,
+          splitParallel: typeof act.splitParallel === 'boolean' ? act.splitParallel : null
+        });
+        return true;
+      }
+      if (act.type === 'set_option') {
+        if (act.option === 'splitParallel') smartSplitParallel = Boolean(act.value);
+        else if (act.option === 'splitGaps') smartSplitGaps = Boolean(act.value);
+        else if (act.option === 'gapSensitivity') smartGapSensitivity = act.value;
+        else if (act.option === 'autoClose') smartAutoClose = Boolean(act.value);
+        else if (act.option === 'uncrossPolygons') smartUncrossPolygons = Boolean(act.value);
+        else if (act.option === 'createCenterlines') smartCreateCenterlines = Boolean(act.value);
+        else if (act.option === 'showCenterlines') smartShowCenterlines = Boolean(act.value);
+        return true;
+      }
+      if (act.type === 'set_prompt') {
+        smartPrompt = act.prompt || '';
+        resetSmartSelections();
+        return true;
+      }
+      return false;
+    };
+
+    const runAIQuery = async (questionText) => {
+      const qText = String(questionText || '').trim();
+      if (!qText || smartAIBusy) return;
+      smartAIOpen = true;
+      smartAIInput = '';
+      smartAIMessages.push({
+        id: `smai_${smartAIMsgSeq++}`,
+        role: 'user',
+        text: qText
+      });
+      smartAIBusy = true;
+      draw();
+
+      const history = smartAIMessages
+        .filter((m) => m.role === 'user' || m.role === 'ai')
+        .slice(0, -1)
+        .map((m) => ({
+          role: m.role === 'ai' ? 'assistant' : 'user',
+          content: m.role === 'ai' ? (m.result?.summary || m.text || '') : m.text
+        }));
+
+      try {
+        const res = await requestCivilLineworkAI({
+          question: qText,
+          points: pts,
+          smartResult,
+          options: {
+            prompt: smartPrompt,
+            splitParallel: smartSplitParallel,
+            splitGaps: smartSplitGaps,
+            gapSensitivity: smartGapSensitivity,
+            autoClose: smartAutoClose,
+            uncrossPolygons: smartUncrossPolygons,
+            createCenterlines: smartCreateCenterlines,
+            learnedCodes
+          },
+          config: store.getDitfaConfig(),
+          history,
+          forceOffline: smartAIForceOffline
+        });
+        smartAIMessages.push({
+          id: `smai_${smartAIMsgSeq++}`,
+          role: 'ai',
+          text: res.summary || '',
+          result: res,
+          appliedIds: new Set()
+        });
+      } finally {
+        smartAIBusy = false;
+        draw();
+        const stream = container.querySelector('#sm-ai-stream');
+        if (stream) stream.scrollTop = stream.scrollHeight;
+      }
+    };
+
+    container.querySelector('#sm-toggle-ai')?.addEventListener('click', () => {
+      smartAIOpen = !smartAIOpen;
+      draw();
+    });
+    container.querySelector('#sm-ai-close')?.addEventListener('click', () => {
+      smartAIOpen = false;
+      draw();
+    });
+    container.querySelector('#sm-ai-settings-btn')?.addEventListener('click', () => {
+      smartAISettingsOpen = !smartAISettingsOpen;
+      draw();
+    });
+    container.querySelector('#sm-ai-clear')?.addEventListener('click', () => {
+      smartAIMessages = [];
+      draw();
+    });
+    container.querySelector('#sm-ai-copy-ctx')?.addEventListener('click', async () => {
+      const packet = formatContextPacketMarkdown(
+        buildLineworkAIContext(pts, smartResult, {
+          prompt: smartPrompt,
+          splitParallel: smartSplitParallel,
+          splitGaps: smartSplitGaps,
+          gapSensitivity: smartGapSensitivity,
+          autoClose: smartAutoClose,
+          uncrossPolygons: smartUncrossPolygons,
+          createCenterlines: smartCreateCenterlines,
+          learnedCodes
+        })
+      );
+      try {
+        if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(packet);
+          toast('Copied Civil/Survey AI context packet to clipboard');
+        } else {
+          toast('Clipboard unavailable in this browser');
+        }
+      } catch {
+        toast('Could not copy to clipboard');
+      }
+    });
+    container.querySelector('#sm-ai-force-offline')?.addEventListener('change', (e) => {
+      smartAIForceOffline = Boolean(e.target.checked);
+      draw();
+    });
+    container.querySelector('#sm-ai-save-cfg')?.addEventListener('click', () => {
+      const gw = container.querySelector('#sm-ai-gateway')?.value || '';
+      const mdl = container.querySelector('#sm-ai-model')?.value || '';
+      const key = container.querySelector('#sm-ai-key')?.value || '';
+      store.updateDitfaConfig({
+        gatewayUrl: gw.trim(),
+        model: mdl.trim(),
+        apiKey: key.trim()
+      });
+      smartAISettingsOpen = false;
+      toast(gw.trim() ? 'Saved LLM Gateway settings for Civil/Survey AI' : 'Switched to Offline PE/PLS Engine');
+      draw();
+    });
+    container.querySelector('#sm-ai-input')?.addEventListener('input', (e) => {
+      smartAIInput = e.target.value;
+    });
+    container.querySelector('#sm-ai-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      runAIQuery(smartAIInput || 'Audit all proposed linework and recommend improvements.');
+    });
+    container.querySelectorAll('[data-sm-ai-quick]').forEach((btn) => {
+      btn.addEventListener('click', () => runAIQuery(btn.getAttribute('data-sm-ai-quick')));
+    });
+    container.querySelectorAll('[data-sm-ai-apply]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const [msgId, actId] = (btn.getAttribute('data-sm-ai-apply') || '').split('|');
+        const msg = smartAIMessages.find((m) => m.id === msgId);
+        const act = msg?.result?.actions?.find((a) => a.id === actId);
+        if (act && applySingleAIAction(act)) {
+          msg.appliedIds.add(act.id);
+          toast(`Applied: ${act.label}`);
+          draw();
+        }
+      });
+    });
+    container.querySelectorAll('[data-sm-ai-apply-all]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const msgId = btn.getAttribute('data-sm-ai-apply-all');
+        const msg = smartAIMessages.find((m) => m.id === msgId);
+        if (!msg?.result?.actions) return;
+        let count = 0;
+        for (const act of msg.result.actions) {
+          if (msg.appliedIds.has(act.id)) continue;
+          if (applySingleAIAction(act)) {
+            msg.appliedIds.add(act.id);
+            count++;
+          }
+        }
+        toast(`Applied ${count} AI recommendation${count === 1 ? '' : 's'}`);
+        draw();
+      });
+    });
     container.querySelector('#sm-toggle-learned')?.addEventListener('click', () => {
       smartLearnedPanelOpen = !smartLearnedPanelOpen;
       draw();
