@@ -4,6 +4,8 @@
  * and live multi-tab Messenger sync via BroadcastChannel.
  */
 
+import { normalizeFirebaseConfig } from './firebase.js';
+
 export const STORAGE_KEY = 'fieldops_dashboard_v2';
 const MESSENGER_CHANNEL = 'fieldops_messenger_v1';
 
@@ -336,6 +338,14 @@ function mergeOneDriveState(existing) {
   };
 }
 
+function createDefaultFirebaseState() {
+  return normalizeFirebaseConfig({});
+}
+
+function mergeFirebaseState(existing) {
+  return normalizeFirebaseConfig(existing || {});
+}
+
 function createMemoryStorage() {
   const map = new Map();
   return {
@@ -362,6 +372,7 @@ export function createSeedState() {
     crewMembers: [],
     ditfa: createDefaultDitfaState(),
     onedrive: createDefaultOneDriveState(),
+    firebase: createDefaultFirebaseState(),
     learnedCodes: {},
     syncedDevices: [],
     projects: [],
@@ -425,6 +436,7 @@ export function createStore(storageAdapter = null) {
           parsed.messages = Array.isArray(parsed.messages) ? parsed.messages : [];
           parsed.ditfa = mergeDitfaState(parsed.ditfa);
           parsed.onedrive = mergeOneDriveState(parsed.onedrive);
+          parsed.firebase = mergeFirebaseState(parsed.firebase);
           parsed.learnedCodes = mergeLearnedCodesState(parsed.learnedCodes);
           parsed.syncedDevices = Array.isArray(parsed.syncedDevices) ? parsed.syncedDevices : [];
           return parsed;
@@ -1642,6 +1654,22 @@ export function createStore(storageAdapter = null) {
     return state.onedrive;
   }
 
+  // --- Firebase Config (stored locally; excluded from project exports & sync envelopes) ---
+  function getFirebaseConfig() {
+    state.firebase = mergeFirebaseState(state.firebase);
+    return state.firebase;
+  }
+
+  function updateFirebaseConfig(patch = {}) {
+    state.firebase = mergeFirebaseState({
+      ...getFirebaseConfig(),
+      ...patch
+    });
+    save();
+    notify();
+    return state.firebase;
+  }
+
   return {
     subscribe,
     getState,
@@ -1689,6 +1717,8 @@ export function createStore(storageAdapter = null) {
     clearHelperMessages,
     getOneDriveConfig,
     updateOneDriveConfig,
+    getFirebaseConfig,
+    updateFirebaseConfig,
     getLearnedCodes,
     learnCode,
     learnCodesBatch,
