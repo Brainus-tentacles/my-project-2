@@ -4,7 +4,11 @@ import {
   escapeHtml,
   formatNumber
 } from '../geo.js';
-import { POINT_LAYERS } from '../store.js';
+import {
+  POINT_LAYERS,
+  getPointLayerColor,
+  isPointLayerVisible
+} from '../store.js';
 import {
   CODE_GROUP_MODES,
   LINEWORK_ORDER_MODES,
@@ -60,12 +64,18 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
 
   // Points tab state
   let search = '';
-  let ptViewMode = 'by-code'; // 'by-code' | 'table'
+  let ptViewMode = 'by-code'; // 'by-layer' | 'by-code' | 'table'
   let codeGroupMode = 'string'; // 'string' | 'base' | 'exact'
   let isolatedCodes = new Set(Array.isArray(initialIsolateCodes) ? initialIsolateCodes : []); // empty = show all
   let collapsedGroups = new Set();
+  let collapsedLayerCards = new Set();
+  let addingPointLayer = false;
   let ptFormOpen = false;
   let editingPtNum = null;
+
+  // Preview window zoom/pan camera states
+  const cbPreviewCam = { zoom: 1, panE: 0, panN: 0 };
+  const smPreviewCam = { zoom: 1, panE: 0, panN: 0 };
 
   // Smart Auto-Connect Reasoner state
   let smartPrompt = '';
@@ -195,6 +205,14 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
       builderLastProjectId = project.id;
       isolatedCodes = new Set();
       collapsedGroups = new Set();
+      collapsedLayerCards = new Set();
+      addingPointLayer = false;
+      cbPreviewCam.zoom = 1;
+      cbPreviewCam.panE = 0;
+      cbPreviewCam.panN = 0;
+      smPreviewCam.zoom = 1;
+      smPreviewCam.panE = 0;
+      smPreviewCam.panN = 0;
       builderSelectedCodes = new Set();
       builderClosedByCode = {};
       builderNameByCode = {};
