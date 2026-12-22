@@ -1360,6 +1360,18 @@
       "created_at": "2026-12-22T12:57:03.210Z",
       "sender": "macOS",
       "is_cancelled": false
+    },
+    {
+      "id": "ab4f5528-388e-451e-b43e-e2b5476b576c",
+      "role": "user",
+      "content": "npm install -g firebase-tools",
+      "status": "pending",
+      "model": "gemini-helium-high",
+      "client_type": "gemini-bridge",
+      "parent_message_id": null,
+      "created_at": "2026-12-22T13:02:13.218Z",
+      "sender": "ios",
+      "is_cancelled": false
     }
   ]
 }
