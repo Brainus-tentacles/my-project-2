@@ -1271,6 +1271,10 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
 
     container.querySelector('#cb-combined-name')?.addEventListener('input', (e) => {
       builderCombinedName = e.target.value;
+      const titleEl = container.querySelector('.cb-spec-title strong');
+      if (titleEl) {
+        titleEl.textContent = builderCombinedName.trim() || `${builderSelectedArray.slice(0, 3).join(' + ')} Combined`;
+      }
     });
 
     container.querySelector('#cb-combined-layer')?.addEventListener('change', (e) => {
