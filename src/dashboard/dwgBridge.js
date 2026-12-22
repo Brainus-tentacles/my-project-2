@@ -16,11 +16,17 @@ const LIBREDWG_CDN = 'https://cdn.jsdelivr.net/npm/@mlightcad/libredwg-web/+esm'
 let cachedModule = null;
 let cachedInstance = null;
 
-async function loadLibreDwg() {
+async function loadLibreDwg(timeoutMs = 15000) {
   if (cachedInstance && cachedModule) {
     return { libredwg: cachedInstance, mod: cachedModule };
   }
-  const mod = await import(/* @vite-ignore */ LIBREDWG_CDN);
+  let timer = null;
+  const timeoutPromise = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error('LibreDWG WASM loader timed out')), timeoutMs);
+  });
+  const mod = await Promise.race([import(/* @vite-ignore */ LIBREDWG_CDN), timeoutPromise]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
   if (!mod || !mod.LibreDwg) {
     throw new Error('LibreDWG module did not expose LibreDwg class');
   }

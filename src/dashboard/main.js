@@ -132,9 +132,13 @@ let currentCleanup = null;
 let terminusController = null;
 
 function toast(message) {
+  if (!toastContainer) return;
+  while (toastContainer.children.length >= 4) {
+    toastContainer.firstElementChild?.remove();
+  }
   const el = document.createElement('div');
   el.className = 'toast';
-  el.textContent = message;
+  el.textContent = String(message ?? '');
   toastContainer.appendChild(el);
   setTimeout(() => el.remove(), 2600);
 }
@@ -199,8 +203,13 @@ function renderNavRail(force = false) {
 
 function runCleanup() {
   if (typeof currentCleanup === 'function') {
-    currentCleanup();
+    const fn = currentCleanup;
     currentCleanup = null;
+    try {
+      fn();
+    } catch {
+      // Ignore cleanup errors during view transitions
+    }
   }
 }
 
@@ -262,45 +271,57 @@ function navigate(viewId, options = {}) {
   if (wsBody) wsBody.hidden = false;
   wsBody.innerHTML = '';
 
-  switch (viewId) {
-    case 'overview':
-      currentCleanup = renderOverview(wsBody, ctx) || null;
-      break;
-    case 'field-notes':
-      currentCleanup = renderFieldNotes(wsBody, ctx) || null;
-      break;
-    case 'projects':
-      renderProjects(wsBody, ctx);
-      break;
-    case 'messenger':
-      currentCleanup = renderMessenger(wsBody, ctx) || null;
-      break;
-    case 'import-export':
-      currentCleanup = renderImportExport(wsBody, {
-        ...ctx,
-        autoSync,
-        firebaseClient,
-        initialTab: options.tab || 'general'
-      }) || null;
-      break;
-    case 'viewer':
-      currentCleanup = renderViewer(wsBody, {
-        ...ctx,
-        focusPointNumber: options.focusPointNumber ?? null,
-        initialIsolatedCodes: options.isolateCodes ?? null,
-        initialCodeMode: options.codeMode ?? 'string',
-        initialConnectMode: Boolean(options.connectMode)
-      }) || null;
-      break;
-    case 'linework-points':
-      renderLineworkPoints(wsBody, {
-        ...ctx,
-        initialSubTab: options.subTab || 'points',
-        initialIsolateCodes: options.isolateCodes ?? null
-      });
-      break;
-    default:
-      renderOverview(wsBody, ctx);
+  try {
+    switch (viewId) {
+      case 'overview':
+        currentCleanup = renderOverview(wsBody, ctx) || null;
+        break;
+      case 'field-notes':
+        currentCleanup = renderFieldNotes(wsBody, ctx) || null;
+        break;
+      case 'projects':
+        currentCleanup = renderProjects(wsBody, ctx) || null;
+        break;
+      case 'messenger':
+        currentCleanup = renderMessenger(wsBody, ctx) || null;
+        break;
+      case 'import-export':
+        currentCleanup = renderImportExport(wsBody, {
+          ...ctx,
+          autoSync,
+          firebaseClient,
+          initialTab: options.tab || 'general'
+        }) || null;
+        break;
+      case 'viewer':
+        currentCleanup = renderViewer(wsBody, {
+          ...ctx,
+          focusPointNumber: options.focusPointNumber ?? null,
+          initialIsolatedCodes: options.isolateCodes ?? null,
+          initialCodeMode: options.codeMode ?? 'string',
+          initialConnectMode: Boolean(options.connectMode)
+        }) || null;
+        break;
+      case 'linework-points':
+        currentCleanup = renderLineworkPoints(wsBody, {
+          ...ctx,
+          initialSubTab: options.subTab || 'points',
+          initialIsolateCodes: options.isolateCodes ?? null
+        }) || null;
+        break;
+      default:
+        currentCleanup = renderOverview(wsBody, ctx) || null;
+    }
+  } catch (err) {
+    console.error(`[JSI FieldOps] View "${viewId}" failed to render:`, err);
+    wsBody.innerHTML = `
+      <div class="panel empty-state" style="padding:28px 20px;">
+        <h3 style="margin:0 0 8px;">Unable to render this view</h3>
+        <p class="muted-text" style="margin:0 0 14px;">${escapeHtml(err?.message || 'An unexpected error occurred.')}</p>
+        <button type="button" class="btn btn-primary" id="ws-recover-btn">Return to Overview</button>
+      </div>
+    `;
+    wsBody.querySelector('#ws-recover-btn')?.addEventListener('click', () => navigate('overview'));
   }
 
   // Scroll workspace back to top on navigation

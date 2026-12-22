@@ -111,6 +111,7 @@ export function renderViewer(
   let pendingHudText = null;
   let lastHudText = '';
   let cachedCanvasRect = null;
+  let destroyed = false;
   const polylineCache = new WeakMap();
   let projectCache = null;
 
@@ -1309,12 +1310,13 @@ export function renderViewer(
   }
 
   function scheduleCanvasRender() {
-    if (canvasRafId !== null) return;
+    if (destroyed || canvasRafId !== null) return;
     canvasRafId = requestAnimationFrame(() => {
       canvasRafId = null;
+      if (destroyed) return;
       if (pendingHudText !== null && pendingHudText !== lastHudText) {
         lastHudText = pendingHudText;
-        hud.textContent = pendingHudText;
+        if (hud) hud.textContent = pendingHudText;
       }
       pendingHudText = null;
       drawCanvas();
@@ -1322,6 +1324,7 @@ export function renderViewer(
   }
 
   function renderCanvasAndInspector() {
+    if (destroyed) return;
     if (canvasRafId !== null) {
       cancelAnimationFrame(canvasRafId);
       canvasRafId = null;
@@ -1331,6 +1334,7 @@ export function renderViewer(
   }
 
   function render() {
+    if (destroyed) return;
     if (canvasRafId !== null) {
       cancelAnimationFrame(canvasRafId);
       canvasRafId = null;
@@ -1439,7 +1443,7 @@ export function renderViewer(
         const d = pointToSegmentDist(sx, sy, s1.x, s1.y, s2.x, s2.y);
         if (d < bestDist) { bestDist = d; best = ent; }
       } else if (ent.type === 'POLYLINE') {
-        const pts = expandPolylineVertices(ent.vertices || [], ent.closed, 10);
+        const pts = getCachedPolyline(ent);
         const count = ent.closed ? pts.length : pts.length - 1;
         for (let i = 0; i < count; i++) {
           const s1 = worldToScreen(pts[i].x, pts[i].y);
@@ -1466,6 +1470,9 @@ export function renderViewer(
     const lower = file.name.toLowerCase();
     try {
       setLoading(`Loading ${file.name}…`);
+      // Yield one frame so the loading overlay actually paints before heavy parsing
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      if (destroyed) return;
       let result;
 
       if (lower.endsWith('.dwg')) {
@@ -1510,6 +1517,7 @@ export function renderViewer(
         }
       });
 
+      if (destroyed) return;
       toast(
         `Loaded ${file.name}: ${res.addedPoints + res.updatedPoints} pts, ${res.addedEntities} CAD ent`
       );
@@ -1518,9 +1526,9 @@ export function renderViewer(
       }
       fitToExtents();
     } catch (err) {
-      toast(`Failed to open ${file.name}: ${err.message}`);
+      if (!destroyed) toast(`Failed to open ${file.name}: ${err.message}`);
     } finally {
-      setLoading('');
+      if (!destroyed) setLoading('');
     }
   }
 
@@ -1544,17 +1552,46 @@ export function renderViewer(
     if (f) loadFileIntoViewer(f);
   });
 
-  // Pointer Events (smooth mouse + touch drag vs tap)
+  // Pointer Events (smooth mouse + touch drag, tap, AND 2-finger pinch-to-zoom)
   let dragging = false;
   let dragStartX = 0;
   let dragStartY = 0;
   let startCenterE = 0;
   let startCenterN = 0;
   let pointerMoved = 0;
+  const activePointers = new Map();
+  let pinchState = null;
+
+  function beginPinch() {
+    const pts = Array.from(activePointers.values());
+    if (pts.length < 2) return;
+    const [a, b] = pts;
+    const rect = cachedCanvasRect || canvas.getBoundingClientRect();
+    const midX = (a.x + b.x) / 2 - rect.left;
+    const midY = (a.y + b.y) / 2 - rect.top;
+    const dist = Math.max(12, Math.hypot(b.x - a.x, b.y - a.y));
+    pinchState = {
+      startDist: dist,
+      startScale: scale,
+      worldAnchor: screenToWorld(midX, midY)
+    };
+    dragging = false;
+    pointerMoved = 999;
+  }
 
   canvas.addEventListener('pointerdown', (e) => {
-    canvas.setPointerCapture(e.pointerId);
+    try {
+      canvas.setPointerCapture?.(e.pointerId);
+    } catch {
+      // Ignore pointer capture errors
+    }
     cachedCanvasRect = canvas.getBoundingClientRect();
+    activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (activePointers.size === 2) {
+      beginPinch();
+      return;
+    }
+    if (activePointers.size > 2) return;
     dragging = true;
     dragStartX = e.clientX;
     dragStartY = e.clientY;
@@ -1565,6 +1602,23 @@ export function renderViewer(
 
   canvas.addEventListener('pointermove', (e) => {
     const rect = cachedCanvasRect || canvas.getBoundingClientRect();
+    if (activePointers.has(e.pointerId)) {
+      activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+    if (activePointers.size >= 2 && pinchState) {
+      const [a, b] = Array.from(activePointers.values());
+      const dist = Math.max(12, Math.hypot(b.x - a.x, b.y - a.y));
+      const midX = (a.x + b.x) / 2 - rect.left;
+      const midY = (a.y + b.y) / 2 - rect.top;
+      const nextScale = Math.min(Math.max(pinchState.startScale * (dist / pinchState.startDist), 0.05), 60);
+      scale = nextScale;
+      centerE = pinchState.worldAnchor.e - (midX - canvasWidth / 2) / scale;
+      centerN = pinchState.worldAnchor.n + (midY - canvasHeight / 2) / scale;
+      pendingHudText = `N ${pinchState.worldAnchor.n.toFixed(2)}  •  E ${pinchState.worldAnchor.e.toFixed(2)}  •  Zoom ${scale.toFixed(1)} px/ft`;
+      scheduleCanvasRender();
+      return;
+    }
+
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
     const w = screenToWorld(sx, sy);
@@ -1573,7 +1627,7 @@ export function renderViewer(
     if (!dragging) {
       if (pendingHudText !== lastHudText) {
         lastHudText = pendingHudText;
-        hud.textContent = pendingHudText;
+        if (hud) hud.textContent = pendingHudText;
       }
       pendingHudText = null;
       return;
@@ -1586,7 +1640,18 @@ export function renderViewer(
     scheduleCanvasRender();
   });
 
+  function clearPointer(e) {
+    activePointers.delete(e.pointerId);
+    if (activePointers.size < 2) pinchState = null;
+  }
+
   canvas.addEventListener('pointerup', (e) => {
+    const wasPinching = Boolean(pinchState);
+    clearPointer(e);
+    if (wasPinching) {
+      dragging = false;
+      return;
+    }
     if (!dragging) return;
     dragging = false;
     if (pointerMoved < 6) {
@@ -1636,9 +1701,12 @@ export function renderViewer(
     }
   });
 
-  canvas.addEventListener('pointercancel', () => {
+  const cancelDrag = (e) => {
+    clearPointer(e);
     dragging = false;
-  });
+  };
+  canvas.addEventListener('pointercancel', cancelDrag);
+  canvas.addEventListener('lostpointercapture', cancelDrag);
 
   canvas.addEventListener('wheel', (e) => {
     e.preventDefault();
@@ -1715,6 +1783,8 @@ export function renderViewer(
   requestAnimationFrame(() => resizeCanvas());
 
   return () => {
+    destroyed = true;
+    activePointers.clear();
     if (ro) ro.disconnect();
     if (canvasRafId !== null) {
       cancelAnimationFrame(canvasRafId);

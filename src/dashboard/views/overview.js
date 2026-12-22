@@ -16,6 +16,10 @@ function createMiniPlotRenderer(hostEl, getProject) {
   let panX = 0;
   let panY = 0;
   let rafId = null;
+  let cachedBoundsKey = '';
+  let cachedCadBounds = null;
+  let cachedPtsBoundsKey = '';
+  let cachedPtsBounds = null;
 
   function getCachedPoly(ent) {
     let cached = polylineCache.get(ent);
@@ -123,13 +127,17 @@ function createMiniPlotRenderer(hostEl, getProject) {
     }
 
     if (hasVisCad) {
-      const visCad = hasCadLayers ? cadEntities.filter((e) => visibleCadLayers.has(e.layer)) : cadEntities;
-      const cadBounds = computeEntityBounds(visCad);
-      if (cadBounds) {
-        minE = Math.min(minE, cadBounds.minE);
-        maxE = Math.max(maxE, cadBounds.maxE);
-        minN = Math.min(minN, cadBounds.minN);
-        maxN = Math.max(maxN, cadBounds.maxN);
+      const cadKey = `${project?.id || ''}|${project?.updatedAt || 0}|${cadEntities.length}|${hasCadLayers ? Array.from(visibleCadLayers).sort().join(',') : 'all'}`;
+      if (cadKey !== cachedBoundsKey) {
+        cachedBoundsKey = cadKey;
+        const visCad = hasCadLayers ? cadEntities.filter((e) => visibleCadLayers.has(e.layer)) : cadEntities;
+        cachedCadBounds = computeEntityBounds(visCad);
+      }
+      if (cachedCadBounds) {
+        minE = Math.min(minE, cachedCadBounds.minE);
+        maxE = Math.max(maxE, cachedCadBounds.maxE);
+        minN = Math.min(minN, cachedCadBounds.minN);
+        maxN = Math.max(maxN, cachedCadBounds.maxN);
       }
     }
 
@@ -603,7 +611,11 @@ export function renderOverview(container, { store, navigate, openViewer }) {
       startPanX = v.panX;
       startPanY = v.panY;
       movedDist = 0;
-      plotWrap.setPointerCapture?.(e.pointerId);
+      try {
+        plotWrap.setPointerCapture?.(e.pointerId);
+      } catch {
+        // Ignore synthetic/unsupported pointer capture errors
+      }
       updateCursor();
     });
 
@@ -616,12 +628,15 @@ export function renderOverview(container, { store, navigate, openViewer }) {
       miniRenderer.schedule();
     });
 
-    plotWrap.addEventListener('pointerup', () => {
+    const endDrag = () => {
       if (dragging) {
         dragging = false;
         updateCursor();
       }
-    });
+    };
+    plotWrap.addEventListener('pointerup', endDrag);
+    plotWrap.addEventListener('pointercancel', endDrag);
+    plotWrap.addEventListener('lostpointercapture', endDrag);
 
     plotWrap.addEventListener('click', (e) => {
       if (e.target.closest('#ov-zoom-controls')) return;
