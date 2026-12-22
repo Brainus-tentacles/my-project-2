@@ -6628,3 +6628,89 @@ body {
   color: #334155;
   border: 1px solid #CBD5E1;
 }
+
+/* =========================================================
+ * Firebase Cloud Sync, Auth & Storage UI
+ * ========================================================= */
+.fb-chip-live {
+  background: #FFF7ED;
+  color: #C2410C;
+  border: 1px solid #FDBA74;
+  font-weight: 800;
+}
+
+.sync-status-pill.is-firebase-live {
+  background: #FFF7ED;
+  color: #C2410C;
+  border-color: #FDBA74;
+}
+
+.fb-toggle-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.fb-metrics-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.fb-metric-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: #F9F8FD;
+}
+
+.fb-metric-card strong {
+  font-size: 18px;
+  line-height: 1.2;
+  color: var(--text);
+}
+
+.fb-metric-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.fb-paste-box {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px dashed var(--border-strong, #C4B5FD);
+  background: #FAF9FF;
+}
+
+.fb-test-banner {
+  margin-top: 10px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.fb-test-banner.is-ok {
+  background: #ECFDF5;
+  color: #065F46;
+  border: 1px solid #6EE7B7;
+}
+
+.fb-test-banner.is-err {
+  background: var(--danger-bg);
+  color: var(--danger);
+  border: 1px solid #FCA5A5;
+}
+
+.fb-auth-form {
+  margin-top: 10px;
+}
