@@ -739,7 +739,12 @@ export function mountTerminus(container, { store, toast }) {
     }
   });
 
+  let dirty = false;
   const unsubscribe = store.subscribe(() => {
+    if (container.hidden) {
+      dirty = true;
+      return;
+    }
     syncProjectBadges();
     syncPointSelects();
     renderMessages();
@@ -751,9 +756,13 @@ export function mountTerminus(container, { store, toast }) {
 
   return {
     onActivate() {
-      syncProjectBadges();
-      syncPointSelects();
-      renderMessages();
+      if (dirty || !container.dataset.terminusReady) {
+        dirty = false;
+        container.dataset.terminusReady = '1';
+        syncProjectBadges();
+        syncPointSelects();
+        renderMessages();
+      }
     },
     destroy() {
       if (pendingTimer) {

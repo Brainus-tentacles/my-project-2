@@ -537,11 +537,60 @@ export function createStore(storageAdapter = null) {
     return seed;
   }
 
-  function save() {
+  let pendingSaveTimer = null;
+  let saveDirty = false;
+  const isBrowserLocalStorage =
+    typeof window !== 'undefined' &&
+    typeof window.addEventListener === 'function' &&
+    storage === window.localStorage;
+
+  function flushSave() {
+    if (pendingSaveTimer) {
+      clearTimeout(pendingSaveTimer);
+      pendingSaveTimer = null;
+    }
+    if (!saveDirty) return;
+    saveDirty = false;
     try {
       storage.setItem(STORAGE_KEY, JSON.stringify(state));
     } catch {
       // Ignore quota errors
+    }
+  }
+
+  function save() {
+    if (pendingSaveTimer) {
+      clearTimeout(pendingSaveTimer);
+      pendingSaveTimer = null;
+    }
+    saveDirty = false;
+    try {
+      storage.setItem(STORAGE_KEY, JSON.stringify(state));
+    } catch {
+      // Ignore quota errors
+    }
+  }
+
+  function scheduleSave(delayMs = 250) {
+    if (!isBrowserLocalStorage) {
+      save();
+      return;
+    }
+    saveDirty = true;
+    if (pendingSaveTimer) return;
+    pendingSaveTimer = setTimeout(() => {
+      pendingSaveTimer = null;
+      flushSave();
+    }, delayMs);
+  }
+
+  if (isBrowserLocalStorage) {
+    window.addEventListener('pagehide', flushSave);
+    window.addEventListener('beforeunload', flushSave);
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') flushSave();
+      });
     }
   }
 
@@ -766,7 +815,7 @@ export function createStore(storageAdapter = null) {
     };
     project.fieldBook = next;
     touchProject(projectId);
-    save();
+    scheduleSave();
     notify();
     return next;
   }

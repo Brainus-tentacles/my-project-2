@@ -139,9 +139,14 @@ function toast(message) {
   setTimeout(() => el.remove(), 2600);
 }
 
-function renderNavRail() {
+let lastNavRailSig = '';
+
+function renderNavRail(force = false) {
   const unread = store.getUnreadMessageCount();
   const project = store.getActiveProject();
+  const sig = `${activeView}|${project?.id || ''}|${project?.jobNumber || ''}|${project?.name || ''}|${unread}`;
+  if (!force && sig === lastNavRailSig) return;
+  lastNavRailSig = sig;
 
   if (mobileStrip) {
     if (project) {
