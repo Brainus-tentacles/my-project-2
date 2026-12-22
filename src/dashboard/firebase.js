@@ -1094,6 +1094,35 @@ export function createFirebaseClient({
     return tokens;
   }
 
+  async function testStorageConnection() {
+    ensureStorage();
+    const start = Date.now();
+    const basePath = buildFirebaseStoragePath(activeConfig.workspaceId);
+    try {
+      const res = await listStorageFiles('');
+      lastError = '';
+      emitStatus();
+      return {
+        ok: true,
+        bucket: activeConfig.storageBucket,
+        fullPath: basePath,
+        itemCount: res.items.length,
+        latencyMs: Date.now() - start
+      };
+    } catch (err) {
+      const code = String(err?.code || '');
+      let msg = err?.message || 'Firebase Storage connection failed';
+      if (code === 'storage/unauthorized') {
+        msg = 'Permission denied by Firebase Storage rules. Sign in above and publish storage.rules.';
+      } else if (code === 'storage/bucket-not-found') {
+        msg = `Storage bucket "${activeConfig.storageBucket}" was not found. Click Get Started under Build → Storage in Firebase Console.`;
+      }
+      lastError = msg;
+      emitStatus();
+      return { ok: false, error: msg, code };
+    }
+  }
+
   async function deleteStorageFile(fullPath) {
     ensureStorage();
     if (!fullPath) throw new Error('File path is required.');
@@ -1117,6 +1146,7 @@ export function createFirebaseClient({
     startRealtimeSync,
     stopRealtimeSync,
     testConnection,
+    testStorageConnection,
     enablePushNotifications,
     disablePushNotifications,
     registerFcmTokenDoc,
