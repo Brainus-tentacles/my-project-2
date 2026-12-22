@@ -1456,6 +1456,18 @@
       "created_at": "2026-12-22T13:14:25.081Z",
       "sender": "ios",
       "is_cancelled": false
+    },
+    {
+      "id": "7ae21b8d-123b-4f91-81d8-61acb3e970de",
+      "role": "agent",
+      "content": "That message is Firebase's `storage/unknown` wrapper — it almost always means the browser hit a **404 / 403 / CORS block** and couldn't read the real error text.\n\n### What I Just Fixed (Saved Automatically)\n- [firebase.js](https://github.com/Brainus-tentacles/my-project-2/blob/main/src/dashboard/firebase.js):\n  - Now unwraps Firebase's hidden `customData.serverResponse` via `wrapStorageError()` so the app displays the **actual HTTP error** (e.g., `HTTP 404: Not Found` or `HTTP 403: Permission denied`).\n  - Explicitly passes `gs://<bucket>` to `getStorage(app, ...)` so it always targets your exact configured bucket.\n- [firebase.test.mjs](https://github.com/Brainus-tentacles/my-project-2/blob/main/tests/firebase.test.mjs): Verified `storage/unknown` server response unwrapping (**87/87 passing**).\n\n### Check These 3 Things in Firebase Console\n1. **Exact bucket name:** Open *Firebase Console → `jchat-chat` → Build → Storage → Files* and check the `gs://...` URL at the top — make sure it matches `jchat-chat.firebasestorage.app` (not `jchat-chat.appspot.com`).\n2. **Bucket initialized:** If **Get started** is still showing, click it *(new Firebase Storage buckets require the Blaze plan)*.\n3. **CORS applied:** Run in Google Cloud Shell if the bucket already exists:\n   ```bash\n   gcloud storage buckets update gs://jchat-chat.firebasestorage.app --cors-file=storage.cors.json\n   ```\n\n### Live Site\nRefresh the site, open **Import / Export → 🔥 Firebase**, click **Test Bucket**, and paste the exact `HTTP ...` detail if it still fails:\nhttps://antigravity.luch.dev/site/f7661516-3350-4c18-a296-739209d96769/d43034b2c447ab84ac26f9ab/",
+      "status": "completed",
+      "model": "gemini-helium-high",
+      "client_type": "gemini-bridge",
+      "parent_message_id": "d9a40b0d-27c9-49c3-ac51-a0c1e19ba21d",
+      "created_at": "2026-12-22T13:15:19.564Z",
+      "sender": "macOS",
+      "is_cancelled": false
     }
   ]
 }
