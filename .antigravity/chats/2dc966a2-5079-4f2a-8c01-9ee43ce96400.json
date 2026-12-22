@@ -784,6 +784,30 @@
       "created_at": "2026-12-22T00:15:43.431Z",
       "sender": "macOS",
       "is_cancelled": false
+    },
+    {
+      "id": "e5f2a6cc-1d47-494b-b476-60ca1d8917d1",
+      "role": "user",
+      "content": "new direct link",
+      "status": "pending",
+      "model": "gemini-helium-high",
+      "client_type": "gemini-bridge",
+      "parent_message_id": null,
+      "created_at": "2026-12-22T00:21:01.829Z",
+      "sender": "ios",
+      "is_cancelled": false
+    },
+    {
+      "id": "140a25de-8656-44d7-bfaa-6030d387b231",
+      "role": "agent",
+      "content": "Here is the live direct link for the project:\n\nhttps://antigravity.luch.dev/site/f7661516-3350-4c18-a296-739209d96769/d43034b2c447ab84ac26f9ab/\n\nIt updates automatically with the latest changes saved from this workspace (I can't generate a different URL from here—that's the app's assigned preview link for this project).",
+      "status": "completed",
+      "model": "gemini-helium-high",
+      "client_type": "gemini-bridge",
+      "parent_message_id": "e5f2a6cc-1d47-494b-b476-60ca1d8917d1",
+      "created_at": "2026-12-22T00:21:10.458Z",
+      "sender": "macOS",
+      "is_cancelled": false
     }
   ]
 }
