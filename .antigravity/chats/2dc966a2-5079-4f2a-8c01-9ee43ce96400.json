@@ -1396,6 +1396,18 @@
       "created_at": "2026-12-22T13:03:55.007Z",
       "sender": "macOS",
       "is_cancelled": false
+    },
+    {
+      "id": "29280566-77e4-467a-8ad7-d008894f2722",
+      "role": "user",
+      "content": "// Import the functions you need from the SDKs you need\nimport { initializeApp } from \"firebase/app\";\nimport { getAnalytics } from \"firebase/analytics\";\n// TODO: Add SDKs for Firebase products that you want to use\n// https://firebase.google.com/docs/web/setup#available-libraries\n\n// Your web app's Firebase configuration\n// For Firebase JS SDK v7.20.0 and later, measurementId is optional\nconst firebaseConfig = {\n  authDomain: \"jchat-chat.firebaseapp.com\",\n  projectId: \"jchat-chat\",\n  storageBucket: \"jchat-chat.firebasestorage.app\",\n  messagingSenderId: \"792770180288\",\n  appId: \"1:792770180288:web:6601192089c94a48fe6925\",\n  measurementId: \"G-SPHC6B2LY3\"\n};\n\n// Initialize Firebase\nconst app = initializeApp(firebaseConfig);\nconst analytics = getAnalytics(app);",
+      "status": "pending",
+      "model": "gemini-helium-high",
+      "client_type": "gemini-bridge",
+      "parent_message_id": null,
+      "created_at": "2026-12-22T13:04:16.786Z",
+      "sender": "ios",
+      "is_cancelled": false
     }
   ]
 }

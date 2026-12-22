@@ -26,6 +26,6 @@ export const DEFAULT_FIREBASE_CONFIG = {
   projectId: 'jchat-chat',
   storageBucket: 'jchat-chat.firebasestorage.app',
   messagingSenderId: '792770180288',
-  appId: '1:792770180288:web:12bc9ec0e320ebe7fe6925',
-  measurementId: 'G-RXDPMNF05M'
+  appId: '1:792770180288:web:6601192089c94a48fe6925',
+  measurementId: 'G-SPHC6B2LY3'
 };
