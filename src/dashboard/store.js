@@ -539,6 +539,9 @@ export function createStore(storageAdapter = null) {
 
   let pendingSaveTimer = null;
   let saveDirty = false;
+  let batchDepth = 0;
+  let batchNeedsNotify = false;
+  let batchNeedsSave = false;
   const isBrowserLocalStorage =
     typeof window !== 'undefined' &&
     typeof window.addEventListener === 'function' &&
@@ -559,6 +562,14 @@ export function createStore(storageAdapter = null) {
   }
 
   function save() {
+    if (batchDepth > 0) {
+      batchNeedsSave = true;
+      return;
+    }
+    if (isBrowserLocalStorage) {
+      scheduleSave(180);
+      return;
+    }
     if (pendingSaveTimer) {
       clearTimeout(pendingSaveTimer);
       pendingSaveTimer = null;
@@ -595,8 +606,29 @@ export function createStore(storageAdapter = null) {
   }
 
   function notify() {
+    if (batchDepth > 0) {
+      batchNeedsNotify = true;
+      return;
+    }
     for (const fn of listeners) {
       fn(state);
+    }
+  }
+
+  function runBatched(fn) {
+    batchDepth += 1;
+    try {
+      return fn();
+    } finally {
+      batchDepth -= 1;
+      if (batchDepth === 0) {
+        const shouldSave = batchNeedsSave;
+        const shouldNotify = batchNeedsNotify;
+        batchNeedsSave = false;
+        batchNeedsNotify = false;
+        if (shouldSave) save();
+        if (shouldNotify) notify();
+      }
     }
   }
 
@@ -1715,12 +1747,20 @@ export function createStore(storageAdapter = null) {
     const idx = list.findIndex((d) => d.deviceId === rec.deviceId);
     if (idx === -1) {
       state.syncedDevices = [...list, rec];
-    } else if (rec.lastSeenAt >= (Number(list[idx].lastSeenAt) || 0)) {
-      const next = [...list];
-      next[idx] = { ...list[idx], ...rec };
-      state.syncedDevices = next;
     } else {
-      return list[idx];
+      const prev = list[idx];
+      const prevSeen = Number(prev.lastSeenAt) || 0;
+      const unchangedMeta =
+        prev.deviceLabel === rec.deviceLabel &&
+        prev.platform === rec.platform &&
+        prev.appId === rec.appId &&
+        prev.version === rec.version;
+      if (rec.lastSeenAt < prevSeen || (unchangedMeta && rec.lastSeenAt - prevSeen < 60_000)) {
+        return prev;
+      }
+      const next = [...list];
+      next[idx] = { ...prev, ...rec };
+      state.syncedDevices = next;
     }
     save();
     notify();
@@ -1830,9 +1870,9 @@ export function createStore(storageAdapter = null) {
       devices: getSyncedDevices(),
       crewMembers: getCrewMembers(),
       learnedCodes: getLearnedCodes(),
-      channels: JSON.parse(JSON.stringify(state.channels || [])),
-      messages: JSON.parse(JSON.stringify(state.messages || [])),
-      projects: JSON.parse(JSON.stringify(state.projects || []))
+      channels: Array.isArray(state.channels) ? [...state.channels] : [],
+      messages: Array.isArray(state.messages) ? [...state.messages] : [],
+      projects: Array.isArray(state.projects) ? [...state.projects] : []
     };
   }
 
@@ -1841,72 +1881,74 @@ export function createStore(storageAdapter = null) {
       return { projectsChanged: 0, addedChannels: 0, addedMessages: 0, devicesMerged: 0 };
     }
 
-    let projectsChanged = 0;
-    if (envelope.format === 'fieldops-project-bundle' && envelope.project) {
-      const res = upsertSyncedProject(envelope.project);
-      if (res.action === 'added' || res.action === 'updated') projectsChanged += 1;
-      return { projectsChanged, addedChannels: 0, addedMessages: 0, devicesMerged: 0 };
-    }
-
-    if (Array.isArray(envelope.projects)) {
-      for (const proj of envelope.projects) {
-        const res = upsertSyncedProject(proj);
+    return runBatched(() => {
+      let projectsChanged = 0;
+      if (envelope.format === 'fieldops-project-bundle' && envelope.project) {
+        const res = upsertSyncedProject(envelope.project);
         if (res.action === 'added' || res.action === 'updated') projectsChanged += 1;
+        return { projectsChanged, addedChannels: 0, addedMessages: 0, devicesMerged: 0 };
       }
-    }
 
-    if (Array.isArray(envelope.crewMembers)) {
-      for (const m of envelope.crewMembers) {
-        if (m?.name) addCrewMember(m.name, m.role || '');
-      }
-    }
-
-    let learnedCodesMerged = 0;
-    if (envelope.learnedCodes && (Array.isArray(envelope.learnedCodes) || typeof envelope.learnedCodes === 'object')) {
-      const incoming = Array.isArray(envelope.learnedCodes)
-        ? envelope.learnedCodes
-        : Object.entries(envelope.learnedCodes).map(([k, v]) => ({ ...(v || {}), code: v?.code || k }));
-      const currentMap = mergeLearnedCodesState(state.learnedCodes);
-      for (const raw of incoming) {
-        const norm = normalizeLearnedCodeEntry({ ...raw, source: raw?.source || 'sync' });
-        if (!norm) continue;
-        const prev = currentMap[norm.code];
-        if (!prev || norm.updatedAt > (Number(prev.updatedAt) || 0)) {
-          currentMap[norm.code] = norm;
-          learnedCodesMerged += 1;
+      if (Array.isArray(envelope.projects)) {
+        for (const proj of envelope.projects) {
+          const res = upsertSyncedProject(proj);
+          if (res.action === 'added' || res.action === 'updated') projectsChanged += 1;
         }
       }
-      if (learnedCodesMerged > 0) {
-        state.learnedCodes = currentMap;
-        save();
-        notify();
-      }
-    }
 
-    const msgRes = mergeSyncedMessenger({
-      channels: envelope.channels,
-      messages: envelope.messages
+      if (Array.isArray(envelope.crewMembers)) {
+        for (const m of envelope.crewMembers) {
+          if (m?.name) addCrewMember(m.name, m.role || '');
+        }
+      }
+
+      let learnedCodesMerged = 0;
+      if (envelope.learnedCodes && (Array.isArray(envelope.learnedCodes) || typeof envelope.learnedCodes === 'object')) {
+        const incoming = Array.isArray(envelope.learnedCodes)
+          ? envelope.learnedCodes
+          : Object.entries(envelope.learnedCodes).map(([k, v]) => ({ ...(v || {}), code: v?.code || k }));
+        const currentMap = mergeLearnedCodesState(state.learnedCodes);
+        for (const raw of incoming) {
+          const norm = normalizeLearnedCodeEntry({ ...raw, source: raw?.source || 'sync' });
+          if (!norm) continue;
+          const prev = currentMap[norm.code];
+          if (!prev || norm.updatedAt > (Number(prev.updatedAt) || 0)) {
+            currentMap[norm.code] = norm;
+            learnedCodesMerged += 1;
+          }
+        }
+        if (learnedCodesMerged > 0) {
+          state.learnedCodes = currentMap;
+          save();
+          notify();
+        }
+      }
+
+      const msgRes = mergeSyncedMessenger({
+        channels: envelope.channels,
+        messages: envelope.messages
+      });
+
+      let devicesMerged = 0;
+      const allDevices = [
+        ...(envelope.sourceDevice ? [envelope.sourceDevice] : []),
+        ...(Array.isArray(envelope.devices) ? envelope.devices : [])
+      ];
+      for (const dev of allDevices) {
+        if (dev?.deviceId) {
+          upsertSyncedDevice(dev);
+          devicesMerged += 1;
+        }
+      }
+
+      return {
+        projectsChanged,
+        addedChannels: msgRes.addedChannels,
+        addedMessages: msgRes.addedMessages,
+        devicesMerged,
+        learnedCodesMerged
+      };
     });
-
-    let devicesMerged = 0;
-    const allDevices = [
-      ...(envelope.sourceDevice ? [envelope.sourceDevice] : []),
-      ...(Array.isArray(envelope.devices) ? envelope.devices : [])
-    ];
-    for (const dev of allDevices) {
-      if (dev?.deviceId) {
-        upsertSyncedDevice(dev);
-        devicesMerged += 1;
-      }
-    }
-
-    return {
-      projectsChanged,
-      addedChannels: msgRes.addedChannels,
-      addedMessages: msgRes.addedMessages,
-      devicesMerged,
-      learnedCodesMerged
-    };
   }
 
   // --- Smart Connect Learned Codes (shared across projects & synced across devices) ---

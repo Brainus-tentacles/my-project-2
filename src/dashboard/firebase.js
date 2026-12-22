@@ -661,7 +661,15 @@ export function createFirebaseClient({
       projectsCol,
       (querySnap) => {
         const projects = [];
-        if (querySnap && typeof querySnap.forEach === 'function') {
+        if (querySnap && typeof querySnap.docChanges === 'function') {
+          const changes = querySnap.docChanges();
+          for (let i = 0; i < changes.length; i++) {
+            const ch = changes[i];
+            if (ch.type === 'removed') continue;
+            const data = stripInternalFields(ch.doc.data());
+            if (data && data.id) projects.push(data);
+          }
+        } else if (querySnap && typeof querySnap.forEach === 'function') {
           querySnap.forEach((docSnap) => {
             const data = stripInternalFields(docSnap.data());
             if (data && data.id) projects.push(data);
@@ -684,7 +692,15 @@ export function createFirebaseClient({
       messagesCol,
       (querySnap) => {
         const messages = [];
-        if (querySnap && typeof querySnap.forEach === 'function') {
+        if (querySnap && typeof querySnap.docChanges === 'function') {
+          const changes = querySnap.docChanges();
+          for (let i = 0; i < changes.length; i++) {
+            const ch = changes[i];
+            if (ch.type === 'removed') continue;
+            const data = stripInternalFields(ch.doc.data());
+            if (data && data.id) messages.push(data);
+          }
+        } else if (querySnap && typeof querySnap.forEach === 'function') {
           querySnap.forEach((docSnap) => {
             const data = stripInternalFields(docSnap.data());
             if (data && data.id) messages.push(data);

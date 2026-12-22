@@ -75,6 +75,8 @@ export function createAutoSyncController({
   let pendingPush = false;
   let lastSeenSignature = '';
   let lastPushedSignature = '';
+  let lastSyncFinishedAt = 0;
+  let startupSyncTimer = null;
   let lastPushedVersions = new Map();
   let firebasePushedVersions = new Map();
   let firebasePushedMessageIds = new Set();
@@ -102,11 +104,16 @@ export function createAutoSyncController({
 
   function computeStateSignature() {
     const st = store.getState();
-    const projPart = (st.projects || [])
-      .map((p) => `${p.id}:${Number(p.updatedAt) || 0}`)
-      .sort()
-      .join('|');
-    const msgPart = `ch${(st.channels || []).length}:m${(st.messages || []).length}:${(st.messages || []).at(-1)?.id || ''}`;
+    const projects = st.projects || [];
+    let projPart = '';
+    for (let i = 0; i < projects.length; i++) {
+      const p = projects[i];
+      if (i > 0) projPart += '|';
+      projPart += `${p.id}:${Number(p.updatedAt) || 0}`;
+    }
+    const msgs = st.messages || [];
+    const lastMsgId = msgs.length > 0 ? msgs[msgs.length - 1]?.id || '' : '';
+    const msgPart = `ch${(st.channels || []).length}:m${msgs.length}:${lastMsgId}`;
     return `${projPart}#${msgPart}`;
   }
 
@@ -639,6 +646,7 @@ export function createAutoSyncController({
           lastSyncStatus: summary,
           lastSyncDirection: direction
         });
+        lastSyncFinishedAt = now;
         emitStatus('synced', summary);
         return { ok: true, pushed: totalPushed, pulled: totalPulled, summary };
       } finally {
@@ -733,6 +741,7 @@ export function createAutoSyncController({
   const onOffline = () => refreshStatus();
   const onVisibility = () => {
     if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+      if (Date.now() - lastSyncFinishedAt < 30_000) return;
       const t = getActiveTargets();
       if (store.getOneDriveConfig().autoSyncEnabled && hasAnyTarget(t)) {
         syncNow({ reason: 'focus' });
@@ -759,9 +768,12 @@ export function createAutoSyncController({
 
   refreshStatus();
 
-  // Auto-connect Firebase on startup when valid config is already saved
+  // Auto-connect Firebase shortly after startup so first paint stays snappy
   if (checkFirebase() && store.getOneDriveConfig().autoSyncEnabled && isOnlineFn()) {
-    syncNow({ reason: 'startup' }).catch(() => {});
+    startupSyncTimer = setTimeout(() => {
+      startupSyncTimer = null;
+      if (!destroyed) syncNow({ reason: 'startup' }).catch(() => {});
+    }, 120);
   }
 
   return {
@@ -772,6 +784,7 @@ export function createAutoSyncController({
     refreshStatus,
     destroy() {
       destroyed = true;
+      if (startupSyncTimer) clearTimeout(startupSyncTimer);
       if (intervalId) clearInterval(intervalId);
       if (pushTimer) clearTimeout(pushTimer);
       unsubscribe();
