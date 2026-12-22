@@ -177,7 +177,7 @@ test('supabaseStorage: URL, bucket, path normalization & SQL policy builder', ()
     'https://demo.supabase.co/storage/v1/object/public/fieldops/jsi-fleet/CAD/lot%201.dxf'
   );
   assert.equal(isSupabaseConfigValid(SAMPLE_SB), true);
-  assert.equal(isSupabaseConfigValid({ projectUrl: SAMPLE_SB.projectUrl }), false);
+  assert.equal(isSupabaseConfigValid({ projectUrl: SAMPLE_SB.projectUrl, anonKey: '' }), false);
 
   const norm = normalizeSupabaseConfig({ projectUrl: SAMPLE_SB.projectUrl, anonKey: 'k' });
   assert.equal(norm.bucket, DEFAULT_SUPABASE_BUCKET);
