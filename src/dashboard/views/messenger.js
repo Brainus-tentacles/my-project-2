@@ -39,6 +39,8 @@ function renderMessageAvatar(msg) {
 export function renderMessenger(container, { store, openViewer, toast }) {
   let showAddChannel = false;
   let editingProfile = false;
+  let draftMessageText = '';
+  let destroyed = false;
 
   const initState = store.getState();
   let draftRole =
@@ -85,6 +87,7 @@ export function renderMessenger(container, { store, openViewer, toast }) {
   }
 
   function draw() {
+    if (destroyed) return;
     lastDrawSig = computeMessengerSig();
     const state = store.getState();
     const project = store.getActiveProject();
@@ -294,7 +297,7 @@ export function renderMessenger(container, { store, openViewer, toast }) {
                 <option value="">No Pt#</option>
                 ${pts.slice(0, 500).map((p) => `<option value="${escapeHtml(p.number)}">Pt ${escapeHtml(p.number)}</option>`).join('')}
               </select>
-              <input class="input composer-input" name="text" placeholder="Message ${escapeHtml(activeChannel.name)}…" required autocomplete="off" ${hasValidAvatar ? '' : 'disabled'} />
+              <input class="input composer-input" name="text" value="${escapeHtml(draftMessageText)}" placeholder="Message ${escapeHtml(activeChannel.name)}…" required autocomplete="off" ${hasValidAvatar ? '' : 'disabled'} />
               <button type="submit" class="btn btn-primary" ${hasValidAvatar ? '' : 'disabled'}>Send</button>
             </form>
           `}
@@ -352,7 +355,11 @@ export function renderMessenger(container, { store, openViewer, toast }) {
         if (input) {
           input.focus();
           const len = input.value.length;
-          input.setSelectionRange(len, len);
+          try {
+            input.setSelectionRange(len, len);
+          } catch {
+            // Ignore on unsupported input types
+          }
         }
       }
     });
@@ -398,6 +405,10 @@ export function renderMessenger(container, { store, openViewer, toast }) {
       draw();
     });
 
+    container.querySelector('.composer-input')?.addEventListener('input', (e) => {
+      draftMessageText = e.target.value;
+    });
+
     container.querySelector('#msg-composer')?.addEventListener('submit', (e) => {
       e.preventDefault();
       const st = store.getState();
@@ -412,6 +423,7 @@ export function renderMessenger(container, { store, openViewer, toast }) {
       if (!text || !activeChannel) return;
       const sender = st.senderIdentity || (st.senderRole === AVATAR_ROLES.CAD ? 'CAD' : 'Field');
       const ptVal = fd.get('pointRef');
+      draftMessageText = '';
       store.sendMessage({
         channelId: activeChannel.id,
         sender,
@@ -447,5 +459,8 @@ export function renderMessenger(container, { store, openViewer, toast }) {
     }
     draw();
   });
-  return () => unsubscribe();
+  return () => {
+    destroyed = true;
+    unsubscribe();
+  };
 }

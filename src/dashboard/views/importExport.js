@@ -148,9 +148,11 @@ export function renderImportExport(container, { store, openViewer, toast, autoSy
   let sbBusyText = '';
   let sbError = '';
   let sbTestResult = null;
+  let destroyed = false;
 
   const unsubFirebaseStatus = firebaseClient?.subscribeStatus
     ? firebaseClient.subscribeStatus((st) => {
+        if (destroyed) return;
         if (st.user) {
           const cur = store.getFirebaseConfig();
           if (cur.accountEmail !== st.user.email || cur.accountName !== st.user.displayName) {
@@ -160,7 +162,17 @@ export function renderImportExport(container, { store, openViewer, toast, autoSy
             });
           }
         }
-        if (activeTab === 'firebase') draw();
+        if (activeTab === 'firebase') {
+          const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+          if (
+            activeEl &&
+            container.contains(activeEl) &&
+            (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA' || activeEl.tagName === 'SELECT')
+          ) {
+            return;
+          }
+          draw();
+        }
       })
     : null;
 
@@ -282,13 +294,23 @@ export function renderImportExport(container, { store, openViewer, toast, autoSy
     }
 
     try {
+      busyMessage = `Loading ${file.name}…`;
+      draw();
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      if (destroyed) return;
       const content = await file.text();
+      if (destroyed) return;
+      busyMessage = '';
       pasteText = content.length <= 40000 ? content : '';
       activeTab = 'general';
       parseTextInput(content, file.name);
       toast(`Loaded ${file.name}`);
     } catch {
-      toast('Could not read file');
+      busyMessage = '';
+      if (!destroyed) {
+        draw();
+        toast('Could not read file');
+      }
     }
   }
 
@@ -341,6 +363,7 @@ export function renderImportExport(container, { store, openViewer, toast, autoSy
   }
 
   function draw() {
+    if (destroyed) return;
     const project = store.getActiveProject();
     const fb = project ? store.getFieldBook() : null;
     const slug = project ? safeSlug(project.name) : 'project';
@@ -3403,6 +3426,7 @@ export function renderImportExport(container, { store, openViewer, toast, autoSy
   draw();
 
   return () => {
+    destroyed = true;
     if (typeof unsubFirebaseStatus === 'function') {
       unsubFirebaseStatus();
     }
