@@ -1300,6 +1300,18 @@
       "created_at": "2026-12-22T12:47:21.115Z",
       "sender": "ios",
       "is_cancelled": false
+    },
+    {
+      "id": "0579a03f-66ca-45fc-afb4-364892c7065e",
+      "role": "agent",
+      "content": "Switched everything over to **`jchat-chat`** — saved automatically.\n\n### What I Updated\n- [firebaseConfig.js](https://github.com/Brainus-tentacles/my-project-2/blob/main/src/dashboard/firebaseConfig.js): Updated to `jchat-chat` (`authDomain`, `projectId`, `storageBucket`, `messagingSenderId: 792770180288`, `appId`, `measurementId: G-RXDPMNF05M`).\n- [.firebaserc](https://github.com/Brainus-tentacles/my-project-2/blob/main/.firebaserc): Default project set to `jchat-chat`.\n- [BUILD.md](https://github.com/Brainus-tentacles/my-project-2/blob/main/BUILD.md): Updated deploy and Storage CORS commands for `jchat-chat.firebasestorage.app`.\n\n### Verification\n- `npm test`: **87/87 passing**.\n- Confirmed zero remaining `jsi-chat` references.\n\n### Final Steps in Firebase / App\n1. **Paste your `apiKey`** (`AIza...`) directly into **Import / Export → 🔥 Firebase → Web API Key** in the app (since the chat strips API keys).\n2. **Verify your VAPID key:** If the `BPL-...` key you sent earlier was from `jsi-chat`, copy the Web Push certificate from **`jchat-chat`** (*Project Settings → Cloud Messaging → Web Push certificates*) into the **Web Push VAPID Public Key (FCM)** field in the app.\n3. **Storage & Rules:** Enable Firestore, Auth, and Storage in **`jchat-chat`**, publish [firestore.rules](https://github.com/Brainus-tentacles/my-project-2/blob/main/firestore.rules) and [storage.rules](https://github.com/Brainus-tentacles/my-project-2/blob/main/storage.rules), and optionally run:\n   ```bash\n   gcloud storage buckets update gs://jchat-chat.firebasestorage.app --cors-file=storage.cors.json\n   ```\n\n### Live Site\nhttps://antigravity.luch.dev/site/f7661516-3350-4c18-a296-739209d96769/d43034b2c447ab84ac26f9ab/",
+      "status": "completed",
+      "model": "gemini-helium-high",
+      "client_type": "gemini-bridge",
+      "parent_message_id": "9f04cca0-5de9-4d80-8d35-d54a766f540b",
+      "created_at": "2026-12-22T12:47:49.678Z",
+      "sender": "macOS",
+      "is_cancelled": false
     }
   ]
 }
