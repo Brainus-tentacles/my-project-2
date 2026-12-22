@@ -1120,6 +1120,18 @@
       "created_at": "2026-12-22T12:14:16.967Z",
       "sender": "ios",
       "is_cancelled": false
+    },
+    {
+      "id": "5f355a0c-e89c-4ac5-8aa2-3d385f32e443",
+      "role": "agent",
+      "content": "That snippet is from the **Service accounts** tab (**Go Admin SDK**, server-side only). Don't use a `serviceAccountKey.json` here — JSI FieldOps is a client-side web/PWA app, and a service account key is a **private admin secret** that must never go in browser code or GitHub.\n\nTo get the right **Web App** config:\n\n1. Open **Firebase Console → Project Settings** (gear icon) → **General** tab *(not Service accounts)*.\n2. Scroll down to **Your apps**.\n   - If you don't have a Web app yet, click the **`</>` (Web)** button to add one.\n3. Select **Config** and copy the block that looks like this:\n\n```js\nconst firebaseConfig = {\n  apiKey: \"AIza...\",\n  authDomain: \"your-project.firebaseapp.com\",\n  projectId: \"your-project\",\n  storageBucket: \"your-project.firebasestorage.app\",\n  messagingSenderId: \"123456789\",\n  appId: \"1:123456789:web:abcdef\"\n};\n```\n\nPaste that `firebaseConfig` block here and I'll plug it into [firebaseConfig.js](https://github.com/Brainus-tentacles/my-project-2/blob/main/src/dashboard/firebaseConfig.js) — your VAPID key is already saved and ready.",
+      "status": "completed",
+      "model": "gemini-helium-high",
+      "client_type": "gemini-bridge",
+      "parent_message_id": "203eefe4-1f65-4072-9bbd-772f9dba61c8",
+      "created_at": "2026-12-22T12:14:27.483Z",
+      "sender": "macOS",
+      "is_cancelled": false
     }
   ]
 }
