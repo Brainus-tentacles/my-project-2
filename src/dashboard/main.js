@@ -64,11 +64,70 @@ function renderSyncPill(status) {
 }
 
 const firebaseClient = createFirebaseClient();
+
+async function showAppNotification({ title = 'JSI FieldOps', body = '', kind = 'sync', channelId = '', projectId = '' } = {}) {
+  const summary = body ? `${title}: ${body}` : title;
+  if (typeof document !== 'undefined' && !document.hidden) {
+    toast(summary);
+    return;
+  }
+  if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+  const view = kind === 'message' || channelId ? 'messenger' : projectId ? 'projects' : 'overview';
+  const opts = {
+    body,
+    icon: './assets/jsi-logo.jpg',
+    badge: './assets/jsi-logo.jpg',
+    tag: `jsi-fieldops-${view}`,
+    data: { view, channelId, projectId }
+  };
+  try {
+    const reg = await navigator.serviceWorker?.getRegistration?.('./sw.js');
+    if (reg?.showNotification) {
+      await reg.showNotification(title, opts);
+      return;
+    }
+  } catch {
+    // Fallback to window Notification
+  }
+  try {
+    new Notification(title, opts);
+  } catch {
+    // Ignore browser notification errors
+  }
+}
+
 const autoSync = createAutoSyncController({
   store,
   firebaseClient,
-  onStatus: renderSyncPill
+  onStatus: renderSyncPill,
+  onNotification: (alert) => {
+    showAppNotification(alert);
+  }
 });
+
+firebaseClient.onForegroundMessage((payload) => {
+  const notif = payload?.notification || {};
+  const data = payload?.data || {};
+  const title = notif.title || data.title || 'JSI FieldOps';
+  const body = notif.body || data.body || 'New field notification';
+  toast(`${title}: ${body}`);
+});
+
+if (typeof navigator !== 'undefined' && navigator.serviceWorker?.addEventListener) {
+  navigator.serviceWorker.addEventListener('message', (event) => {
+    const msg = event?.data;
+    if (!msg || msg.type !== 'jsi:notification-click') return;
+    if (msg.channelId) {
+      store.setActiveChannel(msg.channelId);
+      navigate('messenger');
+    } else if (msg.projectId) {
+      store.setActiveProject(msg.projectId);
+      navigate('projects');
+    } else if (msg.view) {
+      navigate(msg.view);
+    }
+  });
+}
 let currentCleanup = null;
 let terminusController = null;
 

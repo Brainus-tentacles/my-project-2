@@ -57,6 +57,7 @@ export function createAutoSyncController({
   store,
   firebaseClient = null,
   onStatus = () => {},
+  onNotification = null,
   pushDebounceMs = DEFAULT_PUSH_DEBOUNCE_MS,
   tokenStorage = null,
   fetchImpl = globalThis.fetch ? globalThis.fetch.bind(globalThis) : null,
@@ -77,6 +78,7 @@ export function createAutoSyncController({
   let lastPushedVersions = new Map();
   let firebasePushedVersions = new Map();
   let firebasePushedMessageIds = new Set();
+  let firebaseInitialSnapshotDone = false;
   let firebaseStatusUnsub = null;
   let destroyed = false;
 
@@ -407,6 +409,7 @@ export function createAutoSyncController({
     firebaseClient.startRealtimeSync({
       onRemoteEnvelope: async (envelope) => {
         if (destroyed) return;
+        const knownMsgIds = new Set((store.getState().messages || []).map((m) => m.id));
         const res = await applyIncomingJson(envelope, { fromFirebase: true });
         const sig = computeStateSignature();
         lastSeenSignature = sig;
@@ -423,6 +426,52 @@ export function createAutoSyncController({
             applyingRemote = false;
           }
           emitStatus('synced', `Firebase live sync (↓${changes})`);
+
+          if (firebaseInitialSnapshotDone && typeof onNotification === 'function') {
+            const curCfg = store.getFirebaseConfig();
+            const myDeviceId = getDeviceInfoFn()?.deviceId || '';
+            if (res.addedMessages > 0 && curCfg.notifyMessages !== false) {
+              const newMsgs = (envelope.messages || []).filter(
+                (m) => m?.id && !knownMsgIds.has(m.id) && m.senderDeviceId !== myDeviceId
+              );
+              if (newMsgs.length > 0) {
+                const latest = newMsgs[newMsgs.length - 1];
+                const ch = (store.getState().channels || []).find((c) => c.id === latest.channelId);
+                try {
+                  onNotification({
+                    kind: 'message',
+                    title: ch ? `#${ch.name} — ${latest.sender || 'Crew'}` : latest.sender || 'New Message',
+                    body:
+                      newMsgs.length > 1
+                        ? `${newMsgs.length} new messages — ${String(latest.text || '').slice(0, 100)}`
+                        : String(latest.text || 'New field message'),
+                    channelId: latest.channelId || '',
+                    count: newMsgs.length
+                  });
+                } catch {
+                  // Ignore notification handler errors
+                }
+              }
+            } else if (res.projectsChanged > 0 && curCfg.notifySync !== false) {
+              const firstProj = (envelope.projects || []).find((p) => p?.id);
+              try {
+                onNotification({
+                  kind: 'sync',
+                  title: 'JSI FieldOps — Project Synced',
+                  body:
+                    res.projectsChanged > 1
+                      ? `${res.projectsChanged} projects updated via Cloud Sync.`
+                      : firstProj
+                        ? `Updated: ${firstProj.jobNumber ? `${firstProj.jobNumber} • ` : ''}${firstProj.name || 'Project'}`
+                        : 'Remote project update synced.',
+                  projectId: firstProj?.id || '',
+                  count: res.projectsChanged
+                });
+              } catch {
+                // Ignore notification handler errors
+              }
+            }
+          }
         }
       },
       onError: (err) => {
@@ -443,6 +492,7 @@ export function createAutoSyncController({
     const remote = await firebaseClient.pullWorkspaceEnvelope();
     const pullRes = await applyIncomingJson(remote, { fromFirebase: true });
     pulled += (pullRes.projectsChanged || 0) + (pullRes.addedMessages || 0);
+    firebaseInitialSnapshotDone = true;
 
     // 2. Push local changes to Firestore
     const envelope = store.exportSyncEnvelope(deviceInfo);
