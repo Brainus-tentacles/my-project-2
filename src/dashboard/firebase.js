@@ -1,5 +1,5 @@
 /**
- * Firebase integration for JSI FieldOps (Firestore + Auth + Storage).
+ * Firebase integration for JSI FieldOps (Firestore + Auth + Storage + FCM Web Push).
  *
  * Architecture:
  *  - Pure ESM, zero build-step required. Loads official Firebase v11 modular Web SDK
@@ -9,18 +9,27 @@
  *      workspaces/{workspaceId}                    -> crewMembers, learnedCodes, channels, devices
  *      workspaces/{workspaceId}/projects/{projId}  -> individual project document
  *      workspaces/{workspaceId}/messages/{msgId}   -> individual Messenger message document
+ *      workspaces/{workspaceId}/fcmTokens/{devId}  -> registered FCM Web Push device tokens
  *  - Real-time `onSnapshot` listeners push remote changes straight into the FieldOps store
  *    via the same conflict-safe `applySyncEnvelope` pipeline used by cross-platform fleet sync.
+ *  - Firebase Cloud Messaging (FCM) registers device push tokens using the Web Push VAPID
+ *    public key and routes background pushes through the app's Service Worker (`sw.js`).
  *  - Firebase Storage browser & deliverable uploader under `fieldops/{workspaceId}/...`.
  */
 
 import {
   DEFAULT_FIREBASE_CONFIG,
+  DEFAULT_FIREBASE_VAPID_KEY,
   DEFAULT_FIREBASE_WORKSPACE_ID,
   FIREBASE_SDK_VERSION
 } from './firebaseConfig.js';
 
-export { DEFAULT_FIREBASE_CONFIG, DEFAULT_FIREBASE_WORKSPACE_ID, FIREBASE_SDK_VERSION };
+export {
+  DEFAULT_FIREBASE_CONFIG,
+  DEFAULT_FIREBASE_VAPID_KEY,
+  DEFAULT_FIREBASE_WORKSPACE_ID,
+  FIREBASE_SDK_VERSION
+};
 
 const FIREBASE_CDN_BASE = `https://www.gstatic.com/firebasejs/${FIREBASE_SDK_VERSION}`;
 const CONFIG_KEYS = [
@@ -32,6 +41,7 @@ const CONFIG_KEYS = [
   'appId',
   'measurementId'
 ];
+const PARSE_KEYS = [...CONFIG_KEYS, 'vapidKey'];
 
 let cachedSdkPromise = null;
 
@@ -79,6 +89,10 @@ export function normalizeFirebaseConfig(raw = {}) {
   const messagingSenderId = String(src.messagingSenderId ?? defaults.messagingSenderId ?? '').trim();
   const appId = String(src.appId ?? defaults.appId ?? '').trim();
   const measurementId = String(src.measurementId ?? defaults.measurementId ?? '').trim();
+  const vapidKey =
+    src.vapidKey === undefined
+      ? String(DEFAULT_FIREBASE_VAPID_KEY || '').trim()
+      : String(src.vapidKey || '').trim();
 
   return {
     enabled: src.enabled !== false,
@@ -89,6 +103,11 @@ export function normalizeFirebaseConfig(raw = {}) {
     messagingSenderId,
     appId,
     measurementId,
+    vapidKey,
+    fcmEnabled: Boolean(src.fcmEnabled),
+    fcmToken: typeof src.fcmToken === 'string' ? src.fcmToken.trim() : '',
+    notifyMessages: src.notifyMessages !== false,
+    notifySync: src.notifySync !== false,
     workspaceId: normalizeWorkspaceId(src.workspaceId || DEFAULT_FIREBASE_WORKSPACE_ID),
     realtimeEnabled: src.realtimeEnabled !== false,
     requireAuth: Boolean(src.requireAuth),
@@ -102,6 +121,11 @@ export function normalizeFirebaseConfig(raw = {}) {
 export function isFirebaseConfigValid(cfg = {}) {
   const norm = normalizeFirebaseConfig(cfg);
   return Boolean(norm.apiKey && norm.projectId);
+}
+
+export function isFcmConfigReady(cfg = {}) {
+  const norm = normalizeFirebaseConfig(cfg);
+  return Boolean(norm.apiKey && norm.projectId && norm.messagingSenderId && norm.vapidKey);
 }
 
 /**
@@ -118,7 +142,7 @@ export function parseFirebaseConfigInput(rawText = '') {
     const parsed = JSON.parse(text);
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
       const picked = {};
-      for (const k of CONFIG_KEYS) {
+      for (const k of PARSE_KEYS) {
         if (typeof parsed[k] === 'string' && parsed[k].trim()) {
           picked[k] = parsed[k].trim();
         }
@@ -133,7 +157,7 @@ export function parseFirebaseConfigInput(rawText = '') {
 
   // Extract key/value pairs from Firebase Console JS snippet (supports unquoted keys & single/double quotes)
   const picked = {};
-  for (const key of CONFIG_KEYS) {
+  for (const key of PARSE_KEYS) {
     const rx = new RegExp(`(?:["']?${key}["']?)\\s*:\\s*["']([^"']+)["']`, 'i');
     const match = text.match(rx);
     if (match && match[1]) {
@@ -223,9 +247,16 @@ export async function loadFirebaseSdk() {
       import(`${FIREBASE_CDN_BASE}/firebase-app.js`),
       import(`${FIREBASE_CDN_BASE}/firebase-auth.js`),
       import(`${FIREBASE_CDN_BASE}/firebase-firestore.js`),
-      import(`${FIREBASE_CDN_BASE}/firebase-storage.js`)
+      import(`${FIREBASE_CDN_BASE}/firebase-storage.js`),
+      import(`${FIREBASE_CDN_BASE}/firebase-messaging.js`).catch(() => null)
     ])
-      .then(([app, auth, firestore, storage]) => ({ app, auth, firestore, storage }))
+      .then(([app, auth, firestore, storage, messaging]) => ({
+        app,
+        auth,
+        firestore,
+        storage,
+        messaging
+      }))
       .catch((err) => {
         cachedSdkPromise = null;
         throw new Error(`Could not load Firebase Web SDK: ${err?.message || 'network error'}`);
@@ -236,30 +267,51 @@ export async function loadFirebaseSdk() {
 
 /**
  * Create a managed Firebase client supporting Auth, Firestore Sync (manual + live onSnapshot),
- * and Firebase Storage file operations.
+ * Firebase Cloud Messaging (FCM Web Push), and Firebase Storage file operations.
  */
 export function createFirebaseClient({
   sdkLoader = loadFirebaseSdk,
-  fetchImpl = globalThis.fetch ? globalThis.fetch.bind(globalThis) : null
+  fetchImpl = globalThis.fetch ? globalThis.fetch.bind(globalThis) : null,
+  notificationApi = undefined,
+  serviceWorkerContainer = undefined
 } = {}) {
   let sdk = null;
   let app = null;
   let auth = null;
   let db = null;
   let storage = null;
+  let messaging = null;
   let activeConfig = null;
   let activeFingerprint = '';
   let currentUser = null;
   let authUnsub = null;
+  let messagingUnsub = null;
+  let fcmToken = '';
   let liveUnsubs = [];
   let liveActive = false;
   let lastError = '';
   let appCounter = 0;
 
   const statusListeners = new Set();
+  const foregroundMessageListeners = new Set();
+
+  const resolveNotificationApi = () =>
+    notificationApi !== undefined
+      ? notificationApi
+      : typeof globalThis.Notification !== 'undefined'
+        ? globalThis.Notification
+        : null;
+
+  const resolveServiceWorker = () =>
+    serviceWorkerContainer !== undefined
+      ? serviceWorkerContainer
+      : typeof globalThis.navigator !== 'undefined' && globalThis.navigator.serviceWorker
+        ? globalThis.navigator.serviceWorker
+        : null;
 
   function getStatus() {
     const configured = Boolean(activeConfig && isFirebaseConfigValid(activeConfig));
+    const vapidKey = activeConfig?.vapidKey || DEFAULT_FIREBASE_VAPID_KEY || '';
     return {
       configured,
       connected: Boolean(app && db),
@@ -267,6 +319,10 @@ export function createFirebaseClient({
       projectId: activeConfig?.projectId || '',
       workspaceId: activeConfig?.workspaceId || DEFAULT_FIREBASE_WORKSPACE_ID,
       storageReady: Boolean(storage && activeConfig?.storageBucket),
+      fcmSupported: Boolean(sdk?.messaging?.getMessaging),
+      fcmActive: Boolean(fcmToken),
+      fcmToken,
+      vapidConfigured: Boolean(vapidKey),
       user: currentUser ? { ...currentUser } : null,
       lastError
     };
@@ -306,6 +362,14 @@ export function createFirebaseClient({
 
   async function disconnect() {
     stopRealtimeSync();
+    if (messagingUnsub) {
+      try {
+        messagingUnsub();
+      } catch {
+        // Ignore
+      }
+      messagingUnsub = null;
+    }
     if (authUnsub) {
       try {
         authUnsub();
@@ -319,6 +383,8 @@ export function createFirebaseClient({
     auth = null;
     db = null;
     storage = null;
+    messaging = null;
+    fcmToken = '';
     currentUser = null;
     activeFingerprint = '';
     lastError = '';
@@ -356,6 +422,7 @@ export function createFirebaseClient({
     db = sdk.firestore.getFirestore(app);
     auth = sdk.auth?.getAuth ? sdk.auth.getAuth(app) : null;
     storage = norm.storageBucket && sdk.storage?.getStorage ? sdk.storage.getStorage(app) : null;
+    fcmToken = norm.fcmToken || '';
     lastError = '';
 
     if (auth && sdk.auth.onAuthStateChanged) {
@@ -809,6 +876,217 @@ export function createFirebaseClient({
     };
   }
 
+  // --- Firebase Cloud Messaging (FCM Web Push) ---
+  function onForegroundMessage(handler) {
+    if (typeof handler !== 'function') return () => {};
+    foregroundMessageListeners.add(handler);
+    return () => foregroundMessageListeners.delete(handler);
+  }
+
+  async function ensureMessagingInstance() {
+    ensureConnected();
+    if (messaging) return messaging;
+    const msgSdk = sdk.messaging;
+    if (!msgSdk || typeof msgSdk.getMessaging !== 'function') {
+      throw new Error('Firebase Messaging SDK is unavailable in this environment.');
+    }
+    if (typeof msgSdk.isSupported === 'function') {
+      const supported = await msgSdk.isSupported().catch(() => false);
+      if (!supported) {
+        throw new Error('Push notifications (FCM) are not supported on this browser or platform.');
+      }
+    }
+    messaging = msgSdk.getMessaging(app);
+    if (!messagingUnsub && typeof msgSdk.onMessage === 'function') {
+      messagingUnsub = msgSdk.onMessage(messaging, (payload) => {
+        for (const fn of foregroundMessageListeners) {
+          try {
+            fn(payload);
+          } catch {
+            // Ignore listener errors
+          }
+        }
+      });
+    }
+    return messaging;
+  }
+
+  async function registerFcmTokenDoc({
+    token,
+    deviceInfo = null,
+    userName = '',
+    notifyMessages = true,
+    notifySync = true
+  } = {}) {
+    ensureConnected();
+    const cleanToken = String(token || '').trim();
+    if (!cleanToken) throw new Error('FCM token is required.');
+    const wsId = normalizeWorkspaceId(activeConfig.workspaceId);
+    const deviceId = String(deviceInfo?.deviceId || 'web-device')
+      .trim()
+      .replace(/[^a-zA-Z0-9_-]+/g, '-');
+    const tokenRef = sdk.firestore.doc(db, 'workspaces', wsId, 'fcmTokens', deviceId);
+    const payload = sanitizeForFirestore({
+      deviceId,
+      deviceLabel: String(deviceInfo?.deviceLabel || 'JSI FieldOps Device'),
+      platform: String(deviceInfo?.platform || 'web'),
+      token: cleanToken,
+      enabled: true,
+      uid: currentUser?.uid || '',
+      userName: String(userName || currentUser?.displayName || currentUser?.email || ''),
+      notifyMessages: notifyMessages !== false,
+      notifySync: notifySync !== false,
+      updatedAt: Date.now()
+    });
+    await sdk.firestore.setDoc(tokenRef, payload, { merge: true });
+    return { deviceId, fullPath: `workspaces/${wsId}/fcmTokens/${deviceId}` };
+  }
+
+  async function enablePushNotifications({
+    vapidKey = '',
+    serviceWorkerRegistration = null,
+    deviceInfo = null,
+    userName = '',
+    notifyMessages = true,
+    notifySync = true
+  } = {}) {
+    ensureConnected();
+    const resolvedVapid = String(
+      vapidKey || activeConfig.vapidKey || DEFAULT_FIREBASE_VAPID_KEY || ''
+    ).trim();
+    if (!activeConfig.messagingSenderId) {
+      throw new Error('Messaging Sender ID is required in your Firebase config to enable FCM.');
+    }
+    if (!resolvedVapid) {
+      throw new Error('A Web Push VAPID public key is required to enable FCM.');
+    }
+
+    const Notif = resolveNotificationApi();
+    if (!Notif || typeof Notif.requestPermission !== 'function') {
+      throw new Error('This browser does not support Web Notifications.');
+    }
+    let permission = Notif.permission;
+    if (permission === 'default') {
+      permission = await Notif.requestPermission();
+    }
+    if (permission !== 'granted') {
+      throw new Error(
+        permission === 'denied'
+          ? 'Notifications are blocked in browser settings. Allow notifications for this site and try again.'
+          : 'Notification permission was dismissed.'
+      );
+    }
+
+    let swReg = serviceWorkerRegistration;
+    if (!swReg) {
+      const sw = resolveServiceWorker();
+      if (!sw) {
+        throw new Error('Service Worker support is required for background push notifications.');
+      }
+      swReg = (await sw.getRegistration?.('./sw.js')) || (await sw.register?.('./sw.js')) || (await sw.ready);
+    }
+
+    const msgInstance = await ensureMessagingInstance();
+    const token = await sdk.messaging.getToken(msgInstance, {
+      vapidKey: resolvedVapid,
+      serviceWorkerRegistration: swReg || undefined
+    });
+    if (!token) {
+      throw new Error('Firebase did not return a push registration token. Check your VAPID key and Sender ID.');
+    }
+
+    fcmToken = String(token);
+    activeConfig = {
+      ...activeConfig,
+      vapidKey: resolvedVapid,
+      fcmEnabled: true,
+      fcmToken,
+      notifyMessages: notifyMessages !== false,
+      notifySync: notifySync !== false
+    };
+
+    const docInfo = await registerFcmTokenDoc({
+      token: fcmToken,
+      deviceInfo,
+      userName,
+      notifyMessages,
+      notifySync
+    });
+
+    lastError = '';
+    emitStatus();
+    return {
+      token: fcmToken,
+      permission,
+      deviceId: docInfo.deviceId,
+      fullPath: docInfo.fullPath
+    };
+  }
+
+  async function disablePushNotifications({ deviceInfo = null } = {}) {
+    if (messagingUnsub) {
+      try {
+        messagingUnsub();
+      } catch {
+        // Ignore
+      }
+      messagingUnsub = null;
+    }
+
+    if (messaging && sdk?.messaging?.deleteToken) {
+      try {
+        await sdk.messaging.deleteToken(messaging);
+      } catch {
+        // Non-fatal teardown error
+      }
+    }
+
+    if (app && db && sdk?.firestore && activeConfig) {
+      const wsId = normalizeWorkspaceId(activeConfig.workspaceId);
+      const deviceId = String(deviceInfo?.deviceId || 'web-device')
+        .trim()
+        .replace(/[^a-zA-Z0-9_-]+/g, '-');
+      const tokenRef = sdk.firestore.doc(db, 'workspaces', wsId, 'fcmTokens', deviceId);
+      try {
+        if (typeof sdk.firestore.deleteDoc === 'function') {
+          await sdk.firestore.deleteDoc(tokenRef);
+        } else {
+          await sdk.firestore.setDoc(
+            tokenRef,
+            sanitizeForFirestore({ token: '', enabled: false, updatedAt: Date.now() }),
+            { merge: true }
+          );
+        }
+      } catch {
+        // Non-fatal Firestore cleanup error
+      }
+    }
+
+    fcmToken = '';
+    if (activeConfig) {
+      activeConfig = { ...activeConfig, fcmEnabled: false, fcmToken: '' };
+    }
+    emitStatus();
+    return { disabled: true };
+  }
+
+  async function listFcmTokens() {
+    ensureConnected();
+    const wsId = normalizeWorkspaceId(activeConfig.workspaceId);
+    const colRef = sdk.firestore.collection(db, 'workspaces', wsId, 'fcmTokens');
+    const snap = await sdk.firestore.getDocs(colRef);
+    const tokens = [];
+    if (snap && typeof snap.forEach === 'function') {
+      snap.forEach((docSnap) => {
+        const data = docSnap.data();
+        if (data && data.enabled !== false && data.token) {
+          tokens.push(data);
+        }
+      });
+    }
+    return tokens;
+  }
+
   async function deleteStorageFile(fullPath) {
     ensureStorage();
     if (!fullPath) throw new Error('File path is required.');
@@ -832,6 +1110,11 @@ export function createFirebaseClient({
     startRealtimeSync,
     stopRealtimeSync,
     testConnection,
+    enablePushNotifications,
+    disablePushNotifications,
+    registerFcmTokenDoc,
+    listFcmTokens,
+    onForegroundMessage,
     listStorageFiles,
     uploadStorageFile,
     downloadStorageFile,
