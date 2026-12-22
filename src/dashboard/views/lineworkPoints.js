@@ -5,16 +5,286 @@ import {
   formatNumber
 } from '../geo.js';
 import { POINT_LAYERS } from '../store.js';
+import {
+  CODE_GROUP_MODES,
+  LINEWORK_ORDER_MODES,
+  buildLineworkSpecsFromCodes,
+  extractPointCodeKey,
+  filterPointsByCodes,
+  groupPointsByCode,
+  serializePointsByCodeCsv
+} from '../codeLinework.js';
+
+function downloadTextFile(filename, content, mime = 'text/csv;charset=utf-8') {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function sanitizeFileSlug(str) {
+  return String(str || 'points')
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 40) || 'points';
+}
 
 export function renderLineworkPoints(container, { store, initialSubTab = 'points', openViewer, toast }) {
-  let subTab = initialSubTab === 'linework' ? 'linework' : 'points';
+  let subTab =
+    initialSubTab === 'linework'
+      ? 'linework'
+      : initialSubTab === 'by-code'
+        ? 'by-code'
+        : 'points';
+
+  // Points tab state
   let search = '';
+  let ptViewMode = 'by-code'; // 'by-code' | 'table'
+  let codeGroupMode = 'string'; // 'string' | 'base' | 'exact'
+  let isolatedCodes = new Set(); // empty = show all
+  let collapsedGroups = new Set();
   let ptFormOpen = false;
   let editingPtNum = null;
 
+  // Connect-by-Code builder state
+  let builderSelectedCodes = new Set();
+  let builderConnectMode = 'separate'; // 'separate' | 'combined'
+  let builderOrderMode = 'point-number'; // 'point-number' | 'point-number-desc' | 'nearest-neighbor' | 'manual'
+  let builderClosedAll = false;
+  let builderClosedByCode = {};
+  let builderNameByCode = {};
+  let builderLayerByCode = {};
+  let builderCombinedName = '';
+  let builderCombinedLayer = '';
+  let builderExcludedPts = new Set();
+  let builderManualSeqByCode = {}; // { [codeKey]: number[] }
+  let builderManualCombinedSeq = [];
+  let builderExpandedPts = new Set(); // codes whose individual point picker is expanded
+  let builderDimOthers = true;
+  let builderLastProjectId = null;
+
+  // Linework manual form state
   let lwFormOpen = false;
   let editingLwId = null;
   let lwDraftPoints = [];
+  let lwPickerCodeFilter = ''; // '' = all
+
+  function syncProjectState(project) {
+    if (!project) return;
+    if (builderLastProjectId !== project.id) {
+      builderLastProjectId = project.id;
+      isolatedCodes = new Set();
+      collapsedGroups = new Set();
+      builderSelectedCodes = new Set();
+      builderClosedByCode = {};
+      builderNameByCode = {};
+      builderLayerByCode = {};
+      builderCombinedName = '';
+      builderCombinedLayer = '';
+      builderExcludedPts = new Set();
+      builderManualSeqByCode = {};
+      builderManualCombinedSeq = [];
+      builderExpandedPts = new Set();
+      lwPickerCodeFilter = '';
+    }
+  }
+
+  function pruneStaleCodeSelections(groups) {
+    const validKeys = new Set(groups.map((g) => g.key));
+    for (const k of Array.from(isolatedCodes)) {
+      if (!validKeys.has(k)) isolatedCodes.delete(k);
+    }
+    for (const k of Array.from(builderSelectedCodes)) {
+      if (!validKeys.has(k)) builderSelectedCodes.delete(k);
+    }
+    if (lwPickerCodeFilter && !validKeys.has(lwPickerCodeFilter)) {
+      lwPickerCodeFilter = '';
+    }
+  }
+
+  function openConnectForCodes(codes) {
+    builderSelectedCodes = new Set(codes);
+    builderExcludedPts = new Set();
+    builderManualSeqByCode = {};
+    builderManualCombinedSeq = [];
+    if (codes.length === 1) {
+      builderExpandedPts = new Set(codes);
+    }
+    subTab = 'by-code';
+    draw();
+  }
+
+  function renderPreviewCanvas(canvas, project, groups, specs) {
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const width = Math.max(260, Math.round(rect.width || 380));
+    const height = Math.max(220, Math.round(rect.height || 260));
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.round(width * dpr);
+    canvas.height = Math.round(height * dpr);
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    ctx.fillStyle = '#FAF9FE';
+    ctx.fillRect(0, 0, width, height);
+
+    const allPts = project?.points || [];
+    const selectedGroups = groups.filter((g) => builderSelectedCodes.has(g.key));
+    const selectedPts = selectedGroups.flatMap((g) => g.points);
+    const boundsPts = selectedPts.length > 0 ? selectedPts : allPts;
+
+    if (boundsPts.length === 0) {
+      ctx.fillStyle = '#65607A';
+      ctx.font = '600 12px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('No survey points to preview', width / 2, height / 2);
+      canvas._hitPoints = [];
+      return;
+    }
+
+    let minE = Infinity;
+    let maxE = -Infinity;
+    let minN = Infinity;
+    let maxN = -Infinity;
+    for (const p of boundsPts) {
+      minE = Math.min(minE, Number(p.easting));
+      maxE = Math.max(maxE, Number(p.easting));
+      minN = Math.min(minN, Number(p.northing));
+      maxN = Math.max(maxN, Number(p.northing));
+    }
+
+    const spanE = Math.max(maxE - minE, 10);
+    const spanN = Math.max(maxN - minN, 10);
+    const pad = 34;
+    const scale = Math.min((width - pad * 2) / spanE, (height - pad * 2) / spanN);
+    const midE = (minE + maxE) / 2;
+    const midN = (minN + maxN) / 2;
+
+    const toScreen = (e, n) => ({
+      x: width / 2 + (Number(e) - midE) * scale,
+      y: height / 2 - (Number(n) - midN) * scale
+    });
+
+    // Subtle background grid
+    ctx.strokeStyle = '#ECE9F6';
+    ctx.lineWidth = 1;
+    const gridSteps = 5;
+    for (let i = 1; i < gridSteps; i++) {
+      const gx = (width / gridSteps) * i;
+      const gy = (height / gridSteps) * i;
+      ctx.beginPath();
+      ctx.moveTo(gx, 0);
+      ctx.lineTo(gx, height);
+      ctx.moveTo(0, gy);
+      ctx.lineTo(width, gy);
+      ctx.stroke();
+    }
+
+    // Dimmed non-selected points (optional context)
+    if (builderDimOthers && builderSelectedCodes.size > 0) {
+      for (const p of allPts) {
+        const key = extractPointCodeKey(p.code, codeGroupMode);
+        if (builderSelectedCodes.has(key)) continue;
+        const sp = toScreen(p.easting, p.northing);
+        if (sp.x < -10 || sp.x > width + 10 || sp.y < -10 || sp.y > height + 10) continue;
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, 3, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(130, 125, 155, 0.28)';
+        ctx.fill();
+      }
+    }
+
+    // Preview linework strings
+    for (const spec of specs) {
+      const pts = spec.points || [];
+      if (pts.length < 2) continue;
+      ctx.save();
+      ctx.beginPath();
+      pts.forEach((p, i) => {
+        const sp = toScreen(p.easting, p.northing);
+        if (i === 0) ctx.moveTo(sp.x, sp.y);
+        else ctx.lineTo(sp.x, sp.y);
+      });
+      if (spec.closed && pts.length >= 3) {
+        ctx.closePath();
+        ctx.fillStyle = `${spec.color}20`;
+        ctx.fill();
+      }
+      ctx.strokeStyle = spec.color || '#4E3BC9';
+      ctx.lineWidth = 2.6;
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      ctx.stroke();
+
+      // Direction arrows on midpoints of each segment
+      const segCount = spec.closed ? pts.length : pts.length - 1;
+      ctx.fillStyle = spec.color || '#4E3BC9';
+      for (let i = 0; i < segCount; i++) {
+        const a = toScreen(pts[i].easting, pts[i].northing);
+        const b = toScreen(pts[(i + 1) % pts.length].easting, pts[(i + 1) % pts.length].northing);
+        const segLen = Math.hypot(b.x - a.x, b.y - a.y);
+        if (segLen < 22) continue;
+        const mx = (a.x + b.x) / 2;
+        const my = (a.y + b.y) / 2;
+        const ang = Math.atan2(b.y - a.y, b.x - a.x);
+        ctx.beginPath();
+        ctx.moveTo(mx + Math.cos(ang) * 5, my + Math.sin(ang) * 5);
+        ctx.lineTo(mx + Math.cos(ang + 2.45) * 4.5, my + Math.sin(ang + 2.45) * 4.5);
+        ctx.lineTo(mx + Math.cos(ang - 2.45) * 4.5, my + Math.sin(ang - 2.45) * 4.5);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // Build sequence index lookup for connected points
+    const seqLookup = new Map();
+    for (const spec of specs) {
+      spec.pointNumbers.forEach((num, idx) => {
+        seqLookup.set(num, idx + 1);
+      });
+    }
+
+    // Draw selected/isolated points (or all points when nothing selected yet)
+    const activeDrawGroups = selectedGroups.length > 0 ? selectedGroups : groups;
+    const hitPoints = [];
+
+    for (const g of activeDrawGroups) {
+      for (const p of g.points) {
+        const sp = toScreen(p.easting, p.northing);
+        const ptNum = Number(p.number);
+        const isExcluded = builderExcludedPts.has(ptNum);
+        const seqIdx = seqLookup.get(ptNum);
+
+        hitPoints.push({ x: sp.x, y: sp.y, number: ptNum, codeKey: g.key });
+
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, isExcluded ? 3.5 : 5, 0, Math.PI * 2);
+        ctx.fillStyle = isExcluded ? '#FFFFFF' : g.color;
+        ctx.fill();
+        ctx.lineWidth = isExcluded ? 1.5 : 1.6;
+        ctx.strokeStyle = isExcluded ? '#94A3B8' : '#181615';
+        ctx.stroke();
+
+        // Point number label
+        ctx.font = '700 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = isExcluded ? '#94A3B8' : '#181615';
+        const badge = seqIdx ? ` (#${seqIdx})` : '';
+        ctx.fillText(`${ptNum}${badge}`, sp.x + 7, sp.y - 4);
+      }
+    }
+
+    canvas._hitPoints = hitPoints;
+  }
 
   function draw() {
     const project = store.getActiveProject();
@@ -23,12 +293,19 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
       return;
     }
 
+    syncProjectState(project);
+
     const pts = project.points || [];
     const lws = project.linework || [];
     const byNum = new Map(pts.map((p) => [Number(p.number), p]));
+    const codeGroups = groupPointsByCode(pts, codeGroupMode);
+    pruneStaleCodeSelections(codeGroups);
 
+    // Points tab filtering: search + isolated codes
     const q = search.trim().toLowerCase();
-    const filteredPts = pts.filter((p) => {
+    const isolatedList = Array.from(isolatedCodes);
+    const codeFilteredPts = filterPointsByCodes(pts, isolatedList, codeGroupMode);
+    const filteredPts = codeFilteredPts.filter((p) => {
       if (!q) return true;
       return (
         String(p.number).includes(q) ||
@@ -37,20 +314,72 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
       );
     });
 
+    const filteredGroups = codeGroups
+      .filter((g) => isolatedCodes.size === 0 || isolatedCodes.has(g.key))
+      .map((g) => {
+        if (!q) return g;
+        const matchingPts = g.points.filter(
+          (p) =>
+            String(p.number).includes(q) ||
+            (p.code || '').toLowerCase().includes(q) ||
+            (p.layer || '').toLowerCase().includes(q) ||
+            g.key.toLowerCase().includes(q)
+        );
+        return { ...g, points: matchingPts, count: matchingPts.length };
+      })
+      .filter((g) => g.points.length > 0);
+
+    // Builder specs calculation
+    const builderSelectedArray = Array.from(builderSelectedCodes);
+    const builderResult = buildLineworkSpecsFromCodes(pts, builderSelectedArray, {
+      mode: codeGroupMode,
+      connectMode: builderConnectMode,
+      orderMode: builderOrderMode,
+      closed: builderClosedAll,
+      closedByCode: builderClosedByCode,
+      nameByCode: builderNameByCode,
+      layerByCode: builderLayerByCode,
+      combinedName: builderCombinedName,
+      combinedLayer: builderCombinedLayer,
+      excludePointNumbers: builderExcludedPts,
+      customSequenceByCode: builderManualSeqByCode,
+      customCombinedSequence: builderManualCombinedSeq
+    });
+
     const editPt = editingPtNum !== null ? pts.find((p) => Number(p.number) === Number(editingPtNum)) : null;
     const editLw = editingLwId ? lws.find((lw) => lw.id === editingLwId) : null;
+
+    // Points visible in manual linework picker
+    const lwPickerPts = lwPickerCodeFilter
+      ? filterPointsByCodes(pts, [lwPickerCodeFilter], codeGroupMode)
+      : pts;
 
     container.innerHTML = `
       <div class="module-toolbar">
         <div class="subtab-bar" role="tablist">
           <button type="button" class="subtab-btn ${subTab === 'points' ? 'active' : ''}" data-subtab="points">Points (${pts.length})</button>
+          <button type="button" class="subtab-btn ${subTab === 'by-code' ? 'active' : ''}" data-subtab="by-code">Connect by Code (${codeGroups.length})</button>
           <button type="button" class="subtab-btn ${subTab === 'linework' ? 'active' : ''}" data-subtab="linework">Linework (${lws.length})</button>
         </div>
         <div class="toolbar-right">
           ${subTab === 'points' ? `
             <input class="input search-input" id="lp-search" type="search" placeholder="Filter Pt#, code, layer…" value="${escapeHtml(search)}" />
+            <div class="lp-segmented" role="group" aria-label="Points display mode">
+              <button type="button" class="lp-seg-btn ${ptViewMode === 'by-code' ? 'active' : ''}" data-pt-view="by-code">By Code</button>
+              <button type="button" class="lp-seg-btn ${ptViewMode === 'table' ? 'active' : ''}" data-pt-view="table">All Points</button>
+            </div>
             <button type="button" class="btn btn-primary" id="lp-add-pt-btn">${ptFormOpen && editingPtNum === null ? 'Close' : '+ Add Point'}</button>
+          ` : subTab === 'by-code' ? `
+            <label class="inline-field">
+              <span>Group by:</span>
+              <select class="input input-sm" id="lp-code-mode">
+                ${CODE_GROUP_MODES.map((m) => `<option value="${m.id}" ${codeGroupMode === m.id ? 'selected' : ''}>${escapeHtml(m.label)}</option>`).join('')}
+              </select>
+            </label>
+            <button type="button" class="btn btn-secondary btn-sm" id="cb-select-all">Select Connectable</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="cb-clear-all" ${builderSelectedCodes.size === 0 ? 'disabled' : ''}>Clear</button>
           ` : `
+            <button type="button" class="btn btn-secondary" id="lp-goto-by-code">🔗 Connect by Code</button>
             <button type="button" class="btn btn-primary" id="lp-add-lw-btn">${lwFormOpen && !editingLwId ? 'Close' : '+ New Linework'}</button>
           `}
         </div>
@@ -79,7 +408,7 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
               </label>
               <label class="field">
                 <span>Code / Description *</span>
-                <input class="input" name="code" required value="${escapeHtml(editPt?.code || '')}" placeholder="e.g. IPF 5/8 REBAR" />
+                <input class="input" name="code" required value="${escapeHtml(editPt?.code || '')}" placeholder="e.g. EOP1, FNC1, IPF 5/8 REBAR" />
               </label>
               <label class="field">
                 <span>Layer</span>
@@ -95,46 +424,401 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
           </form>
         ` : ''}
 
-        <div class="panel table-wrap">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>Pt#</th>
-                <th>Northing</th>
-                <th>Easting</th>
-                <th>Elev</th>
-                <th>Code</th>
-                <th>Layer</th>
-                <th>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${filteredPts.length === 0
-                ? `<tr><td colspan="7" class="table-empty">No matching points.</td></tr>`
-                : filteredPts
-                    .map(
-                      (p) => `
-                  <tr>
-                    <td><strong>${escapeHtml(p.number)}</strong></td>
-                    <td class="mono">${formatNumber(p.northing, 3)}</td>
-                    <td class="mono">${formatNumber(p.easting, 3)}</td>
-                    <td class="mono">${formatNumber(p.elevation || 0, 3)}</td>
-                    <td>${escapeHtml(p.code)}</td>
-                    <td><span class="chip">${escapeHtml(p.layer)}</span></td>
-                    <td>
-                      <div class="row-actions">
-                        <button type="button" class="btn btn-sm btn-secondary" data-view-pt="${escapeHtml(p.number)}">View</button>
-                        <button type="button" class="btn btn-sm btn-secondary" data-edit-pt="${escapeHtml(p.number)}">Edit</button>
-                        <button type="button" class="btn btn-sm btn-danger" data-del-pt="${escapeHtml(p.number)}">Delete</button>
+        ${pts.length > 0 ? `
+          <div class="panel code-filter-bar">
+            <div class="code-filter-head">
+              <div class="code-filter-title-row">
+                <span class="cad-bar-title">Separate & Isolate by Code (${codeGroups.length})</span>
+                <select class="input input-sm" id="lp-pt-code-mode" aria-label="Code grouping mode">
+                  ${CODE_GROUP_MODES.map((m) => `<option value="${m.id}" ${codeGroupMode === m.id ? 'selected' : ''}>${escapeHtml(m.label)}</option>`).join('')}
+                </select>
+              </div>
+              <div class="code-filter-actions">
+                ${isolatedCodes.size > 0 ? `
+                  <button type="button" class="btn btn-sm btn-primary" id="lp-connect-isolated">🔗 Connect Isolated (${isolatedCodes.size})</button>
+                  <button type="button" class="btn btn-sm btn-secondary" id="lp-view-isolated">📐 Isolate in CAD</button>
+                  <button type="button" class="btn btn-sm btn-secondary" id="lp-export-isolated">⬇ Export CSV</button>
+                  <button type="button" class="btn btn-sm btn-secondary" id="lp-clear-isolate">Show All</button>
+                ` : `
+                  <button type="button" class="btn btn-sm btn-secondary" id="lp-open-builder">🔗 Build Linework by Code</button>
+                `}
+              </div>
+            </div>
+            <div class="code-chip-strip">
+              <button type="button" class="code-chip ${isolatedCodes.size === 0 ? 'is-active' : ''}" data-iso-all="1">
+                <span>All Codes</span>
+                <span class="code-chip-count">${pts.length}</span>
+              </button>
+              ${codeGroups
+                .map((g) => {
+                  const isIso = isolatedCodes.has(g.key);
+                  return `
+                    <button type="button" class="code-chip ${isIso ? 'is-active' : ''}" data-iso-code="${escapeHtml(g.key)}" title="Click to isolate/toggle ${escapeHtml(g.key)} (${g.count} pts)">
+                      <i class="code-dot" style="background:${escapeHtml(g.color)}"></i>
+                      <span>${escapeHtml(g.key)}</span>
+                      <span class="code-chip-count">${g.count}</span>
+                    </button>
+                  `;
+                })
+                .join('')}
+            </div>
+            ${isolatedCodes.size > 0 ? `
+              <div class="code-iso-summary">
+                Showing <strong>${filteredPts.length}</strong> of ${pts.length} points in isolated code${isolatedCodes.size > 1 ? 's' : ''}:
+                <strong>${isolatedList.map((c) => escapeHtml(c)).join(', ')}</strong>
+              </div>
+            ` : ''}
+          </div>
+        ` : ''}
+
+        ${ptViewMode === 'by-code' ? `
+          ${filteredGroups.length === 0 ? `
+            <div class="empty-state">${pts.length === 0 ? 'No survey points yet. Click <strong>+ Add Point</strong> or import a file.' : 'No matching point codes.'}</div>
+          ` : `
+            <div class="code-groups-stack">
+              ${filteredGroups
+                .map((g) => {
+                  const isCollapsed = collapsedGroups.has(g.key);
+                  const isIsoOnly = isolatedCodes.size === 1 && isolatedCodes.has(g.key);
+                  return `
+                    <section class="panel code-group-card">
+                      <div class="code-group-head">
+                        <button type="button" class="code-group-toggle" data-toggle-group="${escapeHtml(g.key)}" aria-expanded="${!isCollapsed}">
+                          <span class="code-caret">${isCollapsed ? '▸' : '▾'}</span>
+                          <i class="code-dot code-dot-lg" style="background:${escapeHtml(g.color)}"></i>
+                          <strong class="code-group-name">${escapeHtml(g.key)}</strong>
+                          <span class="chip">${g.count} pt${g.count === 1 ? '' : 's'}</span>
+                          <span class="chip">${escapeHtml(g.layer)}</span>
+                          ${g.minPt !== null ? `<span class="muted-small mono">Pt ${g.minPt}${g.maxPt !== g.minPt ? `–${g.maxPt}` : ''}</span>` : ''}
+                        </button>
+                        <div class="code-group-actions">
+                          <button type="button" class="btn btn-sm ${isIsoOnly ? 'btn-primary' : 'btn-secondary'}" data-solo-code="${escapeHtml(g.key)}">${isIsoOnly ? 'Isolated ✓' : 'Isolate'}</button>
+                          <button type="button" class="btn btn-sm btn-secondary" data-connect-code="${escapeHtml(g.key)}" ${g.count < 2 ? 'title="Select with another code to connect"' : ''}>🔗 Connect</button>
+                          <button type="button" class="btn btn-sm btn-secondary" data-viewer-code="${escapeHtml(g.key)}">CAD</button>
+                          <button type="button" class="btn btn-sm btn-secondary" data-export-code="${escapeHtml(g.key)}">CSV</button>
+                        </div>
                       </div>
-                    </td>
-                  </tr>
-                `
-                    )
-                    .join('')}
-            </tbody>
-          </table>
-        </div>
+                      ${!isCollapsed ? `
+                        <div class="table-wrap code-group-table-wrap">
+                          <table class="data-table">
+                            <thead>
+                              <tr>
+                                <th>Pt#</th>
+                                <th>Northing</th>
+                                <th>Easting</th>
+                                <th>Elev</th>
+                                <th>Description</th>
+                                <th>Layer</th>
+                                <th>Actions</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              ${g.points
+                                .map(
+                                  (p) => `
+                                <tr>
+                                  <td><strong>${escapeHtml(p.number)}</strong></td>
+                                  <td class="mono">${formatNumber(p.northing, 3)}</td>
+                                  <td class="mono">${formatNumber(p.easting, 3)}</td>
+                                  <td class="mono">${formatNumber(p.elevation || 0, 3)}</td>
+                                  <td>${escapeHtml(p.code)}</td>
+                                  <td><span class="chip">${escapeHtml(p.layer)}</span></td>
+                                  <td>
+                                    <div class="row-actions">
+                                      <button type="button" class="btn btn-sm btn-secondary" data-view-pt="${escapeHtml(p.number)}">View</button>
+                                      <button type="button" class="btn btn-sm btn-secondary" data-edit-pt="${escapeHtml(p.number)}">Edit</button>
+                                      <button type="button" class="btn btn-sm btn-danger" data-del-pt="${escapeHtml(p.number)}">Delete</button>
+                                    </div>
+                                  </td>
+                                </tr>
+                              `
+                                )
+                                .join('')}
+                            </tbody>
+                          </table>
+                        </div>
+                      ` : ''}
+                    </section>
+                  `;
+                })
+                .join('')}
+            </div>
+          `}
+        ` : `
+          <div class="panel table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Pt#</th>
+                  <th>Northing</th>
+                  <th>Easting</th>
+                  <th>Elev</th>
+                  <th>Code</th>
+                  <th>Layer</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${filteredPts.length === 0
+                  ? `<tr><td colspan="7" class="table-empty">No matching points.</td></tr>`
+                  : filteredPts
+                      .map(
+                        (p) => `
+                    <tr>
+                      <td><strong>${escapeHtml(p.number)}</strong></td>
+                      <td class="mono">${formatNumber(p.northing, 3)}</td>
+                      <td class="mono">${formatNumber(p.easting, 3)}</td>
+                      <td class="mono">${formatNumber(p.elevation || 0, 3)}</td>
+                      <td>${escapeHtml(p.code)}</td>
+                      <td><span class="chip">${escapeHtml(p.layer)}</span></td>
+                      <td>
+                        <div class="row-actions">
+                          <button type="button" class="btn btn-sm btn-secondary" data-view-pt="${escapeHtml(p.number)}">View</button>
+                          <button type="button" class="btn btn-sm btn-secondary" data-edit-pt="${escapeHtml(p.number)}">Edit</button>
+                          <button type="button" class="btn btn-sm btn-danger" data-del-pt="${escapeHtml(p.number)}">Delete</button>
+                        </div>
+                      </td>
+                    </tr>
+                  `
+                      )
+                      .join('')}
+              </tbody>
+            </table>
+          </div>
+        `}
+      ` : subTab === 'by-code' ? `
+        ${pts.length === 0 ? `
+          <div class="empty-state">Add or import survey points first to separate codes and build linework.</div>
+        ` : `
+          <div class="panel cb-controls-bar">
+            <label class="field">
+              <span>Connection Mode</span>
+              <select class="input input-sm" id="cb-connect-mode">
+                <option value="separate" ${builderConnectMode === 'separate' ? 'selected' : ''}>Separate linework per code</option>
+                <option value="combined" ${builderConnectMode === 'combined' ? 'selected' : ''}>Combine selected codes into 1 string</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Point Connection Order</span>
+              <select class="input input-sm" id="cb-order-mode">
+                ${LINEWORK_ORDER_MODES.map((m) => `<option value="${m.id}" ${builderOrderMode === m.id ? 'selected' : ''}>${escapeHtml(m.label)}</option>`).join('')}
+              </select>
+            </label>
+            <label class="toggle-chip cb-check-chip">
+              <input type="checkbox" id="cb-closed-all" ${builderClosedAll ? 'checked' : ''} />
+              <span>Close polygon${builderConnectMode === 'separate' ? 's' : ''}</span>
+            </label>
+            <label class="toggle-chip cb-check-chip">
+              <input type="checkbox" id="cb-dim-others" ${builderDimOthers ? 'checked' : ''} />
+              <span>Show other codes dimmed</span>
+            </label>
+          </div>
+
+          <div class="cb-workspace">
+            <div class="panel cb-code-list">
+              <div class="panel-header">
+                <div>
+                  <h3>1. Isolate & Choose Codes to Connect</h3>
+                  <p class="panel-sub">Check the codes you want to isolate and turn into linework.</p>
+                </div>
+                <span class="chip">${builderSelectedCodes.size} / ${codeGroups.length} selected</span>
+              </div>
+
+              <div class="cb-checklist">
+                ${codeGroups
+                  .map((g) => {
+                    const isChecked = builderSelectedCodes.has(g.key);
+                    const isExpanded = builderExpandedPts.has(g.key);
+                    const activeCount = g.points.filter((p) => !builderExcludedPts.has(Number(p.number))).length;
+                    const wantClosed = builderClosedByCode[g.key] !== undefined ? builderClosedByCode[g.key] : builderClosedAll;
+                    const lwName = builderNameByCode[g.key] !== undefined ? builderNameByCode[g.key] : `${g.key} Linework`;
+                    const lwLayer = builderLayerByCode[g.key] || g.layer;
+                    const manualSeq = builderManualSeqByCode[g.key] || [];
+
+                    return `
+                      <div class="cb-code-item ${isChecked ? 'is-selected' : ''}">
+                        <div class="cb-code-row">
+                          <label class="cb-code-check">
+                            <input type="checkbox" data-cb-toggle="${escapeHtml(g.key)}" ${isChecked ? 'checked' : ''} />
+                            <i class="code-dot code-dot-lg" style="background:${escapeHtml(g.color)}"></i>
+                            <div class="cb-code-meta">
+                              <strong>${escapeHtml(g.key)}</strong>
+                              <span class="muted-small">${g.count} pt${g.count === 1 ? '' : 's'} • Pt ${g.minPt}${g.maxPt !== g.minPt ? `–${g.maxPt}` : ''} • ${escapeHtml(g.layer)}</span>
+                            </div>
+                          </label>
+                          <div class="cb-code-row-right">
+                            ${!g.canConnect && builderConnectMode === 'separate'
+                              ? `<span class="chip chip-warn">1 pt</span>`
+                              : `<span class="chip">${activeCount}/${g.count}</span>`}
+                            ${isChecked ? `
+                              <button type="button" class="btn btn-sm btn-secondary" data-cb-expand="${escapeHtml(g.key)}">${isExpanded ? 'Hide pts' : 'Points'}</button>
+                            ` : ''}
+                          </div>
+                        </div>
+
+                        ${isChecked && builderConnectMode === 'separate' ? `
+                          <div class="cb-code-settings">
+                            <input class="input input-sm" type="text" data-cb-name="${escapeHtml(g.key)}" value="${escapeHtml(lwName)}" placeholder="Linework name" aria-label="Linework name for ${escapeHtml(g.key)}" />
+                            <select class="input input-sm" data-cb-layer="${escapeHtml(g.key)}" aria-label="Layer for ${escapeHtml(g.key)}">
+                              ${POINT_LAYERS.map((l) => `<option value="${escapeHtml(l)}" ${lwLayer === l ? 'selected' : ''}>${escapeHtml(l)}</option>`).join('')}
+                            </select>
+                            <label class="toggle-chip">
+                              <input type="checkbox" data-cb-closed="${escapeHtml(g.key)}" ${wantClosed ? 'checked' : ''} ${activeCount < 3 ? 'disabled' : ''} />
+                              <span>Closed</span>
+                            </label>
+                          </div>
+                        ` : ''}
+
+                        ${isChecked && isExpanded ? `
+                          <div class="cb-pt-drawer">
+                            <div class="cb-pt-drawer-head">
+                              <span class="muted-small">
+                                ${builderOrderMode === 'manual'
+                                  ? 'Click points in the exact order to connect:'
+                                  : 'Click points to include or exclude from connection:'}
+                              </span>
+                              ${builderOrderMode === 'manual'
+                                ? `<button type="button" class="btn-link" data-cb-clear-manual="${escapeHtml(g.key)}">Reset order</button>`
+                                : `<button type="button" class="btn-link" data-cb-include-all="${escapeHtml(g.key)}">Include all</button>`}
+                            </div>
+                            <div class="pt-chips">
+                              ${g.points
+                                .map((p) => {
+                                  const num = Number(p.number);
+                                  if (builderOrderMode === 'manual') {
+                                    const seq = builderConnectMode === 'combined' ? builderManualCombinedSeq : manualSeq;
+                                    const idx = seq.indexOf(num);
+                                    return `
+                                      <button type="button" class="pt-chip ${idx >= 0 ? 'selected' : ''}" data-cb-manual-pt="${num}" data-cb-code="${escapeHtml(g.key)}">
+                                        ${idx >= 0 ? `<span class="seq-num">${idx + 1}</span>` : ''}Pt ${num}
+                                      </button>
+                                    `;
+                                  }
+                                  const included = !builderExcludedPts.has(num);
+                                  return `
+                                    <button type="button" class="pt-chip ${included ? 'selected' : ''}" data-cb-pt="${num}">
+                                      Pt ${num} <small>${included ? '✓' : 'off'}</small>
+                                    </button>
+                                  `;
+                                })
+                                .join('')}
+                            </div>
+                          </div>
+                        ` : ''}
+                      </div>
+                    `;
+                  })
+                  .join('')}
+              </div>
+
+              ${builderConnectMode === 'combined' && builderSelectedCodes.size > 0 ? `
+                <div class="cb-combined-box">
+                  <h4>Combined Linework Settings</h4>
+                  <div class="form-grid">
+                    <label class="field">
+                      <span>Linework Name</span>
+                      <input class="input input-sm" id="cb-combined-name" value="${escapeHtml(builderCombinedName)}" placeholder="${escapeHtml(`${builderSelectedArray.slice(0, 3).join(' + ')} Combined`)}" />
+                    </label>
+                    <label class="field">
+                      <span>Layer</span>
+                      <select class="input input-sm" id="cb-combined-layer">
+                        ${POINT_LAYERS.map((l) => `<option value="${escapeHtml(l)}" ${(builderCombinedLayer || codeGroups.find((g) => g.key === builderSelectedArray[0])?.layer || 'Boundary') === l ? 'selected' : ''}>${escapeHtml(l)}</option>`).join('')}
+                      </select>
+                    </label>
+                  </div>
+                  ${builderOrderMode === 'manual' ? `
+                    <div class="cb-pt-drawer">
+                      <div class="cb-pt-drawer-head">
+                        <span class="muted-small">Click isolated points in connection order (or tap them on the preview plot):</span>
+                        <button type="button" class="btn-link" id="cb-clear-combined-manual">Clear order</button>
+                      </div>
+                      <div class="pt-chips">
+                        ${filterPointsByCodes(pts, builderSelectedArray, codeGroupMode)
+                          .map((p) => {
+                            const num = Number(p.number);
+                            const idx = builderManualCombinedSeq.indexOf(num);
+                            return `
+                              <button type="button" class="pt-chip ${idx >= 0 ? 'selected' : ''}" data-cb-manual-pt="${num}" data-cb-code="${escapeHtml(extractPointCodeKey(p.code, codeGroupMode))}">
+                                ${idx >= 0 ? `<span class="seq-num">${idx + 1}</span>` : ''}Pt ${num} <small>${escapeHtml(extractPointCodeKey(p.code, codeGroupMode))}</small>
+                              </button>
+                            `;
+                          })
+                          .join('')}
+                      </div>
+                    </div>
+                  ` : ''}
+                </div>
+              ` : ''}
+            </div>
+
+            <div class="cb-preview-col">
+              <div class="panel cb-preview-panel">
+                <div class="panel-header">
+                  <div>
+                    <h3>2. Live Isolation & Linework Preview</h3>
+                    <p class="panel-sub">
+                      ${builderOrderMode === 'manual'
+                        ? 'Tip: Click points directly on the plot to set your exact connection sequence.'
+                        : 'Preview updates live as you isolate codes, exclude points, or switch order.'}
+                    </p>
+                  </div>
+                  ${builderSelectedCodes.size > 0 ? `
+                    <button type="button" class="btn btn-sm btn-secondary" id="cb-open-cad">📐 Draw in CAD Viewer</button>
+                  ` : ''}
+                </div>
+
+                <div class="cb-canvas-wrap">
+                  <canvas id="cb-preview-canvas" class="cb-preview-canvas"></canvas>
+                </div>
+
+                <div class="cb-specs-summary">
+                  ${builderResult.specs.length === 0 ? `
+                    <div class="muted-text cb-empty-hint">
+                      ${builderSelectedCodes.size === 0
+                        ? 'Select one or more point codes on the left to isolate them and preview linework.'
+                        : builderOrderMode === 'manual'
+                          ? 'Click at least 2 isolated points on the plot or in the point drawer to connect them.'
+                          : 'Selected code(s) need at least 2 included points to create linework.'}
+                    </div>
+                  ` : `
+                    <div class="cb-spec-list">
+                      ${builderResult.specs
+                        .map(
+                          (s) => `
+                        <div class="cb-spec-row">
+                          <div class="cb-spec-top">
+                            <span class="cb-spec-title">
+                              <i class="code-dot" style="background:${escapeHtml(s.color)}"></i>
+                              <strong>${escapeHtml(s.name)}</strong>
+                            </span>
+                            <span class="chip">${escapeHtml(s.layer)}</span>
+                            <span class="chip">${s.closed ? 'Closed' : 'Open'}</span>
+                            <span class="mono muted-small">${formatNumber(s.length, 2)} ft${s.area ? ` • ${formatNumber(s.area.sqFt, 1)} sf` : ''}</span>
+                          </div>
+                          <div class="cb-spec-chain mono">${s.pointNumbers.map((n) => `Pt ${n}`).join(' → ')}${s.closed ? ` → Pt ${s.pointNumbers[0]}` : ''}</div>
+                        </div>
+                      `
+                        )
+                        .join('')}
+                    </div>
+                  `}
+
+                  ${builderResult.skipped.length > 0 ? `
+                    <div class="cb-skipped-note">
+                      Skipped (${builderResult.skipped.length}): ${builderResult.skipped.map((sk) => `${escapeHtml(sk.code)} (${escapeHtml(sk.reason)})`).join(', ')}
+                    </div>
+                  ` : ''}
+                </div>
+
+                <div class="form-actions">
+                  <button type="button" class="btn btn-primary" id="cb-create-btn" ${builderResult.specs.length === 0 ? 'disabled' : ''}>
+                    + Create Linework (${builderResult.specs.length} ${builderResult.specs.length === 1 ? 'string' : 'strings'})
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        `}
       ` : `
         ${lwFormOpen ? `
           <form class="panel form-card" id="lp-lw-form">
@@ -157,11 +841,33 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
             </div>
             <div class="pt-picker">
               <div class="pt-picker-head">
-                <span class="field-label">Click points in order to build sequence:</span>
-                <button type="button" class="btn btn-sm btn-secondary" id="lw-clear-seq">Clear sequence</button>
+                <span class="field-label">Isolate by code & click points in order:</span>
+                <div class="pt-picker-actions">
+                  ${lwPickerPts.length >= 2 ? `<button type="button" class="btn btn-sm btn-secondary" id="lw-add-shown">Add shown (${lwPickerPts.length})</button>` : ''}
+                  <button type="button" class="btn btn-sm btn-secondary" id="lw-clear-seq">Clear sequence</button>
+                </div>
               </div>
+              ${codeGroups.length > 0 ? `
+                <div class="code-chip-strip lw-picker-codes">
+                  <button type="button" class="code-chip ${lwPickerCodeFilter === '' ? 'is-active' : ''}" data-lw-code-filter="">
+                    <span>All</span>
+                    <span class="code-chip-count">${pts.length}</span>
+                  </button>
+                  ${codeGroups
+                    .map(
+                      (g) => `
+                    <button type="button" class="code-chip ${lwPickerCodeFilter === g.key ? 'is-active' : ''}" data-lw-code-filter="${escapeHtml(g.key)}">
+                      <i class="code-dot" style="background:${escapeHtml(g.color)}"></i>
+                      <span>${escapeHtml(g.key)}</span>
+                      <span class="code-chip-count">${g.count}</span>
+                    </button>
+                  `
+                    )
+                    .join('')}
+                </div>
+              ` : ''}
               <div class="pt-chips">
-                ${pts
+                ${lwPickerPts
                   .map((p) => {
                     const idx = lwDraftPoints.indexOf(Number(p.number));
                     return `<button type="button" class="pt-chip ${idx >= 0 ? 'selected' : ''}" data-pick-pt="${escapeHtml(p.number)}">
@@ -183,7 +889,7 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
 
         <div class="lw-grid">
           ${lws.length === 0
-            ? `<div class="empty-state">No linework strings yet. Click <strong>+ New Linework</strong> to connect survey points.</div>`
+            ? `<div class="empty-state">No linework strings yet. Click <strong>🔗 Connect by Code</strong> or <strong>+ New Linework</strong> to connect survey points.</div>`
             : lws
                 .map((lw) => {
                   const resolved = (lw.pointNumbers || []).map((n) => byNum.get(Number(n))).filter(Boolean);
@@ -221,6 +927,8 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
       `}
     `;
 
+    // --- Event bindings ---
+
     // Sub-tab switch
     container.querySelectorAll('[data-subtab]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -229,7 +937,7 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
       });
     });
 
-    // Search
+    // Points tab controls
     const searchInput = container.querySelector('#lp-search');
     searchInput?.addEventListener('input', (e) => {
       search = e.target.value;
@@ -242,7 +950,106 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
       }
     });
 
-    // Point actions
+    container.querySelectorAll('[data-pt-view]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        ptViewMode = btn.getAttribute('data-pt-view');
+        draw();
+      });
+    });
+
+    container.querySelector('#lp-pt-code-mode')?.addEventListener('change', (e) => {
+      codeGroupMode = e.target.value;
+      isolatedCodes = new Set();
+      builderSelectedCodes = new Set();
+      draw();
+    });
+
+    container.querySelector('[data-iso-all]')?.addEventListener('click', () => {
+      isolatedCodes = new Set();
+      draw();
+    });
+
+    container.querySelectorAll('[data-iso-code]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const key = btn.getAttribute('data-iso-code');
+        if (isolatedCodes.has(key)) isolatedCodes.delete(key);
+        else isolatedCodes.add(key);
+        draw();
+      });
+    });
+
+    container.querySelector('#lp-clear-isolate')?.addEventListener('click', () => {
+      isolatedCodes = new Set();
+      draw();
+    });
+
+    container.querySelector('#lp-connect-isolated')?.addEventListener('click', () => {
+      openConnectForCodes(Array.from(isolatedCodes));
+    });
+
+    container.querySelector('#lp-open-builder')?.addEventListener('click', () => {
+      subTab = 'by-code';
+      draw();
+    });
+
+    container.querySelector('#lp-view-isolated')?.addEventListener('click', () => {
+      openViewer(null, { isolateCodes: Array.from(isolatedCodes), codeMode: codeGroupMode });
+    });
+
+    container.querySelector('#lp-export-isolated')?.addEventListener('click', () => {
+      const codes = Array.from(isolatedCodes);
+      const csv = serializePointsByCodeCsv(pts, codes, codeGroupMode);
+      const slug = sanitizeFileSlug(codes.join('_') || 'points');
+      downloadTextFile(`${slug}_points.csv`, csv);
+      toast(`Exported ${filteredPts.length} points for ${codes.join(', ')}`);
+    });
+
+    container.querySelectorAll('[data-toggle-group]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const key = btn.getAttribute('data-toggle-group');
+        if (collapsedGroups.has(key)) collapsedGroups.delete(key);
+        else collapsedGroups.add(key);
+        draw();
+      });
+    });
+
+    container.querySelectorAll('[data-solo-code]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const key = btn.getAttribute('data-solo-code');
+        if (isolatedCodes.size === 1 && isolatedCodes.has(key)) {
+          isolatedCodes = new Set();
+        } else {
+          isolatedCodes = new Set([key]);
+        }
+        draw();
+      });
+    });
+
+    container.querySelectorAll('[data-connect-code]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const key = btn.getAttribute('data-connect-code');
+        openConnectForCodes([key]);
+      });
+    });
+
+    container.querySelectorAll('[data-viewer-code]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const key = btn.getAttribute('data-viewer-code');
+        openViewer(null, { isolateCodes: [key], codeMode: codeGroupMode });
+      });
+    });
+
+    container.querySelectorAll('[data-export-code]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const key = btn.getAttribute('data-export-code');
+        const csv = serializePointsByCodeCsv(pts, [key], codeGroupMode);
+        const count = filterPointsByCodes(pts, [key], codeGroupMode).length;
+        downloadTextFile(`${sanitizeFileSlug(key)}_points.csv`, csv);
+        toast(`Exported ${count} ${key} points`);
+      });
+    });
+
+    // Point CRUD actions
     container.querySelector('#lp-add-pt-btn')?.addEventListener('click', () => {
       if (ptFormOpen && editingPtNum === null) ptFormOpen = false;
       else {
@@ -298,12 +1105,266 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
       });
     });
 
-    // Linework actions
+    // --- Connect by Code builder bindings ---
+    container.querySelector('#lp-code-mode')?.addEventListener('change', (e) => {
+      codeGroupMode = e.target.value;
+      builderSelectedCodes = new Set();
+      builderManualSeqByCode = {};
+      builderManualCombinedSeq = [];
+      draw();
+    });
+
+    container.querySelector('#cb-select-all')?.addEventListener('click', () => {
+      const connectable = codeGroups.filter((g) => builderConnectMode === 'combined' || g.canConnect);
+      builderSelectedCodes = new Set(connectable.map((g) => g.key));
+      draw();
+    });
+
+    container.querySelector('#cb-clear-all')?.addEventListener('click', () => {
+      builderSelectedCodes = new Set();
+      builderManualSeqByCode = {};
+      builderManualCombinedSeq = [];
+      draw();
+    });
+
+    container.querySelector('#cb-connect-mode')?.addEventListener('change', (e) => {
+      builderConnectMode = e.target.value;
+      draw();
+    });
+
+    container.querySelector('#cb-order-mode')?.addEventListener('change', (e) => {
+      builderOrderMode = e.target.value;
+      if (builderOrderMode === 'manual') {
+        // Expand selected code point drawers so manual picking is immediately accessible
+        for (const k of builderSelectedCodes) builderExpandedPts.add(k);
+      }
+      draw();
+    });
+
+    container.querySelector('#cb-closed-all')?.addEventListener('change', (e) => {
+      builderClosedAll = e.target.checked;
+      builderClosedByCode = {};
+      draw();
+    });
+
+    container.querySelector('#cb-dim-others')?.addEventListener('change', (e) => {
+      builderDimOthers = e.target.checked;
+      draw();
+    });
+
+    container.querySelectorAll('[data-cb-toggle]').forEach((cb) => {
+      cb.addEventListener('change', (e) => {
+        const key = cb.getAttribute('data-cb-toggle');
+        if (e.target.checked) builderSelectedCodes.add(key);
+        else builderSelectedCodes.delete(key);
+        draw();
+      });
+    });
+
+    container.querySelectorAll('[data-cb-expand]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const key = btn.getAttribute('data-cb-expand');
+        if (builderExpandedPts.has(key)) builderExpandedPts.delete(key);
+        else builderExpandedPts.add(key);
+        draw();
+      });
+    });
+
+    container.querySelectorAll('[data-cb-name]').forEach((inp) => {
+      inp.addEventListener('input', (e) => {
+        const key = inp.getAttribute('data-cb-name');
+        builderNameByCode[key] = e.target.value;
+        // Update summary/button without stealing focus
+        const nextRes = buildLineworkSpecsFromCodes(pts, Array.from(builderSelectedCodes), {
+          mode: codeGroupMode,
+          connectMode: builderConnectMode,
+          orderMode: builderOrderMode,
+          closed: builderClosedAll,
+          closedByCode: builderClosedByCode,
+          nameByCode: builderNameByCode,
+          layerByCode: builderLayerByCode,
+          combinedName: builderCombinedName,
+          combinedLayer: builderCombinedLayer,
+          excludePointNumbers: builderExcludedPts,
+          customSequenceByCode: builderManualSeqByCode,
+          customCombinedSequence: builderManualCombinedSeq
+        });
+        const specIdx = nextRes.specs.findIndex((s) => s.code === key);
+        if (specIdx >= 0) {
+          const titleEl = container.querySelectorAll('.cb-spec-title strong')[specIdx];
+          if (titleEl) titleEl.textContent = nextRes.specs[specIdx].name;
+        }
+      });
+    });
+
+    container.querySelectorAll('[data-cb-layer]').forEach((sel) => {
+      sel.addEventListener('change', (e) => {
+        builderLayerByCode[sel.getAttribute('data-cb-layer')] = e.target.value;
+        draw();
+      });
+    });
+
+    container.querySelectorAll('[data-cb-closed]').forEach((cb) => {
+      cb.addEventListener('change', (e) => {
+        builderClosedByCode[cb.getAttribute('data-cb-closed')] = e.target.checked;
+        draw();
+      });
+    });
+
+    container.querySelectorAll('[data-cb-pt]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const num = Number(btn.getAttribute('data-cb-pt'));
+        if (builderExcludedPts.has(num)) builderExcludedPts.delete(num);
+        else builderExcludedPts.add(num);
+        draw();
+      });
+    });
+
+    container.querySelectorAll('[data-cb-include-all]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const key = btn.getAttribute('data-cb-include-all');
+        const g = codeGroups.find((x) => x.key === key);
+        if (g) {
+          for (const n of g.pointNumbers) builderExcludedPts.delete(n);
+        }
+        draw();
+      });
+    });
+
+    const toggleManualPoint = (num, codeKey) => {
+      if (builderConnectMode === 'combined') {
+        const idx = builderManualCombinedSeq.indexOf(num);
+        if (idx >= 0) builderManualCombinedSeq.splice(idx, 1);
+        else builderManualCombinedSeq.push(num);
+      } else {
+        const seq = Array.isArray(builderManualSeqByCode[codeKey])
+          ? [...builderManualSeqByCode[codeKey]]
+          : [];
+        const idx = seq.indexOf(num);
+        if (idx >= 0) seq.splice(idx, 1);
+        else seq.push(num);
+        builderManualSeqByCode[codeKey] = seq;
+      }
+      draw();
+    };
+
+    container.querySelectorAll('[data-cb-manual-pt]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const num = Number(btn.getAttribute('data-cb-manual-pt'));
+        const codeKey = btn.getAttribute('data-cb-code');
+        toggleManualPoint(num, codeKey);
+      });
+    });
+
+    container.querySelectorAll('[data-cb-clear-manual]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const key = btn.getAttribute('data-cb-clear-manual');
+        builderManualSeqByCode[key] = [];
+        draw();
+      });
+    });
+
+    container.querySelector('#cb-clear-combined-manual')?.addEventListener('click', () => {
+      builderManualCombinedSeq = [];
+      draw();
+    });
+
+    container.querySelector('#cb-combined-name')?.addEventListener('input', (e) => {
+      builderCombinedName = e.target.value;
+    });
+
+    container.querySelector('#cb-combined-layer')?.addEventListener('change', (e) => {
+      builderCombinedLayer = e.target.value;
+      draw();
+    });
+
+    container.querySelector('#cb-open-cad')?.addEventListener('click', () => {
+      openViewer(null, {
+        isolateCodes: Array.from(builderSelectedCodes),
+        codeMode: codeGroupMode,
+        connectMode: true
+      });
+    });
+
+    container.querySelector('#cb-create-btn')?.addEventListener('click', () => {
+      const finalRes = buildLineworkSpecsFromCodes(pts, Array.from(builderSelectedCodes), {
+        mode: codeGroupMode,
+        connectMode: builderConnectMode,
+        orderMode: builderOrderMode,
+        closed: builderClosedAll,
+        closedByCode: builderClosedByCode,
+        nameByCode: builderNameByCode,
+        layerByCode: builderLayerByCode,
+        combinedName: builderCombinedName,
+        combinedLayer: builderCombinedLayer,
+        excludePointNumbers: builderExcludedPts,
+        customSequenceByCode: builderManualSeqByCode,
+        customCombinedSequence: builderManualCombinedSeq
+      });
+      if (finalRes.specs.length === 0) return;
+
+      const created = store.addLineworkBatch(
+        finalRes.specs.map((s) => ({
+          name: s.name,
+          layer: s.layer,
+          closed: s.closed,
+          pointNumbers: s.pointNumbers
+        }))
+      );
+      toast(`Created ${created.length} linework string${created.length === 1 ? '' : 's'}`);
+      builderManualSeqByCode = {};
+      builderManualCombinedSeq = [];
+      subTab = 'linework';
+      draw();
+    });
+
+    // Draw preview canvas & support clicking points on preview canvas
+    const previewCanvas = container.querySelector('#cb-preview-canvas');
+    if (previewCanvas) {
+      requestAnimationFrame(() => renderPreviewCanvas(previewCanvas, project, codeGroups, builderResult.specs));
+      previewCanvas.addEventListener('click', (e) => {
+        const hitPoints = previewCanvas._hitPoints || [];
+        if (hitPoints.length === 0) return;
+        const rect = previewCanvas.getBoundingClientRect();
+        const x = e.clientX - rect.left;
+        const y = e.clientY - rect.top;
+        let best = null;
+        let bestDist = 16;
+        for (const hp of hitPoints) {
+          const d = Math.hypot(hp.x - x, hp.y - y);
+          if (d <= bestDist) {
+            bestDist = d;
+            best = hp;
+          }
+        }
+        if (!best) return;
+        if (!builderSelectedCodes.has(best.codeKey)) {
+          builderSelectedCodes.add(best.codeKey);
+          draw();
+          return;
+        }
+        if (builderOrderMode === 'manual') {
+          toggleManualPoint(best.number, best.codeKey);
+        } else {
+          if (builderExcludedPts.has(best.number)) builderExcludedPts.delete(best.number);
+          else builderExcludedPts.add(best.number);
+          draw();
+        }
+      });
+    }
+
+    // --- Linework tab actions ---
+    container.querySelector('#lp-goto-by-code')?.addEventListener('click', () => {
+      subTab = 'by-code';
+      draw();
+    });
+
     container.querySelector('#lp-add-lw-btn')?.addEventListener('click', () => {
       if (lwFormOpen && !editingLwId) lwFormOpen = false;
       else {
         editingLwId = null;
         lwDraftPoints = [];
+        lwPickerCodeFilter = '';
         lwFormOpen = true;
       }
       draw();
@@ -312,11 +1373,25 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
       lwFormOpen = false;
       editingLwId = null;
       lwDraftPoints = [];
+      lwPickerCodeFilter = '';
       draw();
     });
     container.querySelector('#lw-clear-seq')?.addEventListener('click', () => {
       lwDraftPoints = [];
       draw();
+    });
+    container.querySelector('#lw-add-shown')?.addEventListener('click', () => {
+      for (const p of lwPickerPts) {
+        const num = Number(p.number);
+        if (!lwDraftPoints.includes(num)) lwDraftPoints.push(num);
+      }
+      draw();
+    });
+    container.querySelectorAll('[data-lw-code-filter]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        lwPickerCodeFilter = btn.getAttribute('data-lw-code-filter') || '';
+        draw();
+      });
     });
     container.querySelectorAll('[data-pick-pt]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -347,6 +1422,7 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
       lwFormOpen = false;
       editingLwId = null;
       lwDraftPoints = [];
+      lwPickerCodeFilter = '';
       draw();
     });
     container.querySelectorAll('[data-view-lw]').forEach((btn) => {
@@ -360,6 +1436,7 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
         if (!lw) return;
         editingLwId = id;
         lwDraftPoints = [...lw.pointNumbers];
+        lwPickerCodeFilter = '';
         lwFormOpen = true;
         draw();
       });
