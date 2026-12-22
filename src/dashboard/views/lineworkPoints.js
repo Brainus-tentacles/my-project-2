@@ -15,7 +15,9 @@ import {
   serializePointsByCodeCsv
 } from '../codeLinework.js';
 import {
+  FEATURE_CATEGORIES,
   REASONER_PRESETS,
+  normalizeLearnedCodeKey,
   reasonAutoLinework
 } from '../lineworkReasoner.js';
 
@@ -76,6 +78,69 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
   let smartHoverProposalId = null;
   let smartOnlyIsolated = Array.isArray(initialIsolateCodes) && initialIsolateCodes.length > 0;
 
+  // Smart Connect unfamiliar-code review & learning state
+  let smartReviewOpen = false;
+  let smartReviewCode = null; // baseCode currently being reviewed/taught
+  let smartReviewSkippedCodes = new Set(); // skipped during current session only
+  let smartReviewDraft = null; // { code, categoryId, label, layer, closed, splitParallel, examples, isEditingExisting }
+  let smartLearnedPanelOpen = false;
+  let smartHighlightCode = null; // baseCode highlighted on the preview canvas
+
+  const REVIEW_CATEGORY_ORDER = [
+    'road',
+    'sidewalk',
+    'building',
+    'boundary',
+    'fence',
+    'utility',
+    'drainage',
+    'point-only',
+    'generic'
+  ];
+
+  function createReviewDraftForUnfamiliar(unk) {
+    const catId = unk.guessedCategoryId || 'generic';
+    const cat = FEATURE_CATEGORIES[catId] || FEATURE_CATEGORIES.generic;
+    return {
+      code: unk.baseCode,
+      categoryId: cat.id,
+      label: '',
+      layer: unk.layerHint && POINT_LAYERS.includes(unk.layerHint) ? unk.layerHint : cat.layer,
+      closed: null,
+      splitParallel: null,
+      examples: [...(unk.sampleDescriptions || [])],
+      isEditingExisting: false
+    };
+  }
+
+  function createReviewDraftForLearned(entry) {
+    const cat = FEATURE_CATEGORIES[entry.categoryId] || FEATURE_CATEGORIES.generic;
+    return {
+      code: entry.code,
+      categoryId: cat.id,
+      label: entry.label || '',
+      layer: entry.layer || cat.layer,
+      closed: entry.closed === true ? true : entry.closed === false ? false : null,
+      splitParallel: entry.splitParallel === true ? true : entry.splitParallel === false ? false : null,
+      examples: [...(entry.examples || [])],
+      isEditingExisting: true
+    };
+  }
+
+  function createBlankReviewDraft() {
+    return {
+      code: '',
+      categoryId: 'road',
+      label: '',
+      layer: FEATURE_CATEGORIES.road.layer,
+      closed: null,
+      splitParallel: null,
+      examples: [],
+      isEditingExisting: false,
+      isManualNew: true
+    };
+  }
+
   // Connect-by-Code builder state
   let builderSelectedCodes = new Set();
   let builderConnectMode = 'separate'; // 'separate' | 'combined'
@@ -127,6 +192,11 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
       smartForceCodes = new Set();
       smartExcludeCodes = new Set();
       smartOnlyIsolated = false;
+      smartReviewOpen = false;
+      smartReviewCode = null;
+      smartReviewSkippedCodes = new Set();
+      smartReviewDraft = null;
+      smartHighlightCode = null;
       resetSmartSelections();
     }
   }
@@ -338,8 +408,12 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
 
     const allPts = project?.points || [];
     const activeProposals = reasoning.proposals.filter((p) => !smartDisabledProposalIds.has(p.id));
+    const highlightTargetCode = smartHighlightCode || (smartReviewOpen && smartReviewDraft?.code ? smartReviewDraft.code : null);
+    const highlightPts = highlightTargetCode
+      ? allPts.filter((p) => normalizeLearnedCodeKey(p.code) === String(highlightTargetCode).toUpperCase())
+      : [];
     const focusPts = activeProposals.length > 0
-      ? activeProposals.flatMap((p) => p.points)
+      ? [...activeProposals.flatMap((p) => p.points), ...highlightPts]
       : allPts;
 
     if (focusPts.length === 0) {
@@ -513,6 +587,50 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
         ctx.restore();
       }
     }
+
+    // Highlight points belonging to the code currently under review
+    if (highlightPts.length > 0) {
+      ctx.save();
+      if (highlightPts.length >= 2) {
+        const sortedHl = [...highlightPts].sort((a, b) => Number(a.number) - Number(b.number));
+        ctx.strokeStyle = 'rgba(245, 158, 11, 0.55)';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        sortedHl.forEach((p, idx) => {
+          const sp = toScreen(p.easting, p.northing);
+          if (idx === 0) ctx.moveTo(sp.x, sp.y);
+          else ctx.lineTo(sp.x, sp.y);
+        });
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      for (const p of highlightPts) {
+        const sp = toScreen(p.easting, p.northing);
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, 11, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(245, 158, 11, 0.22)';
+        ctx.fill();
+        ctx.strokeStyle = '#D97706';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, 4.5, 0, Math.PI * 2);
+        ctx.fillStyle = '#F59E0B';
+        ctx.fill();
+        ctx.strokeStyle = '#181615';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+
+        ctx.font = '800 10px ui-monospace, monospace';
+        ctx.fillStyle = '#92400E';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(`Pt ${p.number}`, sp.x + 13, sp.y - 1);
+      }
+      ctx.restore();
+    }
   }
 
   function draw() {
@@ -575,7 +693,8 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
       customCombinedSequence: builderManualCombinedSeq
     });
 
-    // Smart Auto-Connect Reasoner calculation
+    // Smart Auto-Connect Reasoner calculation (with persistent learned codes)
+    const learnedCodes = store.getLearnedCodes();
     const smartResult = reasonAutoLinework(pts, {
       prompt: smartPrompt,
       splitParallel: smartSplitParallel,
@@ -585,7 +704,8 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
       uncrossPolygons: smartUncrossPolygons,
       forceCodes: Array.from(smartForceCodes),
       excludeCodes: Array.from(smartExcludeCodes),
-      isolateCodes: smartOnlyIsolated && isolatedCodes.size > 0 ? Array.from(isolatedCodes) : null
+      isolateCodes: smartOnlyIsolated && isolatedCodes.size > 0 ? Array.from(isolatedCodes) : null,
+      learnedCodes
     });
     const smartActiveProposals = smartResult.proposals.filter((p) => !smartDisabledProposalIds.has(p.id));
     const smartCorridors = smartResult.insights.filter(
@@ -594,6 +714,22 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
         ins.centerlinePoints?.length >= 2 &&
         !(ins.sourceIds || []).some((sid) => smartDisabledProposalIds.has(sid))
     );
+    const unfamiliarQueue = smartResult.unfamiliarCodes || [];
+    const activeUnfamiliar = smartReviewOpen && !smartReviewDraft?.isEditingExisting && !smartReviewDraft?.isManualNew
+      ? unfamiliarQueue.find((u) => u.baseCode === smartReviewCode) || unfamiliarQueue[0] || null
+      : null;
+    if (smartReviewOpen && !smartReviewDraft?.isEditingExisting && !smartReviewDraft?.isManualNew) {
+      if (activeUnfamiliar) {
+        if (!smartReviewDraft || smartReviewDraft.code !== activeUnfamiliar.baseCode) {
+          smartReviewCode = activeUnfamiliar.baseCode;
+          smartReviewDraft = createReviewDraftForUnfamiliar(activeUnfamiliar);
+        }
+      } else {
+        smartReviewOpen = false;
+        smartReviewCode = null;
+        smartReviewDraft = null;
+      }
+    }
 
     const editPt = editingPtNum !== null ? pts.find((p) => Number(p.number) === Number(editingPtNum)) : null;
     const editLw = editingLwId ? lws.find((lw) => lw.id === editingLwId) : null;
@@ -607,7 +743,7 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
       <div class="module-toolbar">
         <div class="subtab-bar" role="tablist">
           <button type="button" class="subtab-btn ${subTab === 'points' ? 'active' : ''}" data-subtab="points">Points (${pts.length})</button>
-          <button type="button" class="subtab-btn ${subTab === 'smart' ? 'active' : ''}" data-subtab="smart">✨ Smart Connect (${smartResult.proposals.length})</button>
+          <button type="button" class="subtab-btn ${subTab === 'smart' ? 'active' : ''}" data-subtab="smart">✨ Smart Connect (${smartResult.proposals.length})${unfamiliarQueue.length > 0 ? ` <span class="smart-tab-dot" title="${unfamiliarQueue.length} unfamiliar code${unfamiliarQueue.length === 1 ? '' : 's'} to review">${unfamiliarQueue.length}</span>` : ''}</button>
           <button type="button" class="subtab-btn ${subTab === 'by-code' ? 'active' : ''}" data-subtab="by-code">Connect by Code (${codeGroups.length})</button>
           <button type="button" class="subtab-btn ${subTab === 'linework' ? 'active' : ''}" data-subtab="linework">Linework (${lws.length})</button>
         </div>
@@ -620,6 +756,10 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
             </div>
             <button type="button" class="btn btn-primary" id="lp-add-pt-btn">${ptFormOpen && editingPtNum === null ? 'Close' : '+ Add Point'}</button>
           ` : subTab === 'smart' ? `
+            ${unfamiliarQueue.length > 0 ? `
+              <button type="button" class="btn btn-sm smart-btn-review" id="sm-open-review">🧠 Review Unfamiliar (${unfamiliarQueue.length})</button>
+            ` : ''}
+            <button type="button" class="btn btn-sm ${smartLearnedPanelOpen ? 'btn-primary' : 'btn-secondary'}" id="sm-toggle-learned">📚 Learned (${learnedCodes.length})</button>
             ${isolatedCodes.size > 0 ? `
               <label class="toggle-chip">
                 <input type="checkbox" id="sm-only-iso" ${smartOnlyIsolated ? 'checked' : ''} />
@@ -902,6 +1042,195 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
             </div>
           </div>
 
+          ${unfamiliarQueue.length > 0 && !smartReviewOpen ? `
+            <div class="panel smart-review-banner">
+              <div class="smart-review-banner-copy">
+                <span class="smart-review-icon">🧠</span>
+                <div>
+                  <strong>${unfamiliarQueue.length} unfamiliar code${unfamiliarQueue.length === 1 ? '' : 's'} detected</strong>
+                  <span class="muted-small"> — Help Smart Connect learn what ${unfamiliarQueue.slice(0, 5).map((u) => `<code>${escapeHtml(u.baseCode)}</code>`).join(', ')}${unfamiliarQueue.length > 5 ? ` +${unfamiliarQueue.length - 5} more` : ''} mean${unfamiliarQueue.length === 1 ? 's' : ''}. It will store and remember them across projects.</span>
+                </div>
+              </div>
+              <button type="button" class="btn btn-sm smart-btn-review" id="sm-start-review">Review &amp; Teach →</button>
+            </div>
+          ` : ''}
+
+          ${smartReviewOpen && smartReviewDraft ? `
+            <section class="panel smart-review-panel" aria-label="Review and teach survey code">
+              <div class="smart-review-head">
+                <div>
+                  <h3>
+                    ${smartReviewDraft.isEditingExisting
+                      ? `Edit Learned Code: <code>${escapeHtml(smartReviewDraft.code)}</code>`
+                      : smartReviewDraft.isManualNew
+                        ? 'Teach Smart Connect a New Code'
+                        : `Help Smart Connect Learn: <code>${escapeHtml(smartReviewDraft.code)}</code>`}
+                  </h3>
+                  <p class="panel-sub">
+                    ${smartReviewDraft.isEditingExisting
+                      ? 'Update what this code means — Smart Connect will apply it immediately across your project.'
+                      : smartReviewDraft.isManualNew
+                        ? 'Pre-teach a company or field-crew code so Smart Connect recognizes it automatically next time.'
+                        : (() => {
+                            const idx = unfamiliarQueue.findIndex((u) => u.baseCode === smartReviewDraft.code);
+                            return `Unfamiliar code ${idx >= 0 ? idx + 1 : 1} of ${unfamiliarQueue.length} • Stored permanently once saved`;
+                          })()}
+                  </p>
+                </div>
+                <button type="button" class="btn btn-sm btn-secondary" id="sm-close-review">Close</button>
+              </div>
+
+              ${!smartReviewDraft.isEditingExisting && !smartReviewDraft.isManualNew && unfamiliarQueue.length > 1 ? `
+                <div class="smart-review-queue">
+                  ${unfamiliarQueue.map((u) => {
+                    const isCur = u.baseCode === smartReviewDraft.code;
+                    const isSkip = smartReviewSkippedCodes.has(u.baseCode);
+                    return `
+                      <button type="button" class="code-chip ${isCur ? 'is-active' : ''} ${isSkip ? 'is-muted' : ''}" data-sm-queue="${escapeHtml(u.baseCode)}">
+                        <span>${escapeHtml(u.baseCode)}</span>
+                        <span class="code-chip-count">${u.count}</span>
+                      </button>
+                    `;
+                  }).join('')}
+                </div>
+              ` : ''}
+
+              ${activeUnfamiliar ? `
+                <div class="smart-review-context">
+                  <div class="smart-review-meta">
+                    <span class="chip">${activeUnfamiliar.count} pt${activeUnfamiliar.count === 1 ? '' : 's'}</span>
+                    ${activeUnfamiliar.layerHint ? `<span class="chip">Layer: ${escapeHtml(activeUnfamiliar.layerHint)}</span>` : ''}
+                    ${activeUnfamiliar.stringKeys.length > 0 ? `<span class="chip mono">${activeUnfamiliar.stringKeys.slice(0, 4).map((k) => escapeHtml(k)).join(', ')}${activeUnfamiliar.stringKeys.length > 4 ? '…' : ''}</span>` : ''}
+                    ${activeUnfamiliar.sampleDescriptions.length > 0 ? `<span class="muted-small">Samples: ${activeUnfamiliar.sampleDescriptions.map((d) => escapeHtml(d)).join(' • ')}</span>` : ''}
+                  </div>
+                  <div class="smart-review-guess">
+                    <span>💡</span>
+                    <div>
+                      <strong>Smart Connect's best guess: ${escapeHtml((FEATURE_CATEGORIES[activeUnfamiliar.guessedCategoryId] || FEATURE_CATEGORIES.generic).label)}</strong>
+                      <div class="muted-small">${escapeHtml(activeUnfamiliar.guessReason)}</div>
+                    </div>
+                  </div>
+                </div>
+              ` : ''}
+
+              ${smartReviewDraft.isManualNew ? `
+                <div class="smart-review-manual-row">
+                  <label class="field">
+                    <span>Survey Code (base code) *</span>
+                    <input class="input mono" id="sm-rev-code-input" type="text" placeholder="e.g. CLB, XDRN, STMP" value="${escapeHtml(smartReviewDraft.code)}" />
+                  </label>
+                </div>
+              ` : ''}
+
+              <div class="smart-review-field-label">What kind of feature is this?</div>
+              <div class="smart-cat-grid" role="radiogroup" aria-label="Feature category">
+                ${REVIEW_CATEGORY_ORDER.map((catId) => {
+                  const cat = FEATURE_CATEGORIES[catId];
+                  const selected = smartReviewDraft.categoryId === catId;
+                  return `
+                    <button type="button" class="smart-cat-btn ${selected ? 'is-selected' : ''}" data-sm-rev-cat="${escapeHtml(catId)}" style="--cat-color:${escapeHtml(cat.color)}">
+                      <span class="smart-cat-icon">${escapeHtml(cat.icon)}</span>
+                      <span class="smart-cat-label">${escapeHtml(cat.label)}</span>
+                    </button>
+                  `;
+                }).join('')}
+              </div>
+
+              <div class="smart-review-options">
+                <label class="field smart-rev-label-field">
+                  <span>Friendly Meaning / Description (optional)</span>
+                  <input class="input input-sm" id="sm-rev-label" type="text" placeholder="e.g. Concrete Lip / Barrier, Tree Stump, Cross Drain" value="${escapeHtml(smartReviewDraft.label)}" />
+                </label>
+                <label class="field">
+                  <span>Default Layer</span>
+                  <select class="input input-sm" id="sm-rev-layer">
+                    ${POINT_LAYERS.map((l) => `<option value="${escapeHtml(l)}" ${smartReviewDraft.layer === l ? 'selected' : ''}>${escapeHtml(l)}</option>`).join('')}
+                  </select>
+                </label>
+                ${smartReviewDraft.categoryId !== 'point-only' ? `
+                  <label class="field">
+                    <span>Polygon Closure</span>
+                    <select class="input input-sm" id="sm-rev-closed">
+                      <option value="default" ${smartReviewDraft.closed === null ? 'selected' : ''}>Category default (${(FEATURE_CATEGORIES[smartReviewDraft.categoryId] || FEATURE_CATEGORIES.generic).defaultClosed ? 'Close' : 'Open'})</option>
+                      <option value="true" ${smartReviewDraft.closed === true ? 'selected' : ''}>Always close loop</option>
+                      <option value="false" ${smartReviewDraft.closed === false ? 'selected' : ''}>Always keep open</option>
+                    </select>
+                  </label>
+                  <label class="field">
+                    <span>Parallel Splitting</span>
+                    <select class="input input-sm" id="sm-rev-parallel">
+                      <option value="default" ${smartReviewDraft.splitParallel === null ? 'selected' : ''}>Category default (${(FEATURE_CATEGORIES[smartReviewDraft.categoryId] || FEATURE_CATEGORIES.generic).parallelSplit?.enabled ? 'Auto-split' : 'Off'})</option>
+                      <option value="true" ${smartReviewDraft.splitParallel === true ? 'selected' : ''}>Always split parallel edges</option>
+                      <option value="false" ${smartReviewDraft.splitParallel === false ? 'selected' : ''}>Keep single string</option>
+                    </select>
+                  </label>
+                ` : ''}
+              </div>
+
+              <div class="smart-review-actions">
+                <div class="smart-review-actions-left">
+                  <span class="muted-small">💾 Saved to Smart Connect memory across all projects &amp; synced devices.</span>
+                </div>
+                <div class="smart-review-actions-right">
+                  ${!smartReviewDraft.isEditingExisting && !smartReviewDraft.isManualNew && unfamiliarQueue.length > 1 ? `
+                    <button type="button" class="btn btn-sm btn-secondary" id="sm-rev-prev">← Prev</button>
+                    <button type="button" class="btn btn-sm btn-secondary" id="sm-rev-skip">Skip</button>
+                  ` : ''}
+                  <button type="button" class="btn btn-primary" id="sm-rev-save">
+                    ${smartReviewDraft.isEditingExisting
+                      ? 'Save Changes'
+                      : smartReviewDraft.isManualNew
+                        ? 'Teach Code'
+                        : unfamiliarQueue.length > 1
+                          ? 'Save &amp; Learn →'
+                          : 'Save &amp; Learn ✓'}
+                  </button>
+                </div>
+              </div>
+            </section>
+          ` : ''}
+
+          ${smartLearnedPanelOpen ? `
+            <section class="panel smart-learned-panel" aria-label="Learned codes library">
+              <div class="panel-header">
+                <div>
+                  <h3>📚 Smart Connect Learned Codes (${learnedCodes.length})</h3>
+                  <p class="panel-sub">Codes you've taught Smart Connect are remembered for future imports and synced across devices.</p>
+                </div>
+                <div class="row-actions">
+                  <button type="button" class="btn btn-sm btn-primary" id="sm-new-learned">+ Teach Code</button>
+                  <button type="button" class="btn btn-sm btn-secondary" id="sm-close-learned">Hide</button>
+                </div>
+              </div>
+              ${learnedCodes.length === 0 ? `
+                <div class="muted-text">No learned codes yet. Review an unfamiliar code above or click <strong>+ Teach Code</strong> to add one.</div>
+              ` : `
+                <div class="smart-learned-list">
+                  ${learnedCodes.map((entry) => {
+                    const cat = FEATURE_CATEGORIES[entry.categoryId] || FEATURE_CATEGORIES.generic;
+                    return `
+                      <div class="smart-learned-row">
+                        <div class="smart-learned-info">
+                          <i class="code-dot code-dot-lg" style="background:${escapeHtml(cat.color)}"></i>
+                          <strong class="mono">${escapeHtml(entry.code)}</strong>
+                          <span class="chip">${escapeHtml(cat.icon)} ${escapeHtml(cat.label)}</span>
+                          ${entry.layer ? `<span class="chip">${escapeHtml(entry.layer)}</span>` : ''}
+                          ${entry.closed === true ? `<span class="chip">Always Close</span>` : entry.closed === false ? `<span class="chip">Always Open</span>` : ''}
+                          ${entry.splitParallel === true ? `<span class="chip">Split Parallel</span>` : entry.splitParallel === false ? `<span class="chip">Single String</span>` : ''}
+                          ${entry.label ? `<span class="muted-small">— ${escapeHtml(entry.label)}</span>` : ''}
+                        </div>
+                        <div class="row-actions">
+                          <button type="button" class="btn btn-sm btn-secondary" data-sm-edit-learned="${escapeHtml(entry.code)}">Edit</button>
+                          <button type="button" class="btn btn-sm btn-danger" data-sm-forget-learned="${escapeHtml(entry.code)}">Forget</button>
+                        </div>
+                      </div>
+                    `;
+                  }).join('')}
+                </div>
+              `}
+            </section>
+          ` : ''}
+
           <div class="cb-workspace">
             <div class="panel smart-proposals-panel">
               <div class="panel-header">
@@ -910,7 +1239,7 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
                   <p class="panel-sub">
                     ${smartActiveProposals.length} / ${smartResult.proposals.length} strings selected •
                     ${smartResult.summary.totalPointsConnected} points connected •
-                    ${smartResult.summary.corridorsDetected} corridor${smartResult.summary.corridorsDetected === 1 ? '' : 's'} detected
+                    ${smartResult.summary.corridorsDetected} corridor${smartResult.summary.corridorsDetected === 1 ? '' : 's'} detected${smartResult.summary.learnedAppliedCount > 0 ? ` • ${smartResult.summary.learnedAppliedCount} learned` : ''}
                   </p>
                 </div>
                 <span class="chip">${smartResult.proposals.length} proposed</span>
@@ -952,9 +1281,14 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
                             <span class="smart-prop-title">
                               <strong>${escapeHtml(prop.categoryIcon)} ${escapeHtml(propName)}</strong>
                               <span class="chip">${escapeHtml(prop.categoryLabel)}</span>
+                              ${prop.isLearned ? `<span class="smart-badge-learned" title="Classified using a code you taught Smart Connect">Learned</span>` : ''}
+                              ${prop.isUnknown ? `<span class="smart-badge-unfamiliar" title="Unfamiliar code — click Teach to help Smart Connect learn it">Unfamiliar</span>` : ''}
                             </span>
                           </label>
-                          <span class="smart-conf-badge ${confClass}" title="Reasoning confidence score">${prop.confidence}%</span>
+                          <div class="smart-prop-top-right">
+                            ${prop.isUnknown ? `<button type="button" class="btn btn-sm btn-secondary smart-inline-teach" data-sm-review-code="${escapeHtml(prop.baseCode)}">Teach</button>` : ''}
+                            <span class="smart-conf-badge ${confClass}" title="Reasoning confidence score">${prop.confidence}%</span>
+                          </div>
                         </div>
 
                         <div class="smart-prop-edit">
@@ -994,11 +1328,18 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
                         <div>
                           <strong>${escapeHtml(sk.codeKey)}</strong>
                           <span class="chip">${sk.count} pt${sk.count === 1 ? '' : 's'}</span>
+                          ${sk.isLearned ? `<span class="smart-badge-learned">Learned</span>` : ''}
+                          ${sk.isUnknown ? `<span class="smart-badge-unfamiliar">Unfamiliar</span>` : ''}
                           <div class="muted-small">${escapeHtml(sk.reason)}</div>
                         </div>
-                        ${sk.canForce ? `
-                          <button type="button" class="btn btn-sm btn-secondary" data-sm-force="${escapeHtml(sk.codeKey)}">Force Connect</button>
-                        ` : ''}
+                        <div class="row-actions">
+                          ${sk.isUnknown && sk.baseCode ? `
+                            <button type="button" class="btn btn-sm btn-secondary" data-sm-review-code="${escapeHtml(sk.baseCode)}">Teach</button>
+                          ` : ''}
+                          ${sk.canForce ? `
+                            <button type="button" class="btn btn-sm btn-secondary" data-sm-force="${escapeHtml(sk.codeKey)}">Force Connect</button>
+                          ` : ''}
+                        </div>
                       </div>
                     `).join('')}
                   </div>
@@ -1073,6 +1414,195 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
               <span>Show other codes dimmed</span>
             </label>
           </div>
+
+          ${unfamiliarQueue.length > 0 && !smartReviewOpen ? `
+            <div class="panel smart-review-banner">
+              <div class="smart-review-banner-copy">
+                <span class="smart-review-icon">🧠</span>
+                <div>
+                  <strong>${unfamiliarQueue.length} unfamiliar code${unfamiliarQueue.length === 1 ? '' : 's'} detected</strong>
+                  <span class="muted-small"> — Help Smart Connect learn what ${unfamiliarQueue.slice(0, 5).map((u) => `<code>${escapeHtml(u.baseCode)}</code>`).join(', ')}${unfamiliarQueue.length > 5 ? ` +${unfamiliarQueue.length - 5} more` : ''} mean${unfamiliarQueue.length === 1 ? 's' : ''}. It will store and remember them across projects.</span>
+                </div>
+              </div>
+              <button type="button" class="btn btn-sm smart-btn-review" id="sm-start-review">Review &amp; Teach →</button>
+            </div>
+          ` : ''}
+
+          ${smartReviewOpen && smartReviewDraft ? `
+            <section class="panel smart-review-panel" aria-label="Review and teach survey code">
+              <div class="smart-review-head">
+                <div>
+                  <h3>
+                    ${smartReviewDraft.isEditingExisting
+                      ? `Edit Learned Code: <code>${escapeHtml(smartReviewDraft.code)}</code>`
+                      : smartReviewDraft.isManualNew
+                        ? 'Teach Smart Connect a New Code'
+                        : `Help Smart Connect Learn: <code>${escapeHtml(smartReviewDraft.code)}</code>`}
+                  </h3>
+                  <p class="panel-sub">
+                    ${smartReviewDraft.isEditingExisting
+                      ? 'Update what this code means — Smart Connect will apply it immediately across your project.'
+                      : smartReviewDraft.isManualNew
+                        ? 'Pre-teach a company or field-crew code so Smart Connect recognizes it automatically next time.'
+                        : (() => {
+                            const idx = unfamiliarQueue.findIndex((u) => u.baseCode === smartReviewDraft.code);
+                            return `Unfamiliar code ${idx >= 0 ? idx + 1 : 1} of ${unfamiliarQueue.length} • Stored permanently once saved`;
+                          })()}
+                  </p>
+                </div>
+                <button type="button" class="btn btn-sm btn-secondary" id="sm-close-review">Close</button>
+              </div>
+
+              ${!smartReviewDraft.isEditingExisting && !smartReviewDraft.isManualNew && unfamiliarQueue.length > 1 ? `
+                <div class="smart-review-queue">
+                  ${unfamiliarQueue.map((u) => {
+                    const isCur = u.baseCode === smartReviewDraft.code;
+                    const isSkip = smartReviewSkippedCodes.has(u.baseCode);
+                    return `
+                      <button type="button" class="code-chip ${isCur ? 'is-active' : ''} ${isSkip ? 'is-muted' : ''}" data-sm-queue="${escapeHtml(u.baseCode)}">
+                        <span>${escapeHtml(u.baseCode)}</span>
+                        <span class="code-chip-count">${u.count}</span>
+                      </button>
+                    `;
+                  }).join('')}
+                </div>
+              ` : ''}
+
+              ${activeUnfamiliar ? `
+                <div class="smart-review-context">
+                  <div class="smart-review-meta">
+                    <span class="chip">${activeUnfamiliar.count} pt${activeUnfamiliar.count === 1 ? '' : 's'}</span>
+                    ${activeUnfamiliar.layerHint ? `<span class="chip">Layer: ${escapeHtml(activeUnfamiliar.layerHint)}</span>` : ''}
+                    ${activeUnfamiliar.stringKeys.length > 0 ? `<span class="chip mono">${activeUnfamiliar.stringKeys.slice(0, 4).map((k) => escapeHtml(k)).join(', ')}${activeUnfamiliar.stringKeys.length > 4 ? '…' : ''}</span>` : ''}
+                    ${activeUnfamiliar.sampleDescriptions.length > 0 ? `<span class="muted-small">Samples: ${activeUnfamiliar.sampleDescriptions.map((d) => escapeHtml(d)).join(' • ')}</span>` : ''}
+                  </div>
+                  <div class="smart-review-guess">
+                    <span>💡</span>
+                    <div>
+                      <strong>Smart Connect's best guess: ${escapeHtml((FEATURE_CATEGORIES[activeUnfamiliar.guessedCategoryId] || FEATURE_CATEGORIES.generic).label)}</strong>
+                      <div class="muted-small">${escapeHtml(activeUnfamiliar.guessReason)}</div>
+                    </div>
+                  </div>
+                </div>
+              ` : ''}
+
+              ${smartReviewDraft.isManualNew ? `
+                <div class="smart-review-manual-row">
+                  <label class="field">
+                    <span>Survey Code (base code) *</span>
+                    <input class="input mono" id="sm-rev-code-input" type="text" placeholder="e.g. CLB, XDRN, STMP" value="${escapeHtml(smartReviewDraft.code)}" />
+                  </label>
+                </div>
+              ` : ''}
+
+              <div class="smart-review-field-label">What kind of feature is this?</div>
+              <div class="smart-cat-grid" role="radiogroup" aria-label="Feature category">
+                ${REVIEW_CATEGORY_ORDER.map((catId) => {
+                  const cat = FEATURE_CATEGORIES[catId];
+                  const selected = smartReviewDraft.categoryId === catId;
+                  return `
+                    <button type="button" class="smart-cat-btn ${selected ? 'is-selected' : ''}" data-sm-rev-cat="${escapeHtml(catId)}" style="--cat-color:${escapeHtml(cat.color)}">
+                      <span class="smart-cat-icon">${escapeHtml(cat.icon)}</span>
+                      <span class="smart-cat-label">${escapeHtml(cat.label)}</span>
+                    </button>
+                  `;
+                }).join('')}
+              </div>
+
+              <div class="smart-review-options">
+                <label class="field smart-rev-label-field">
+                  <span>Friendly Meaning / Description (optional)</span>
+                  <input class="input input-sm" id="sm-rev-label" type="text" placeholder="e.g. Concrete Lip / Barrier, Tree Stump, Cross Drain" value="${escapeHtml(smartReviewDraft.label)}" />
+                </label>
+                <label class="field">
+                  <span>Default Layer</span>
+                  <select class="input input-sm" id="sm-rev-layer">
+                    ${POINT_LAYERS.map((l) => `<option value="${escapeHtml(l)}" ${smartReviewDraft.layer === l ? 'selected' : ''}>${escapeHtml(l)}</option>`).join('')}
+                  </select>
+                </label>
+                ${smartReviewDraft.categoryId !== 'point-only' ? `
+                  <label class="field">
+                    <span>Polygon Closure</span>
+                    <select class="input input-sm" id="sm-rev-closed">
+                      <option value="default" ${smartReviewDraft.closed === null ? 'selected' : ''}>Category default (${(FEATURE_CATEGORIES[smartReviewDraft.categoryId] || FEATURE_CATEGORIES.generic).defaultClosed ? 'Close' : 'Open'})</option>
+                      <option value="true" ${smartReviewDraft.closed === true ? 'selected' : ''}>Always close loop</option>
+                      <option value="false" ${smartReviewDraft.closed === false ? 'selected' : ''}>Always keep open</option>
+                    </select>
+                  </label>
+                  <label class="field">
+                    <span>Parallel Splitting</span>
+                    <select class="input input-sm" id="sm-rev-parallel">
+                      <option value="default" ${smartReviewDraft.splitParallel === null ? 'selected' : ''}>Category default (${(FEATURE_CATEGORIES[smartReviewDraft.categoryId] || FEATURE_CATEGORIES.generic).parallelSplit?.enabled ? 'Auto-split' : 'Off'})</option>
+                      <option value="true" ${smartReviewDraft.splitParallel === true ? 'selected' : ''}>Always split parallel edges</option>
+                      <option value="false" ${smartReviewDraft.splitParallel === false ? 'selected' : ''}>Keep single string</option>
+                    </select>
+                  </label>
+                ` : ''}
+              </div>
+
+              <div class="smart-review-actions">
+                <div class="smart-review-actions-left">
+                  <span class="muted-small">💾 Saved to Smart Connect memory across all projects &amp; synced devices.</span>
+                </div>
+                <div class="smart-review-actions-right">
+                  ${!smartReviewDraft.isEditingExisting && !smartReviewDraft.isManualNew && unfamiliarQueue.length > 1 ? `
+                    <button type="button" class="btn btn-sm btn-secondary" id="sm-rev-prev">← Prev</button>
+                    <button type="button" class="btn btn-sm btn-secondary" id="sm-rev-skip">Skip</button>
+                  ` : ''}
+                  <button type="button" class="btn btn-primary" id="sm-rev-save">
+                    ${smartReviewDraft.isEditingExisting
+                      ? 'Save Changes'
+                      : smartReviewDraft.isManualNew
+                        ? 'Teach Code'
+                        : unfamiliarQueue.length > 1
+                          ? 'Save &amp; Learn →'
+                          : 'Save &amp; Learn ✓'}
+                  </button>
+                </div>
+              </div>
+            </section>
+          ` : ''}
+
+          ${smartLearnedPanelOpen ? `
+            <section class="panel smart-learned-panel" aria-label="Learned codes library">
+              <div class="panel-header">
+                <div>
+                  <h3>📚 Smart Connect Learned Codes (${learnedCodes.length})</h3>
+                  <p class="panel-sub">Codes you've taught Smart Connect are remembered for future imports and synced across devices.</p>
+                </div>
+                <div class="row-actions">
+                  <button type="button" class="btn btn-sm btn-primary" id="sm-new-learned">+ Teach Code</button>
+                  <button type="button" class="btn btn-sm btn-secondary" id="sm-close-learned">Hide</button>
+                </div>
+              </div>
+              ${learnedCodes.length === 0 ? `
+                <div class="muted-text">No learned codes yet. Review an unfamiliar code above or click <strong>+ Teach Code</strong> to add one.</div>
+              ` : `
+                <div class="smart-learned-list">
+                  ${learnedCodes.map((entry) => {
+                    const cat = FEATURE_CATEGORIES[entry.categoryId] || FEATURE_CATEGORIES.generic;
+                    return `
+                      <div class="smart-learned-row">
+                        <div class="smart-learned-info">
+                          <i class="code-dot code-dot-lg" style="background:${escapeHtml(cat.color)}"></i>
+                          <strong class="mono">${escapeHtml(entry.code)}</strong>
+                          <span class="chip">${escapeHtml(cat.icon)} ${escapeHtml(cat.label)}</span>
+                          ${entry.layer ? `<span class="chip">${escapeHtml(entry.layer)}</span>` : ''}
+                          ${entry.closed === true ? `<span class="chip">Always Close</span>` : entry.closed === false ? `<span class="chip">Always Open</span>` : ''}
+                          ${entry.splitParallel === true ? `<span class="chip">Split Parallel</span>` : entry.splitParallel === false ? `<span class="chip">Single String</span>` : ''}
+                          ${entry.label ? `<span class="muted-small">— ${escapeHtml(entry.label)}</span>` : ''}
+                        </div>
+                        <div class="row-actions">
+                          <button type="button" class="btn btn-sm btn-secondary" data-sm-edit-learned="${escapeHtml(entry.code)}">Edit</button>
+                          <button type="button" class="btn btn-sm btn-danger" data-sm-forget-learned="${escapeHtml(entry.code)}">Forget</button>
+                        </div>
+                      </div>
+                    `;
+                  }).join('')}
+                </div>
+              `}
+            </section>
+          ` : ''}
 
           <div class="cb-workspace">
             <div class="panel cb-code-list">
@@ -1829,6 +2359,219 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
         }
       });
     }
+
+    // --- Smart Auto-Connect Review & Learning bindings ---
+    const openReviewForCode = (baseCode) => {
+      const target = unfamiliarQueue.find((u) => u.baseCode === baseCode);
+      if (target) {
+        smartReviewOpen = true;
+        smartReviewCode = target.baseCode;
+        smartReviewDraft = createReviewDraftForUnfamiliar(target);
+        smartHighlightCode = target.baseCode;
+        draw();
+        return;
+      }
+      const existing = learnedCodes.find((c) => c.code === baseCode);
+      if (existing) {
+        smartReviewOpen = true;
+        smartReviewCode = existing.code;
+        smartReviewDraft = createReviewDraftForLearned(existing);
+        smartHighlightCode = existing.code;
+        draw();
+      }
+    };
+
+    const startUnfamiliarReview = () => {
+      const next = unfamiliarQueue.find((u) => !smartReviewSkippedCodes.has(u.baseCode)) || unfamiliarQueue[0];
+      if (!next) {
+        toast('No unfamiliar codes left to review');
+        return;
+      }
+      smartReviewOpen = true;
+      smartReviewCode = next.baseCode;
+      smartReviewDraft = createReviewDraftForUnfamiliar(next);
+      smartHighlightCode = next.baseCode;
+      draw();
+    };
+
+    container.querySelector('#sm-open-review')?.addEventListener('click', startUnfamiliarReview);
+    container.querySelector('#sm-start-review')?.addEventListener('click', startUnfamiliarReview);
+    container.querySelector('#sm-toggle-learned')?.addEventListener('click', () => {
+      smartLearnedPanelOpen = !smartLearnedPanelOpen;
+      draw();
+    });
+    container.querySelector('#sm-close-learned')?.addEventListener('click', () => {
+      smartLearnedPanelOpen = false;
+      draw();
+    });
+    container.querySelector('#sm-new-learned')?.addEventListener('click', () => {
+      smartReviewOpen = true;
+      smartReviewCode = null;
+      smartReviewDraft = createBlankReviewDraft();
+      smartHighlightCode = null;
+      draw();
+    });
+    container.querySelector('#sm-close-review')?.addEventListener('click', () => {
+      smartReviewOpen = false;
+      smartReviewCode = null;
+      smartReviewDraft = null;
+      smartHighlightCode = null;
+      draw();
+    });
+
+    container.querySelectorAll('[data-sm-review-code]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        openReviewForCode(btn.getAttribute('data-sm-review-code'));
+      });
+    });
+
+    container.querySelectorAll('[data-sm-queue]').forEach((btn) => {
+      const code = btn.getAttribute('data-sm-queue');
+      btn.addEventListener('click', () => openReviewForCode(code));
+      btn.addEventListener('mouseenter', () => {
+        smartHighlightCode = code;
+        const c = container.querySelector('#sm-preview-canvas');
+        if (c) renderSmartPreviewCanvas(c, project, smartResult);
+      });
+      btn.addEventListener('mouseleave', () => {
+        smartHighlightCode = smartReviewOpen && smartReviewDraft?.code ? smartReviewDraft.code : null;
+        const c = container.querySelector('#sm-preview-canvas');
+        if (c) renderSmartPreviewCanvas(c, project, smartResult);
+      });
+    });
+
+    container.querySelector('#sm-rev-code-input')?.addEventListener('input', (e) => {
+      if (smartReviewDraft) {
+        smartReviewDraft.code = e.target.value.toUpperCase();
+      }
+    });
+
+    container.querySelectorAll('[data-sm-rev-cat]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (!smartReviewDraft) return;
+        const nextCatId = btn.getAttribute('data-sm-rev-cat');
+        const nextCat = FEATURE_CATEGORIES[nextCatId];
+        if (!nextCat) return;
+        smartReviewDraft.categoryId = nextCatId;
+        smartReviewDraft.layer = nextCat.layer;
+        if (nextCatId === 'point-only') {
+          smartReviewDraft.closed = null;
+          smartReviewDraft.splitParallel = null;
+        }
+        draw();
+      });
+    });
+
+    container.querySelector('#sm-rev-label')?.addEventListener('input', (e) => {
+      if (smartReviewDraft) smartReviewDraft.label = e.target.value;
+    });
+    container.querySelector('#sm-rev-layer')?.addEventListener('change', (e) => {
+      if (smartReviewDraft) smartReviewDraft.layer = e.target.value;
+    });
+    container.querySelector('#sm-rev-closed')?.addEventListener('change', (e) => {
+      if (!smartReviewDraft) return;
+      smartReviewDraft.closed = e.target.value === 'true' ? true : e.target.value === 'false' ? false : null;
+    });
+    container.querySelector('#sm-rev-parallel')?.addEventListener('change', (e) => {
+      if (!smartReviewDraft) return;
+      smartReviewDraft.splitParallel = e.target.value === 'true' ? true : e.target.value === 'false' ? false : null;
+    });
+
+    container.querySelector('#sm-rev-prev')?.addEventListener('click', () => {
+      if (unfamiliarQueue.length === 0) return;
+      const curIdx = unfamiliarQueue.findIndex((u) => u.baseCode === smartReviewCode);
+      const prevIdx = curIdx > 0 ? curIdx - 1 : unfamiliarQueue.length - 1;
+      openReviewForCode(unfamiliarQueue[prevIdx].baseCode);
+    });
+
+    container.querySelector('#sm-rev-skip')?.addEventListener('click', () => {
+      if (!smartReviewCode || unfamiliarQueue.length === 0) return;
+      smartReviewSkippedCodes.add(smartReviewCode);
+      const curIdx = unfamiliarQueue.findIndex((u) => u.baseCode === smartReviewCode);
+      const next = unfamiliarQueue[(curIdx + 1) % unfamiliarQueue.length];
+      openReviewForCode(next.baseCode);
+    });
+
+    container.querySelector('#sm-rev-save')?.addEventListener('click', () => {
+      if (!smartReviewDraft) return;
+      const normalizedKey = normalizeLearnedCodeKey(smartReviewDraft.code) || String(smartReviewDraft.code || '').trim().toUpperCase();
+      if (!normalizedKey) {
+        toast('Enter a survey code to teach Smart Connect');
+        return;
+      }
+      const cat = FEATURE_CATEGORIES[smartReviewDraft.categoryId] || FEATURE_CATEGORIES.generic;
+      const wasEditing = Boolean(smartReviewDraft.isEditingExisting);
+      const wasManualNew = Boolean(smartReviewDraft.isManualNew);
+      const curIdx = unfamiliarQueue.findIndex((u) => u.baseCode === normalizedKey);
+      const nextCandidates = unfamiliarQueue.filter((u) => u.baseCode !== normalizedKey);
+
+      store.learnCode({
+        code: normalizedKey,
+        categoryId: cat.id,
+        label: smartReviewDraft.label,
+        layer: smartReviewDraft.layer || cat.layer,
+        closed: cat.id === 'point-only' ? null : smartReviewDraft.closed,
+        splitParallel: cat.id === 'point-only' ? null : smartReviewDraft.splitParallel,
+        examples: smartReviewDraft.examples || [],
+        source: wasManualNew ? 'manual' : 'review'
+      });
+      smartReviewSkippedCodes.delete(normalizedKey);
+      smartForceCodes.delete(normalizedKey);
+      smartExcludeCodes.delete(normalizedKey);
+      resetSmartSelections();
+
+      if (!wasEditing && !wasManualNew && nextCandidates.length > 0) {
+        const nextUnk = nextCandidates.find((u, i) => i >= curIdx && !smartReviewSkippedCodes.has(u.baseCode))
+          || nextCandidates.find((u) => !smartReviewSkippedCodes.has(u.baseCode))
+          || nextCandidates[0];
+        smartReviewOpen = true;
+        smartReviewCode = nextUnk.baseCode;
+        smartReviewDraft = createReviewDraftForUnfamiliar(nextUnk);
+        smartHighlightCode = nextUnk.baseCode;
+        toast(`Learned "${normalizedKey}" as ${cat.label} (${nextCandidates.length} left to review)`);
+      } else {
+        smartReviewOpen = false;
+        smartReviewCode = null;
+        smartReviewDraft = null;
+        smartHighlightCode = null;
+        toast(
+          wasEditing
+            ? `Updated learned code "${normalizedKey}" → ${cat.label}`
+            : `Learned "${normalizedKey}" as ${cat.label} — Smart Connect updated`
+        );
+      }
+      draw();
+    });
+
+    container.querySelectorAll('[data-sm-edit-learned]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const code = btn.getAttribute('data-sm-edit-learned');
+        const entry = learnedCodes.find((c) => c.code === code);
+        if (!entry) return;
+        smartReviewOpen = true;
+        smartReviewCode = entry.code;
+        smartReviewDraft = createReviewDraftForLearned(entry);
+        smartHighlightCode = entry.code;
+        draw();
+      });
+    });
+
+    container.querySelectorAll('[data-sm-forget-learned]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const code = btn.getAttribute('data-sm-forget-learned');
+        if (store.forgetLearnedCode(code)) {
+          if (smartReviewDraft?.code === code && smartReviewDraft?.isEditingExisting) {
+            smartReviewOpen = false;
+            smartReviewCode = null;
+            smartReviewDraft = null;
+            smartHighlightCode = null;
+          }
+          resetSmartSelections();
+          toast(`Forgot learned code "${code}"`);
+          draw();
+        }
+      });
+    });
 
     // --- Smart Auto-Connect Reasoner bindings ---
     container.querySelector('#sm-only-iso')?.addEventListener('change', (e) => {
