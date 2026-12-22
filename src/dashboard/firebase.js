@@ -92,7 +92,10 @@ export function normalizeFirebaseConfig(raw = {}) {
   const authDomain =
     String(src.authDomain ?? effectiveDefaults.authDomain ?? '').trim() ||
     (projectId ? `${projectId}.firebaseapp.com` : '');
-  const storageBucket = String(src.storageBucket ?? effectiveDefaults.storageBucket ?? '').trim();
+  const storageBucket = String(src.storageBucket ?? effectiveDefaults.storageBucket ?? '')
+    .trim()
+    .replace(/^gs:\/\//i, '')
+    .replace(/\/+$/, '');
   const messagingSenderId = String(src.messagingSenderId ?? effectiveDefaults.messagingSenderId ?? '').trim();
   const appId = String(src.appId ?? effectiveDefaults.appId ?? '').trim();
   const measurementId = String(src.measurementId ?? effectiveDefaults.measurementId ?? '').trim();
@@ -772,13 +775,48 @@ export function createFirebaseClient({
     }
   }
 
+  function formatStorageError(err) {
+    const code = String(err?.code || '');
+    const bucket = activeConfig?.storageBucket || '';
+    const baseMsg = String(err?.message || '').trim();
+    switch (code) {
+      case 'storage/unauthorized':
+        return 'Permission denied (storage/unauthorized): Sign in under Firebase Crew Authentication above and publish storage.rules.';
+      case 'storage/unauthenticated':
+        return 'Sign-in required (storage/unauthenticated): Sign in under Firebase Crew Authentication above to use Storage.';
+      case 'storage/bucket-not-found':
+        return `Storage bucket "${bucket}" not found (storage/bucket-not-found): Enable Build → Storage in Firebase Console (new Firebase projects require the Blaze plan).`;
+      case 'storage/project-not-found':
+        return 'Firebase project not found (storage/project-not-found): Verify your Project ID and Web API Key.';
+      case 'storage/retry-limit-exceeded':
+        return `Storage request timed out (storage/retry-limit-exceeded): Make sure Build → Storage is enabled for "${bucket}" and apply storage.cors.json.`;
+      case 'storage/object-not-found':
+        return 'File not found in Firebase Storage (storage/object-not-found).';
+      case 'storage/quota-exceeded':
+        return 'Firebase Storage quota exceeded (storage/quota-exceeded).';
+      case 'storage/canceled':
+        return 'Storage operation was canceled.';
+      case 'storage/unknown':
+        return `Firebase Storage error (storage/unknown): ${baseMsg || 'Check that Storage is enabled, storage.rules are published, and CORS is configured.'}`;
+      default:
+        return baseMsg || 'Firebase Storage request failed.';
+    }
+  }
+
   // --- Firebase Storage ---
   async function listStorageFiles(subfolder = '') {
     ensureStorage();
     const st = sdk.storage;
     const basePath = buildFirebaseStoragePath(activeConfig.workspaceId, subfolder);
     const folderRef = st.ref(storage, basePath);
-    const res = await st.listAll(folderRef);
+    let res;
+    try {
+      res = await st.listAll(folderRef);
+    } catch (err) {
+      const wrapped = new Error(formatStorageError(err));
+      wrapped.code = err?.code || '';
+      throw wrapped;
+    }
 
     const items = [];
     for (const prefix of res.prefixes || []) {
@@ -839,13 +877,19 @@ export function createFirebaseClient({
     const metadata = { contentType };
 
     let uploadRes = null;
-    if (typeof content === 'string') {
-      const bytes = new TextEncoder().encode(content);
-      uploadRes = await st.uploadBytes(fileRef, bytes, metadata);
-    } else if (content instanceof ArrayBuffer) {
-      uploadRes = await st.uploadBytes(fileRef, new Uint8Array(content), metadata);
-    } else {
-      uploadRes = await st.uploadBytes(fileRef, content, metadata);
+    try {
+      if (typeof content === 'string') {
+        const bytes = new TextEncoder().encode(content);
+        uploadRes = await st.uploadBytes(fileRef, bytes, metadata);
+      } else if (content instanceof ArrayBuffer) {
+        uploadRes = await st.uploadBytes(fileRef, new Uint8Array(content), metadata);
+      } else {
+        uploadRes = await st.uploadBytes(fileRef, content, metadata);
+      }
+    } catch (err) {
+      const wrapped = new Error(formatStorageError(err));
+      wrapped.code = err?.code || '';
+      throw wrapped;
     }
 
     const downloadUrl = st.getDownloadURL ? await st.getDownloadURL(uploadRes?.ref || fileRef) : '';
@@ -861,10 +905,16 @@ export function createFirebaseClient({
     ensureStorage();
     const st = sdk.storage;
     if (fullPath && st.getBytes && !downloadUrl) {
-      const buf = await st.getBytes(st.ref(storage, fullPath));
-      return {
-        content: asArrayBuffer ? buf : new TextDecoder('utf-8').decode(buf)
-      };
+      try {
+        const buf = await st.getBytes(st.ref(storage, fullPath));
+        return {
+          content: asArrayBuffer ? buf : new TextDecoder('utf-8').decode(buf)
+        };
+      } catch (err) {
+        const wrapped = new Error(formatStorageError(err));
+        wrapped.code = err?.code || '';
+        throw wrapped;
+      }
     }
 
     let url = downloadUrl;
@@ -1110,23 +1160,23 @@ export function createFirebaseClient({
         latencyMs: Date.now() - start
       };
     } catch (err) {
-      const code = String(err?.code || '');
-      let msg = err?.message || 'Firebase Storage connection failed';
-      if (code === 'storage/unauthorized') {
-        msg = 'Permission denied by Firebase Storage rules. Sign in above and publish storage.rules.';
-      } else if (code === 'storage/bucket-not-found') {
-        msg = `Storage bucket "${activeConfig.storageBucket}" was not found. Click Get Started under Build → Storage in Firebase Console.`;
-      }
+      const msg = formatStorageError(err);
       lastError = msg;
       emitStatus();
-      return { ok: false, error: msg, code };
+      return { ok: false, error: msg, code: String(err?.code || '') };
     }
   }
 
   async function deleteStorageFile(fullPath) {
     ensureStorage();
     if (!fullPath) throw new Error('File path is required.');
-    await sdk.storage.deleteObject(sdk.storage.ref(storage, fullPath));
+    try {
+      await sdk.storage.deleteObject(sdk.storage.ref(storage, fullPath));
+    } catch (err) {
+      const wrapped = new Error(formatStorageError(err));
+      wrapped.code = err?.code || '';
+      throw wrapped;
+    }
     return { deleted: true, fullPath };
   }
 

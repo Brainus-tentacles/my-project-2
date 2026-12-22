@@ -2151,8 +2151,9 @@ export function renderImportExport(container, { store, openViewer, toast, autoSy
       fbStorageLoaded = false;
       await loadFirebaseStorageListing(targetSub);
     } catch (err) {
-      fbError = err?.message || 'Firebase Storage upload failed';
-      toast(fbError);
+      fbStorageError = err?.message || 'Firebase Storage upload failed';
+      fbError = fbStorageError;
+      toast(fbStorageError);
     } finally {
       fbBusyText = '';
       draw();
@@ -2202,8 +2203,19 @@ export function renderImportExport(container, { store, openViewer, toast, autoSy
     const subSegs = fbStorageSubfolder.split('/').filter(Boolean);
     const parentSub = subSegs.length > 1 ? subSegs.slice(0, -1).join('/') : '';
 
-    if (storageEnabled && status.connected && !fbStorageLoaded && !fbStorageLoading && !fbStorageError) {
-      loadFirebaseStorageListing(fbStorageSubfolder);
+    if (
+      storageEnabled &&
+      status.connected &&
+      (!cfg.requireAuth || user) &&
+      !fbStorageLoaded &&
+      !fbStorageLoading &&
+      !fbStorageError
+    ) {
+      queueMicrotask(() => {
+        if (activeTab === 'firebase' && !fbStorageLoaded && !fbStorageLoading) {
+          loadFirebaseStorageListing(fbStorageSubfolder);
+        }
+      });
     }
     if (configured && status.connected && !fbFcmDevicesLoaded) {
       loadFcmDevices();
@@ -2815,6 +2827,8 @@ export function renderImportExport(container, { store, openViewer, toast, autoSy
       if (!store.getState().senderIdentity && (signedUser.displayName || signedUser.email)) {
         store.setSenderIdentity(signedUser.displayName || signedUser.email.split('@')[0]);
       }
+      fbStorageLoaded = false;
+      fbStorageError = '';
       autoSync?.refreshStatus?.();
       toast(`Signed in to Firebase${signedUser.displayName ? ` as ${signedUser.displayName}` : signedUser.email ? ` (${signedUser.email})` : ''}`);
       await autoSync?.syncNow?.({ reason: 'firebase-signin', force: true });
