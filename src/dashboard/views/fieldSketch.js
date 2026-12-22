@@ -36,6 +36,9 @@ export function renderFieldSketch(container, { store, toast, onBackToSheet }) {
   let dragDraftSketch = null;
   let svgRafId = null;
   let pendingSummaryUpdate = false;
+  let pendingGeomUpdate = false;
+  let cachedSvgRect = null;
+  let destroyed = false;
 
   const getSketch = () => {
     if (dragDraftSketch) return dragDraftSketch;
@@ -137,7 +140,7 @@ export function renderFieldSketch(container, { store, toast, onBackToSheet }) {
     `;
   }
 
-  function buildSvgInner(sk) {
+  function buildGeometryInner(sk) {
     const vertices = sk.vertices || [];
     const walls = sk.walls || [];
     const markers = sk.markers || [];
@@ -241,9 +244,15 @@ export function renderFieldSketch(container, { store, toast, onBackToSheet }) {
       `;
     }).join('');
 
-    // Live draw preview line & snap cursor
-    let previewMarkup = '';
-    if (activeTool === 'draw' && hoverSnap) {
+    return `${bldgMarkup}${wallMarkup}${vertexMarkup}${markerMarkup}`;
+  }
+
+  function buildPreviewInner(sk) {
+    if (!hoverSnap) return '';
+    if (activeTool === 'draw') {
+      const vertices = sk.vertices || [];
+      const vMap = new Map(vertices.map((v) => [v.id, v]));
+      let previewMarkup = '';
       if (chainVertexId && vMap.has(chainVertexId)) {
         const from = vMap.get(chainVertexId);
         const dPx = dist2D(from, hoverSnap);
@@ -267,10 +276,15 @@ export function renderFieldSketch(container, { store, toast, onBackToSheet }) {
       previewMarkup += `
         <circle cx="${hoverSnap.x}" cy="${hoverSnap.y}" r="${hoverSnap.snappedVertexId ? 9 : 4.5}" class="sk-cursor-snap ${hoverSnap.snapType === 'close' ? 'is-close' : ''}" pointer-events="none" />
       `;
-    } else if (activeTool.startsWith('marker-') && hoverSnap) {
-      previewMarkup = `<circle cx="${hoverSnap.x}" cy="${hoverSnap.y}" r="8" class="sk-cursor-snap" pointer-events="none" />`;
+      return previewMarkup;
     }
+    if (activeTool.startsWith('marker-')) {
+      return `<circle cx="${hoverSnap.x}" cy="${hoverSnap.y}" r="8" class="sk-cursor-snap" pointer-events="none" />`;
+    }
+    return '';
+  }
 
+  function buildStaticInner(sk) {
     return `
       <defs>
         <pattern id="sk-hatch" width="10" height="10" patternTransform="rotate(45 0 0)" patternUnits="userSpaceOnUse">
@@ -278,30 +292,54 @@ export function renderFieldSketch(container, { store, toast, onBackToSheet }) {
         </pattern>
       </defs>
       ${buildGridMarkup(sk)}
-      ${bldgMarkup}
-      ${wallMarkup}
-      ${vertexMarkup}
-      ${markerMarkup}
-      ${previewMarkup}
       ${buildNorthArrowMarkup(sk)}
       ${buildLegendMarkup()}
     `;
   }
 
-  function updateSvgOnly() {
-    const svg = container.querySelector('#sk-svg');
-    if (!svg) return;
-    svg.innerHTML = buildSvgInner(getSketch());
+  function buildSvgInner(sk) {
+    return `
+      <g id="sk-layer-static">${buildStaticInner(sk)}</g>
+      <g id="sk-layer-geometry">${buildGeometryInner(sk)}</g>
+      <g id="sk-layer-preview">${buildPreviewInner(sk)}</g>
+    `;
   }
 
-  function scheduleSvgUpdate(includeSummary = false) {
+  function updateSvgOnly(includeGeometry = true) {
+    if (destroyed) return;
+    const sk = getSketch();
+    if (includeGeometry) {
+      const geomEl = container.querySelector('#sk-layer-geometry');
+      if (geomEl) {
+        geomEl.innerHTML = buildGeometryInner(sk);
+      } else {
+        const svg = container.querySelector('#sk-svg');
+        if (svg) svg.innerHTML = buildSvgInner(sk);
+        return;
+      }
+    }
+    const prevEl = container.querySelector('#sk-layer-preview');
+    if (prevEl) {
+      prevEl.innerHTML = buildPreviewInner(sk);
+    } else {
+      const svg = container.querySelector('#sk-svg');
+      if (svg) svg.innerHTML = buildSvgInner(sk);
+    }
+  }
+
+  function scheduleSvgUpdate(includeSummary = false, includeGeometry = includeSummary) {
+    if (destroyed) return;
     if (includeSummary) pendingSummaryUpdate = true;
+    if (includeGeometry) pendingGeomUpdate = true;
     if (svgRafId !== null) return;
     svgRafId = requestAnimationFrame(() => {
       svgRafId = null;
+      if (destroyed) return;
       const doSummary = pendingSummaryUpdate;
+      const doGeom = pendingGeomUpdate;
       pendingSummaryUpdate = false;
-      updateSvgOnly();
+      pendingGeomUpdate = false;
+      updateSvgOnly(doGeom);
       if (doSummary) updateSummaryOnly();
     });
   }
@@ -764,9 +802,20 @@ export function renderFieldSketch(container, { store, toast, onBackToSheet }) {
       }
     });
 
+    svg.addEventListener('pointerenter', () => {
+      cachedSvgRect = svg.getBoundingClientRect();
+    });
+
     svg.addEventListener('pointermove', (e) => {
       const sk = getSketch();
-      const raw = getSvgCoords(svg, e.clientX, e.clientY);
+      const rect = cachedSvgRect || svg.getBoundingClientRect();
+      cachedSvgRect = rect;
+      const raw = rect.width && rect.height
+        ? {
+            x: Math.max(12, Math.min(CANVAS_W - 12, ((e.clientX - rect.left) / rect.width) * CANVAS_W)),
+            y: Math.max(12, Math.min(CANVAS_H - 12, ((e.clientY - rect.top) / rect.height) * CANVAS_H))
+          }
+        : getSvgCoords(svg, e.clientX, e.clientY);
 
       if (dragState) {
         const snap = snapPoint(raw.x, raw.y, {
@@ -783,13 +832,13 @@ export function renderFieldSketch(container, { store, toast, onBackToSheet }) {
             v.id === dragState.id ? { ...v, x: snap.x, y: snap.y } : v
           );
           dragDraftSketch = { ...sk, vertices };
-          scheduleSvgUpdate(true);
+          scheduleSvgUpdate(true, true);
         } else if (dragState.type === 'marker') {
           const markers = (sk.markers || []).map((m) =>
             m.id === dragState.id ? { ...m, x: snap.x, y: snap.y } : m
           );
           dragDraftSketch = { ...sk, markers };
-          scheduleSvgUpdate(false);
+          scheduleSvgUpdate(false, true);
         }
         return;
       }
@@ -806,14 +855,15 @@ export function renderFieldSketch(container, { store, toast, onBackToSheet }) {
           orthoMode: activeTool === 'draw' && (sk.orthoMode || shiftHeld),
           preferredVertexId: chainStartId
         });
-        scheduleSvgUpdate(false);
+        scheduleSvgUpdate(false, false);
       }
     });
 
     svg.addEventListener('pointerleave', () => {
+      cachedSvgRect = null;
       if (!dragState && hoverSnap) {
         hoverSnap = null;
-        updateSvgOnly();
+        updateSvgOnly(false);
       }
     });
 
@@ -862,7 +912,11 @@ export function renderFieldSketch(container, { store, toast, onBackToSheet }) {
         if (hitVertex) {
           pushUndo(sk);
           dragState = { type: 'vertex', id: hitVertex.id, startX: raw.x, startY: raw.y, moved: false };
-          svg.setPointerCapture?.(e.pointerId);
+          try {
+            svg.setPointerCapture?.(e.pointerId);
+          } catch {
+            // Ignore pointer capture errors
+          }
           return;
         }
         // Check marker hit
@@ -871,8 +925,12 @@ export function renderFieldSketch(container, { store, toast, onBackToSheet }) {
           pushUndo(sk);
           selectedMarkerId = hitMarker.id;
           dragState = { type: 'marker', id: hitMarker.id, startX: raw.x, startY: raw.y, moved: false };
-          svg.setPointerCapture?.(e.pointerId);
-          updateSvgOnly();
+          try {
+            svg.setPointerCapture?.(e.pointerId);
+          } catch {
+            // Ignore pointer capture errors
+          }
+          updateSvgOnly(true);
           return;
         }
         // Check wall hit
@@ -974,20 +1032,26 @@ export function renderFieldSketch(container, { store, toast, onBackToSheet }) {
       draw();
     });
 
-    svg.addEventListener('pointerup', () => {
-      if (dragState) {
-        const draft = dragDraftSketch;
-        dragDraftSketch = null;
-        if (!dragState.moved) {
-          history.pop();
-        } else if (draft) {
-          store.updateFieldBookSketch({
-            ...(dragState.type === 'vertex' ? { vertices: draft.vertices } : { markers: draft.markers })
-          });
-        }
-        dragState = null;
-        draw();
+    const finishDrag = (commit) => {
+      if (!dragState) return;
+      const draft = dragDraftSketch;
+      const dragType = dragState.type;
+      const didMove = dragState.moved;
+      dragDraftSketch = null;
+      dragState = null;
+      if (!didMove || !commit) {
+        history.pop();
+      } else if (draft) {
+        store.updateFieldBookSketch({
+          ...(dragType === 'vertex' ? { vertices: draft.vertices } : { markers: draft.markers })
+        });
       }
+      draw();
+    };
+    svg.addEventListener('pointerup', () => finishDrag(true));
+    svg.addEventListener('pointercancel', () => finishDrag(false));
+    svg.addEventListener('lostpointercapture', () => {
+      if (dragState) finishDrag(true);
     });
 
     svg.addEventListener('dblclick', (e) => {
@@ -1002,9 +1066,10 @@ export function renderFieldSketch(container, { store, toast, onBackToSheet }) {
   }
 
   function handleKeyDown(e) {
+    if (destroyed) return;
     if (e.key === 'Shift') {
       shiftHeld = true;
-      updateSvgOnly();
+      updateSvgOnly(false);
       return;
     }
     const tag = e.target?.tagName;
@@ -1031,9 +1096,10 @@ export function renderFieldSketch(container, { store, toast, onBackToSheet }) {
   }
 
   function handleKeyUp(e) {
+    if (destroyed) return;
     if (e.key === 'Shift') {
       shiftHeld = false;
-      updateSvgOnly();
+      updateSvgOnly(false);
     }
   }
 
@@ -1043,11 +1109,14 @@ export function renderFieldSketch(container, { store, toast, onBackToSheet }) {
   draw();
 
   return () => {
+    destroyed = true;
     if (svgRafId !== null) {
       cancelAnimationFrame(svgRafId);
       svgRafId = null;
     }
     dragDraftSketch = null;
+    dragState = null;
+    cachedSvgRect = null;
     window.removeEventListener('keydown', handleKeyDown);
     window.removeEventListener('keyup', handleKeyUp);
   };

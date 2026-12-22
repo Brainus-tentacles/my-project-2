@@ -28,6 +28,9 @@ export function renderFieldNotes(container, { store, openViewer, toast }) {
   let category = 'All';
   let editingId = null;
   let formOpen = false;
+  let searchDebounceTimer = null;
+  let flashTimer = null;
+  let destroyed = false;
 
   // Track collapsed sections in Field Book
   const collapsedSections = new Set();
@@ -45,7 +48,11 @@ export function renderFieldNotes(container, { store, openViewer, toast }) {
     const t = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
     el.textContent = `✓ Saved ${t}`;
     el.classList.add('is-flash');
-    setTimeout(() => el.classList.remove('is-flash'), 700);
+    if (flashTimer) clearTimeout(flashTimer);
+    flashTimer = setTimeout(() => {
+      flashTimer = null;
+      el.classList.remove('is-flash');
+    }, 700);
   }
 
   function renderTabsHeader(project) {
@@ -951,7 +958,17 @@ export function renderFieldNotes(container, { store, openViewer, toast }) {
               <span>Point Ref</span>
               <select class="input" name="pointRef">
                 <option value="">None</option>
-                ${pts.map((p) => `<option value="${escapeHtml(p.number)}" ${Number(editNote?.pointRef) === Number(p.number) ? 'selected' : ''}>Pt ${escapeHtml(p.number)} — ${escapeHtml(p.code)}</option>`).join('')}
+                ${(() => {
+                  const capped = pts.slice(0, 500);
+                  const editRef = editNote?.pointRef;
+                  const extra =
+                    editRef !== null && editRef !== undefined && !capped.some((p) => Number(p.number) === Number(editRef))
+                      ? pts.filter((p) => Number(p.number) === Number(editRef))
+                      : [];
+                  return [...extra, ...capped]
+                    .map((p) => `<option value="${escapeHtml(p.number)}" ${Number(editRef) === Number(p.number) ? 'selected' : ''}>Pt ${escapeHtml(p.number)} — ${escapeHtml(p.code)}</option>`)
+                    .join('');
+                })()}
               </select>
             </label>
             <label class="field">
@@ -1018,12 +1035,21 @@ export function renderFieldNotes(container, { store, openViewer, toast }) {
     searchInput?.addEventListener('input', (e) => {
       search = e.target.value;
       const pos = e.target.selectionStart;
-      renderQuickNotes(host, store.getActiveProject());
-      const next = host.querySelector('#fn-search');
-      if (next) {
-        next.focus();
-        next.setSelectionRange(pos, pos);
-      }
+      if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
+      searchDebounceTimer = setTimeout(() => {
+        searchDebounceTimer = null;
+        if (destroyed || activeTab !== 'quick') return;
+        renderQuickNotes(host, store.getActiveProject());
+        const next = host.querySelector('#fn-search');
+        if (next) {
+          next.focus();
+          try {
+            next.setSelectionRange(pos, pos);
+          } catch {
+            // Ignore on unsupported input types
+          }
+        }
+      }, 120);
     });
 
     host.querySelectorAll('[data-cat]').forEach((btn) => {
@@ -1102,6 +1128,15 @@ export function renderFieldNotes(container, { store, openViewer, toast }) {
   draw();
 
   return () => {
+    destroyed = true;
+    if (searchDebounceTimer) {
+      clearTimeout(searchDebounceTimer);
+      searchDebounceTimer = null;
+    }
+    if (flashTimer) {
+      clearTimeout(flashTimer);
+      flashTimer = null;
+    }
     cleanupSketch();
   };
 }

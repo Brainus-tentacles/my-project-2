@@ -18,8 +18,6 @@ function createMiniPlotRenderer(hostEl, getProject) {
   let rafId = null;
   let cachedBoundsKey = '';
   let cachedCadBounds = null;
-  let cachedPtsBoundsKey = '';
-  let cachedPtsBounds = null;
 
   function getCachedPoly(ent) {
     let cached = polylineCache.get(ent);
