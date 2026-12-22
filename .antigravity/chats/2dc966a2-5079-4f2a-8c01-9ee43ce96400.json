@@ -1324,6 +1324,18 @@
       "created_at": "2026-12-22T12:50:01.137Z",
       "sender": "ios",
       "is_cancelled": false
+    },
+    {
+      "id": "f33d7102-5988-44ad-a317-7e7d6eb656e7",
+      "role": "agent",
+      "content": "Updated `DEFAULT_FIREBASE_VAPID_KEY` in [firebaseConfig.js](https://github.com/Brainus-tentacles/my-project-2/blob/main/src/dashboard/firebaseConfig.js) to your new **`jchat-chat`** Web Push VAPID public key (verified valid 65-byte uncompressed P-256 key, `0x04` prefix). Saved automatically.\n\n- `npm test`: **87/87 passing**.\n\n### Next Step\nEverything for **`jchat-chat`** (project config, Storage rules/CORS, FCM VAPID key, `.firebaserc`) is now saved in the repo. The only remaining item is pasting your **`apiKey`** (`AIza...`) into **Import / Export → 🔥 Firebase → Web API Key** in the app (since the chat strips API keys):\nhttps://antigravity.luch.dev/site/f7661516-3350-4c18-a296-739209d96769/d43034b2c447ab84ac26f9ab/",
+      "status": "completed",
+      "model": "gemini-helium-high",
+      "client_type": "gemini-bridge",
+      "parent_message_id": "616a0a9c-8a0d-4f0e-a531-8f0385acc57a",
+      "created_at": "2026-12-22T12:50:21.923Z",
+      "sender": "macOS",
+      "is_cancelled": false
     }
   ]
 }
