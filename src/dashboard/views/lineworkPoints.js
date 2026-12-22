@@ -80,6 +80,7 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
   const GROUP_ROW_CAP = 80;
   let tableRowLimit = TABLE_ROW_CAP;
   let searchDebounceTimer = null;
+  let destroyed = false;
   let lastSmartCacheSig = '';
   let lastSmartCacheResult = null;
 
@@ -280,11 +281,14 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
     let moved = 0;
     let rafId = null;
     let cachedRect = null;
+    const pointers = new Map();
+    let pinch = null;
 
     const scheduleRedraw = () => {
-      if (rafId !== null) return;
+      if (destroyed || rafId !== null) return;
       rafId = requestAnimationFrame(() => {
         rafId = null;
+        if (destroyed || !canvas.isConnected) return;
         redrawFn();
       });
     };
@@ -311,8 +315,29 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
     }, { passive: false });
 
     canvas.addEventListener('pointerdown', (e) => {
-      canvas.setPointerCapture?.(e.pointerId);
+      try {
+        canvas.setPointerCapture?.(e.pointerId);
+      } catch {
+        // Ignore unsupported/synthetic pointer capture errors
+      }
       cachedRect = canvas.getBoundingClientRect();
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pointers.size === 2) {
+        const [a, b] = Array.from(pointers.values());
+        const metrics = canvas._viewMetrics;
+        const midX = (a.x + b.x) / 2 - cachedRect.left;
+        const midY = (a.y + b.y) / 2 - cachedRect.top;
+        pinch = {
+          startDist: Math.max(12, Math.hypot(b.x - a.x, b.y - a.y)),
+          startZoom: cam.zoom,
+          worldE: metrics && metrics.scale > 0 ? metrics.midE + (midX - metrics.width / 2) / metrics.scale : 0,
+          worldN: metrics && metrics.scale > 0 ? metrics.midN - (midY - metrics.height / 2) / metrics.scale : 0
+        };
+        dragging = false;
+        moved = 999;
+        return;
+      }
+      if (pointers.size > 2) return;
       dragging = true;
       startX = e.clientX;
       startY = e.clientY;
@@ -322,6 +347,26 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
     });
 
     canvas.addEventListener('pointermove', (e) => {
+      if (pointers.has(e.pointerId)) {
+        pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      }
+      if (pointers.size >= 2 && pinch) {
+        const [a, b] = Array.from(pointers.values());
+        const rect = cachedRect || canvas.getBoundingClientRect();
+        const metrics = canvas._viewMetrics;
+        const dist = Math.max(12, Math.hypot(b.x - a.x, b.y - a.y));
+        const nextZoom = Math.min(Math.max(pinch.startZoom * (dist / pinch.startDist), 0.25), 25);
+        cam.zoom = nextZoom;
+        if (metrics && metrics.baseScale > 0) {
+          const midX = (a.x + b.x) / 2 - rect.left;
+          const midY = (a.y + b.y) / 2 - rect.top;
+          const nextScale = metrics.baseScale * nextZoom;
+          cam.panE = pinch.worldE - (midX - metrics.width / 2) / nextScale - metrics.baseMidE;
+          cam.panN = pinch.worldN + (midY - metrics.height / 2) / nextScale - metrics.baseMidN;
+        }
+        scheduleRedraw();
+        return;
+      }
       if (!dragging) return;
       const dx = e.clientX - startX;
       const dy = e.clientY - startY;
@@ -334,20 +379,26 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
       }
     });
 
-    canvas.addEventListener('pointerup', (e) => {
+    const endPointer = (e) => {
+      const wasPinching = Boolean(pinch);
+      pointers.delete(e.pointerId);
+      if (pointers.size < 2) pinch = null;
+      if (wasPinching) {
+        dragging = false;
+        cachedRect = null;
+        return;
+      }
       if (!dragging) return;
       dragging = false;
-      if (moved < 6 && typeof onPointTap === 'function') {
+      if (e.type === 'pointerup' && moved < 6 && typeof onPointTap === 'function') {
         const rect = cachedRect || canvas.getBoundingClientRect();
         onPointTap(e.clientX - rect.left, e.clientY - rect.top);
       }
       cachedRect = null;
-    });
-
-    canvas.addEventListener('pointercancel', () => {
-      dragging = false;
-      cachedRect = null;
-    });
+    };
+    canvas.addEventListener('pointerup', endPointer);
+    canvas.addEventListener('pointercancel', endPointer);
+    canvas.addEventListener('lostpointercapture', endPointer);
   }
 
   function renderPreviewCanvas(canvas, project, groups, specs) {
@@ -507,6 +558,14 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
     // Draw selected/isolated points (or all points when nothing selected yet)
     const activeDrawGroups = selectedGroups.length > 0 ? selectedGroups : groups;
     const hitPoints = [];
+    const totalDrawPts = activeDrawGroups.reduce((sum, g) => sum + g.points.length, 0);
+    const drawCbLabels = totalDrawPts <= 250;
+
+    if (drawCbLabels) {
+      ctx.font = '700 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+    }
 
     for (const g of activeDrawGroups) {
       for (const p of g.points) {
@@ -517,6 +576,8 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
 
         hitPoints.push({ x: sp.x, y: sp.y, number: ptNum, codeKey: g.key });
 
+        if (sp.x < -12 || sp.x > width + 12 || sp.y < -12 || sp.y > height + 12) continue;
+
         ctx.beginPath();
         ctx.arc(sp.x, sp.y, isExcluded ? 3.5 : 5, 0, Math.PI * 2);
         ctx.fillStyle = isExcluded ? '#FFFFFF' : g.color;
@@ -525,13 +586,17 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
         ctx.strokeStyle = isExcluded ? '#94A3B8' : '#181615';
         ctx.stroke();
 
-        // Point number label
-        ctx.font = '700 10px ui-monospace, SFMono-Regular, Menlo, monospace';
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'middle';
-        ctx.fillStyle = isExcluded ? '#94A3B8' : '#181615';
-        const badge = seqIdx ? ` (#${seqIdx})` : '';
-        ctx.fillText(`${ptNum}${badge}`, sp.x + 7, sp.y - 4);
+        // Point number label (capped for smooth 60fps pan/zoom on large sites)
+        if (drawCbLabels || seqIdx) {
+          if (!drawCbLabels) {
+            ctx.font = '700 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'middle';
+          }
+          ctx.fillStyle = isExcluded ? '#94A3B8' : '#181615';
+          const badge = seqIdx ? ` (#${seqIdx})` : '';
+          ctx.fillText(`${ptNum}${badge}`, sp.x + 7, sp.y - 4);
+        }
       }
     }
 
@@ -635,7 +700,13 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
 
     const connectedNums = new Set(activeProposals.flatMap((p) => p.pointNumbers));
 
-    // Dimmed skipped/unconnected points
+    // Dimmed skipped/unconnected points (label-capped for smooth 60fps pan/zoom)
+    const drawDimLabels = allPts.length <= 220;
+    if (drawDimLabels) {
+      ctx.font = '600 9px ui-monospace, monospace';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+    }
     for (const p of allPts) {
       if (connectedNums.has(Number(p.number))) continue;
       const sp = toScreen(p.easting, p.northing);
@@ -644,11 +715,10 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
       ctx.arc(sp.x, sp.y, 3.2, 0, Math.PI * 2);
       ctx.fillStyle = 'rgba(100, 116, 139, 0.35)';
       ctx.fill();
-      ctx.font = '600 9px ui-monospace, monospace';
-      ctx.fillStyle = 'rgba(100, 116, 139, 0.65)';
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(String(p.number), sp.x + 5, sp.y - 2);
+      if (drawDimLabels) {
+        ctx.fillStyle = 'rgba(100, 116, 139, 0.65)';
+        ctx.fillText(String(p.number), sp.x + 5, sp.y - 2);
+      }
     }
 
     // Draw proposed linework
@@ -836,6 +906,7 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
   }
 
   function draw() {
+    if (destroyed) return;
     const project = store.getActiveProject();
     if (!project) {
       container.innerHTML = `<div class="empty-state">Select a project first.</div>`;
@@ -2387,6 +2458,7 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
       if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
       searchDebounceTimer = setTimeout(() => {
         searchDebounceTimer = null;
+        if (destroyed) return;
         draw();
         const next = container.querySelector('#lp-search');
         if (next) {
@@ -3106,6 +3178,7 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
         });
       } finally {
         smartAIBusy = false;
+        if (destroyed) return;
         draw();
         const stream = container.querySelector('#sm-ai-stream');
         if (stream) stream.scrollTop = stream.scrollHeight;
@@ -3197,12 +3270,27 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
         const msg = smartAIMessages.find((m) => m.id === msgId);
         if (!msg?.result?.actions) return;
         let count = 0;
+        const learnBatch = [];
         for (const act of msg.result.actions) {
           if (msg.appliedIds.has(act.id)) continue;
-          if (applySingleAIAction(act)) {
+          if (act.type === 'learn_code') {
+            learnBatch.push({
+              code: act.code,
+              categoryId: act.categoryId,
+              label: act.codeLabel || '',
+              layer: act.layer || FEATURE_CATEGORIES[act.categoryId]?.layer || 'Topo',
+              closed: typeof act.closed === 'boolean' ? act.closed : null,
+              splitParallel: typeof act.splitParallel === 'boolean' ? act.splitParallel : null
+            });
+            msg.appliedIds.add(act.id);
+            count++;
+          } else if (applySingleAIAction(act)) {
             msg.appliedIds.add(act.id);
             count++;
           }
+        }
+        if (learnBatch.length > 0) {
+          store.learnCodesBatch(learnBatch);
         }
         toast(`Applied ${count} AI recommendation${count === 1 ? '' : 's'}`);
         draw();
@@ -3733,6 +3821,7 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
   draw();
 
   return () => {
+    destroyed = true;
     if (searchDebounceTimer) {
       clearTimeout(searchDebounceTimer);
       searchDebounceTimer = null;
