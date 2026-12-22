@@ -13,6 +13,77 @@ const MESSENGER_CHANNEL = 'fieldops_messenger_v1';
 export const NOTE_CATEGORIES = ['Control', 'Boundary', 'Topo', 'Utility', 'General'];
 export const PROJECT_STATUSES = ['Active', 'Review', 'Completed', 'On Hold'];
 export const POINT_LAYERS = ['Control', 'Boundary', 'Road', 'Utility', 'Topo'];
+export const POINT_LAYER_COLORS = {
+  Control: '#DC2626',
+  Boundary: '#4E3BC9',
+  Road: '#374151',
+  Utility: '#0D9488',
+  Topo: '#D97706'
+};
+export const POINT_LAYER_PALETTE = [
+  '#4E3BC9',
+  '#DC2626',
+  '#0D9488',
+  '#D97706',
+  '#2563EB',
+  '#16A34A',
+  '#EA580C',
+  '#7C3AED',
+  '#DB2777',
+  '#0891B2',
+  '#65A30D',
+  '#374151'
+];
+
+export function getPointLayerColor(layerName = 'Topo', projectPointLayers = []) {
+  const clean = String(layerName || 'Topo').trim() || 'Topo';
+  if (Array.isArray(projectPointLayers)) {
+    const match = projectPointLayers.find((l) => l && l.name === clean && l.color);
+    if (match) return match.color;
+  }
+  if (POINT_LAYER_COLORS[clean]) return POINT_LAYER_COLORS[clean];
+  let hash = 0;
+  for (let i = 0; i < clean.length; i++) {
+    hash = ((hash << 5) - hash + clean.charCodeAt(i)) | 0;
+  }
+  return POINT_LAYER_PALETTE[Math.abs(hash) % POINT_LAYER_PALETTE.length];
+}
+
+export function isPointLayerVisible(project, layerName = 'Topo') {
+  const clean = String(layerName || 'Topo').trim() || 'Topo';
+  const list = project?.pointLayers;
+  if (!Array.isArray(list) || list.length === 0) return true;
+  const found = list.find((l) => l && l.name === clean);
+  return found ? found.visible !== false : true;
+}
+
+function normalizePointLayersList(rawLayers = [], points = []) {
+  const map = new Map();
+  if (Array.isArray(rawLayers)) {
+    for (const raw of rawLayers) {
+      const name = String(raw?.name || '').trim();
+      if (!name || map.has(name)) continue;
+      map.set(name, {
+        name,
+        color: String(raw.color || '').trim() || getPointLayerColor(name),
+        visible: raw.visible !== false
+      });
+    }
+  }
+  if (Array.isArray(points)) {
+    for (const p of points) {
+      const name = String(p?.layer || 'Topo').trim() || 'Topo';
+      if (!map.has(name)) {
+        map.set(name, {
+          name,
+          color: getPointLayerColor(name),
+          visible: true
+        });
+      }
+    }
+  }
+  return Array.from(map.values());
+}
 export const LEARNED_CODE_CATEGORIES = [
   'road',
   'sidewalk',
