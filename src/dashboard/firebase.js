@@ -431,7 +431,10 @@ export function createFirebaseClient({
     app = sdk.app.initializeApp(webCfg, appName);
     db = sdk.firestore.getFirestore(app);
     auth = sdk.auth?.getAuth ? sdk.auth.getAuth(app) : null;
-    storage = norm.storageBucket && sdk.storage?.getStorage ? sdk.storage.getStorage(app) : null;
+    storage =
+      norm.storageBucket && sdk.storage?.getStorage
+        ? sdk.storage.getStorage(app, `gs://${norm.storageBucket}`)
+        : null;
     fcmToken = norm.fcmToken || '';
     lastError = '';
 
@@ -775,10 +778,25 @@ export function createFirebaseClient({
     }
   }
 
+  function extractServerResponse(err) {
+    const raw = err?.customData?.serverResponse || err?.serverResponse || '';
+    if (!raw) return '';
+    try {
+      const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      const msg = parsed?.error?.message || parsed?.message || '';
+      const status = parsed?.error?.code || parsed?.code || '';
+      if (msg) return status ? `HTTP ${status}: ${msg}` : String(msg);
+    } catch {
+      // Non-JSON response body
+    }
+    return String(raw).trim().slice(0, 220);
+  }
+
   function formatStorageError(err) {
     const code = String(err?.code || '');
     const bucket = activeConfig?.storageBucket || '';
     const baseMsg = String(err?.message || '').trim();
+    const serverDetail = extractServerResponse(err);
     switch (code) {
       case 'storage/unauthorized':
         return 'Permission denied (storage/unauthorized): Sign in under Firebase Crew Authentication above and publish storage.rules.';
@@ -797,9 +815,11 @@ export function createFirebaseClient({
       case 'storage/canceled':
         return 'Storage operation was canceled.';
       case 'storage/unknown':
-        return `Firebase Storage error (storage/unknown): ${baseMsg || 'Check that Storage is enabled, storage.rules are published, and CORS is configured.'}`;
+        return serverDetail
+          ? `Firebase Storage error (storage/unknown — ${serverDetail}). Check bucket "${bucket}" exists in Firebase Console → Storage, rules allow access, and CORS is configured.`
+          : `Firebase Storage error (storage/unknown): No readable server response for bucket "${bucket}". Common causes: (1) Storage bucket isn't created yet in Firebase Console → Build → Storage (requires Blaze plan), (2) bucket name mismatch (check exact gs:// name), or (3) CORS/network block.`;
       default:
-        return baseMsg || 'Firebase Storage request failed.';
+        return serverDetail ? `${baseMsg} (${serverDetail})` : baseMsg || 'Firebase Storage request failed.';
     }
   }
 

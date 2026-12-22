@@ -426,6 +426,27 @@ test('firebase: Auth (Email/Password, Google, Guest, Sign Out) and Storage (Uplo
   assert.equal(deniedCheck.ok, false);
   assert.match(deniedCheck.error, /storage\.rules/i);
 
+  // Unwraps customData.serverResponse on storage/unknown
+  const unknownSdk = {
+    ...mock.sdk,
+    storage: {
+      ...mock.sdk.storage,
+      listAll: async () => {
+        const e = new Error('An unknown error occurred, please check the error payload for server response.');
+        e.code = 'storage/unknown';
+        e.customData = {
+          serverResponse: JSON.stringify({ error: { code: 404, message: 'Not Found.' } })
+        };
+        throw e;
+      }
+    }
+  };
+  const unknownClient = createFirebaseClient({ sdkLoader: async () => unknownSdk });
+  await unknownClient.connect(SAMPLE_CONFIG);
+  const unknownCheck = await unknownClient.testStorageConnection();
+  assert.equal(unknownCheck.ok, false);
+  assert.match(unknownCheck.error, /HTTP 404: Not Found/i);
+
   await client.disconnect();
   assert.equal(client.getStatus().connected, false);
 });
