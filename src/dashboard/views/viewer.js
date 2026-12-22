@@ -268,6 +268,93 @@ export function renderViewer(
     return 10 * pow;
   }
 
+  function drawCodeBar() {
+    const project = getProject();
+    const pts = project?.points || [];
+    if (pts.length === 0) {
+      codeBar.classList.add('hidden');
+      codeBar.innerHTML = '';
+      return;
+    }
+
+    const groups = groupPointsByCode(pts, codeGroupMode);
+    const validKeys = new Set(groups.map((g) => g.key));
+    for (const k of Array.from(isolatedCodes)) {
+      if (!validKeys.has(k)) isolatedCodes.delete(k);
+    }
+
+    codeBar.classList.remove('hidden');
+    codeBar.innerHTML = `
+      <div class="cad-bar-row">
+        <span class="cad-bar-title">Point Codes (${groups.length})</span>
+        <select class="input input-sm" id="vw-code-mode" aria-label="Point code grouping mode">
+          ${CODE_GROUP_MODES.map((m) => `<option value="${m.id}" ${codeGroupMode === m.id ? 'selected' : ''}>${escapeHtml(m.label)}</option>`).join('')}
+        </select>
+        <div class="cad-layer-chips">
+          <button type="button" class="cad-layer-chip ${isolatedCodes.size === 0 ? 'is-on' : 'is-off'}" data-vw-iso-all="1">
+            <span>All (${pts.length})</span>
+          </button>
+          ${groups
+            .map((g) => {
+              const isOn = isolatedCodes.size === 0 || isolatedCodes.has(g.key);
+              const isSolo = isolatedCodes.has(g.key);
+              return `
+                <button type="button" class="cad-layer-chip ${isOn ? 'is-on' : 'is-off'} ${isSolo ? 'is-isolated' : ''}" data-vw-iso-code="${escapeHtml(g.key)}" title="Click to isolate ${escapeHtml(g.key)} (${g.count} pts)">
+                  <i class="legend-dot" style="background:${escapeHtml(g.color)}"></i>
+                  <span>${escapeHtml(g.key)} (${g.count})</span>
+                </button>
+              `;
+            })
+            .join('')}
+        </div>
+        ${isolatedCodes.size > 0 ? `
+          <label class="toggle-chip">
+            <input type="checkbox" id="vw-dim-others" ${dimOtherCodes ? 'checked' : ''} />
+            <span>Dim others</span>
+          </label>
+          <button type="button" class="btn btn-sm btn-secondary" id="vw-fit-iso">Fit Isolated</button>
+          <button type="button" class="btn btn-sm btn-secondary" id="vw-clear-iso">Show All</button>
+        ` : ''}
+      </div>
+    `;
+
+    codeBar.querySelector('#vw-code-mode')?.addEventListener('change', (e) => {
+      codeGroupMode = e.target.value;
+      isolatedCodes = new Set();
+      render();
+    });
+
+    codeBar.querySelector('[data-vw-iso-all]')?.addEventListener('click', () => {
+      isolatedCodes = new Set();
+      render();
+    });
+
+    codeBar.querySelectorAll('[data-vw-iso-code]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const key = btn.getAttribute('data-vw-iso-code');
+        if (isolatedCodes.has(key)) isolatedCodes.delete(key);
+        else isolatedCodes.add(key);
+        if (isolatedCodes.size === 1 && connectMode && !connectName) {
+          const grp = groups.find((g) => g.key === key);
+          if (grp) connectLayer = grp.layer;
+        }
+        render();
+      });
+    });
+
+    codeBar.querySelector('#vw-dim-others')?.addEventListener('change', (e) => {
+      dimOtherCodes = e.target.checked;
+      render();
+    });
+
+    codeBar.querySelector('#vw-fit-iso')?.addEventListener('click', fitToExtents);
+
+    codeBar.querySelector('#vw-clear-iso')?.addEventListener('click', () => {
+      isolatedCodes = new Set();
+      fitToExtents();
+    });
+  }
+
   function drawCadBar() {
     const project = getProject();
     const cadLayers = project?.cadLayers || [];
@@ -357,6 +444,152 @@ export function renderViewer(
     const project = getProject();
     const pts = project?.points || [];
     const cadEnts = project?.cadEntities || [];
+
+    if (connectMode) {
+      const byNum = new Map(pts.map((p) => [Number(p.number), p]));
+      const resolved = connectPts.map((n) => byNum.get(Number(n))).filter(Boolean);
+      const isClosed = connectClosed && resolved.length >= 3;
+      const len = computePolylineLength(resolved, isClosed);
+      const area = isClosed ? computePolygonArea(resolved) : null;
+      const isoList = Array.from(isolatedCodes);
+      const allGroups = groupPointsByCode(pts, codeGroupMode);
+      const targetCodes = isoList.length > 0 ? isoList : allGroups.filter((g) => g.canConnect).map((g) => g.key);
+      const autoPreview = buildLineworkSpecsFromCodes(pts, targetCodes, {
+        mode: codeGroupMode,
+        connectMode: autoConnectStyle,
+        orderMode: autoOrderMode,
+        closed: connectClosed
+      });
+
+      inspector.innerHTML = `
+        <div class="vw-connect-panel">
+          <div class="vw-connect-top">
+            <div>
+              <strong>🔗 Connect Linework Mode:</strong>
+              <span class="muted-small">Tap points on the plot in order to connect${isoList.length > 0 ? ` (isolated: ${escapeHtml(isoList.join(', '))})` : ''}, or auto-connect isolated codes below.</span>
+            </div>
+            <div class="vw-connect-actions">
+              <button type="button" class="btn btn-sm btn-secondary" id="vw-conn-undo" ${connectPts.length === 0 ? 'disabled' : ''}>Undo</button>
+              <button type="button" class="btn btn-sm btn-secondary" id="vw-conn-clear" ${connectPts.length === 0 ? 'disabled' : ''}>Clear</button>
+              <button type="button" class="btn btn-sm btn-secondary" id="vw-conn-done">Done</button>
+            </div>
+          </div>
+
+          <div class="vw-connect-form">
+            <input class="input input-sm" id="vw-conn-name" type="text" value="${escapeHtml(connectName)}" placeholder="${escapeHtml(isoList.length === 1 ? `${isoList[0]} Linework` : 'Linework name…')}" />
+            <select class="input input-sm" id="vw-conn-layer" aria-label="Linework layer">
+              ${POINT_LAYERS.map((l) => `<option value="${escapeHtml(l)}" ${connectLayer === l ? 'selected' : ''}>${escapeHtml(l)}</option>`).join('')}
+            </select>
+            <label class="toggle-chip">
+              <input type="checkbox" id="vw-conn-closed" ${connectClosed ? 'checked' : ''} />
+              <span>Closed</span>
+            </label>
+            <button type="button" class="btn btn-sm btn-primary" id="vw-conn-save" ${resolved.length < 2 ? 'disabled' : ''}>
+              Save Linework (${resolved.length} pts${resolved.length >= 2 ? ` • ${formatNumber(len, 1)} ft` : ''})
+            </button>
+          </div>
+
+          ${resolved.length > 0 ? `
+            <div class="vw-connect-seq mono">
+              ${connectPts.map((n) => `Pt ${n}`).join(' → ')}${isClosed ? ` → Pt ${connectPts[0]}` : ''}
+              ${area ? ` • Area: ${formatNumber(area.sqFt, 1)} sf (${formatNumber(area.acres, 4)} ac)` : ''}
+            </div>
+          ` : ''}
+
+          ${targetCodes.length > 0 ? `
+            <div class="vw-auto-connect-row">
+              <span class="ins-label">QUICK AUTO-CONNECT</span>
+              <select class="input input-sm" id="vw-auto-style" aria-label="Auto-connect style">
+                <option value="separate" ${autoConnectStyle === 'separate' ? 'selected' : ''}>One line per code</option>
+                <option value="combined" ${autoConnectStyle === 'combined' ? 'selected' : ''}>Combine into 1 line</option>
+              </select>
+              <select class="input input-sm" id="vw-auto-order" aria-label="Auto-connect order">
+                <option value="point-number" ${autoOrderMode === 'point-number' ? 'selected' : ''}>Pt # Asc</option>
+                <option value="point-number-desc" ${autoOrderMode === 'point-number-desc' ? 'selected' : ''}>Pt # Desc</option>
+                <option value="nearest-neighbor" ${autoOrderMode === 'nearest-neighbor' ? 'selected' : ''}>Nearest Neighbor</option>
+              </select>
+              <button type="button" class="btn btn-sm btn-secondary" id="vw-auto-connect-btn" ${autoPreview.specs.length === 0 ? 'disabled' : ''}>
+                ⚡ Auto-Connect ${isoList.length > 0 ? `Isolated (${autoPreview.specs.length})` : `All Codes (${autoPreview.specs.length})`}
+              </button>
+            </div>
+          ` : ''}
+        </div>
+      `;
+
+      inspector.querySelector('#vw-conn-name')?.addEventListener('input', (e) => {
+        connectName = e.target.value;
+      });
+      inspector.querySelector('#vw-conn-layer')?.addEventListener('change', (e) => {
+        connectLayer = e.target.value;
+      });
+      inspector.querySelector('#vw-conn-closed')?.addEventListener('change', (e) => {
+        connectClosed = e.target.checked;
+        render();
+      });
+      inspector.querySelector('#vw-conn-undo')?.addEventListener('click', () => {
+        connectPts = connectPts.slice(0, -1);
+        render();
+      });
+      inspector.querySelector('#vw-conn-clear')?.addEventListener('click', () => {
+        connectPts = [];
+        render();
+      });
+      inspector.querySelector('#vw-conn-done')?.addEventListener('click', () => {
+        connectMode = false;
+        connectPts = [];
+        const btn = container.querySelector('#vw-connect');
+        btn?.classList.remove('btn-primary');
+        btn?.classList.add('btn-secondary');
+        render();
+      });
+      inspector.querySelector('#vw-conn-save')?.addEventListener('click', () => {
+        if (resolved.length < 2) return;
+        const fallbackName = isoList.length === 1
+          ? `${isoList[0]} Linework`
+          : `Linework ${((project?.linework || []).length) + 1}`;
+        store.addLinework({
+          name: connectName.trim() || fallbackName,
+          layer: connectLayer,
+          closed: isClosed,
+          pointNumbers: [...connectPts]
+        });
+        toast(`Created linework "${connectName.trim() || fallbackName}" (${connectPts.length} pts)`);
+        connectPts = [];
+        connectName = '';
+        render();
+      });
+      inspector.querySelector('#vw-auto-style')?.addEventListener('change', (e) => {
+        autoConnectStyle = e.target.value;
+        drawInspector();
+      });
+      inspector.querySelector('#vw-auto-order')?.addEventListener('change', (e) => {
+        autoOrderMode = e.target.value;
+        drawInspector();
+      });
+      inspector.querySelector('#vw-auto-connect-btn')?.addEventListener('click', () => {
+        const res = buildLineworkSpecsFromCodes(pts, targetCodes, {
+          mode: codeGroupMode,
+          connectMode: autoConnectStyle,
+          orderMode: autoOrderMode,
+          closed: connectClosed
+        });
+        if (res.specs.length === 0) {
+          toast('Need at least 2 points in a selected code to connect');
+          return;
+        }
+        const created = store.addLineworkBatch(
+          res.specs.map((s) => ({
+            name: s.name,
+            layer: s.layer,
+            closed: s.closed,
+            pointNumbers: s.pointNumbers
+          }))
+        );
+        toast(`Created ${created.length} linework string${created.length === 1 ? '' : 's'} from code${created.length === 1 ? '' : 's'}`);
+        render();
+      });
+      return;
+    }
 
     if (measureMode) {
       if (measurePts.length === 2) {
@@ -651,20 +884,65 @@ export function renderViewer(
       ctx.restore();
     }
 
+    // Connect Mode draft polyline preview
+    if (connectMode && connectPts.length >= 2) {
+      const resolvedDraft = connectPts.map((num) => byNum.get(Number(num))).filter(Boolean);
+      if (resolvedDraft.length >= 2) {
+        ctx.save();
+        ctx.beginPath();
+        resolvedDraft.forEach((p, i) => {
+          const sp = worldToScreen(p.easting, p.northing);
+          if (i === 0) ctx.moveTo(sp.x, sp.y);
+          else ctx.lineTo(sp.x, sp.y);
+        });
+        if (connectClosed && resolvedDraft.length >= 3) {
+          ctx.closePath();
+          ctx.fillStyle = 'rgba(255, 107, 36, 0.14)';
+          ctx.fill();
+        }
+        ctx.strokeStyle = '#FF6B24';
+        ctx.lineWidth = 3.2;
+        ctx.setLineDash([8, 4]);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
     // Survey Points & Labels
     if (layers.points) {
+      const hasIso = isolatedCodes.size > 0;
+      const connectOrderMap = new Map();
+      connectPts.forEach((num, idx) => {
+        connectOrderMap.set(Number(num), idx + 1);
+      });
+
       for (const p of pts) {
+        const codeKey = extractPointCodeKey(p.code, codeGroupMode);
+        const isVisible = !hasIso || isolatedCodes.has(codeKey);
+        if (!isVisible && !dimOtherCodes) continue;
+
         const sp = worldToScreen(p.easting, p.northing);
-        const color = LAYER_COLORS[p.layer] || '#4E3BC9';
+        if (!isVisible && dimOtherCodes) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(sp.x, sp.y, 3.2, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(130, 125, 155, 0.25)';
+          ctx.fill();
+          ctx.restore();
+          continue;
+        }
+
+        const color = hasIso ? getCodeColor(codeKey) : (LAYER_COLORS[p.layer] || '#4E3BC9');
         const isSelected = Number(p.number) === Number(selectedPtNum);
         const isMeasured = measurePts.some((m) => m.label === `Pt ${p.number}`);
+        const connSeq = connectMode ? connectOrderMap.get(Number(p.number)) : null;
 
-        if (isSelected || isMeasured) {
+        if (isSelected || isMeasured || connSeq) {
           ctx.beginPath();
           ctx.arc(sp.x, sp.y, 12, 0, Math.PI * 2);
-          ctx.fillStyle = isMeasured ? 'rgba(255,107,36,0.22)' : 'rgba(78,59,201,0.22)';
+          ctx.fillStyle = isMeasured || connSeq ? 'rgba(255,107,36,0.22)' : 'rgba(78,59,201,0.22)';
           ctx.fill();
-          ctx.strokeStyle = isMeasured ? '#FF6B24' : '#4E3BC9';
+          ctx.strokeStyle = isMeasured || connSeq ? '#FF6B24' : '#4E3BC9';
           ctx.lineWidth = 2;
           ctx.stroke();
         }
@@ -691,6 +969,23 @@ export function renderViewer(
           ctx.stroke();
         }
 
+        if (connSeq) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(sp.x - 10, sp.y - 10, 8, 0, Math.PI * 2);
+          ctx.fillStyle = '#FF6B24';
+          ctx.fill();
+          ctx.strokeStyle = '#181615';
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+          ctx.fillStyle = '#FFFFFF';
+          ctx.font = '900 9.5px system-ui, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(String(connSeq), sp.x - 10, sp.y - 9.5);
+          ctx.restore();
+        }
+
         if (layers.labels) {
           ctx.font = '800 11px system-ui, -apple-system, sans-serif';
           ctx.textAlign = 'left';
@@ -704,6 +999,7 @@ export function renderViewer(
       }
     }
 
+    drawCodeBar();
     drawCadBar();
     drawInspector();
   }
@@ -732,9 +1028,10 @@ export function renderViewer(
 
   function findNearestPoint(sx, sy, maxRadius = 22) {
     const project = getProject();
+    const candidates = getActivePoints(project);
     let best = null;
     let bestDist = maxRadius;
-    for (const p of project?.points || []) {
+    for (const p of candidates) {
       const sp = worldToScreen(p.easting, p.northing);
       const d = Math.hypot(sp.x - sx, sp.y - sy);
       if (d <= bestDist) {
@@ -938,7 +1235,23 @@ export function renderViewer(
       const sy = e.clientY - rect.top;
       const hitPt = findNearestPoint(sx, sy);
 
-      if (measureMode) {
+      if (connectMode) {
+        if (hitPt) {
+          const num = Number(hitPt.number);
+          if (connectPts.length > 0 && connectPts[connectPts.length - 1] === num) {
+            connectPts = connectPts.slice(0, -1);
+          } else {
+            connectPts = [...connectPts, num];
+            if (connectPts.length === 1 && !connectName) {
+              const key = extractPointCodeKey(hitPt.code, codeGroupMode);
+              connectName = `${key} Linework`;
+              if (hitPt.layer && POINT_LAYERS.includes(hitPt.layer)) {
+                connectLayer = hitPt.layer;
+              }
+            }
+          }
+        }
+      } else if (measureMode) {
         let pick = hitPt
           ? { label: `Pt ${hitPt.number}`, easting: hitPt.easting, northing: hitPt.northing, elevation: hitPt.elevation || 0 }
           : findNearestCadVertex(sx, sy);
@@ -988,11 +1301,33 @@ export function renderViewer(
   container.querySelector('#vw-fit')?.addEventListener('click', fitToExtents);
 
   const measureBtn = container.querySelector('#vw-measure');
+  const connectBtn = container.querySelector('#vw-connect');
+
   measureBtn?.addEventListener('click', () => {
     measureMode = !measureMode;
     measurePts = [];
+    if (measureMode && connectMode) {
+      connectMode = false;
+      connectPts = [];
+      connectBtn?.classList.remove('btn-primary');
+      connectBtn?.classList.add('btn-secondary');
+    }
     measureBtn.classList.toggle('btn-primary', measureMode);
     measureBtn.classList.toggle('btn-secondary', !measureMode);
+    render();
+  });
+
+  connectBtn?.addEventListener('click', () => {
+    connectMode = !connectMode;
+    connectPts = [];
+    if (connectMode && measureMode) {
+      measureMode = false;
+      measurePts = [];
+      measureBtn?.classList.remove('btn-primary');
+      measureBtn?.classList.add('btn-secondary');
+    }
+    connectBtn.classList.toggle('btn-primary', connectMode);
+    connectBtn.classList.toggle('btn-secondary', !connectMode);
     render();
   });
 
