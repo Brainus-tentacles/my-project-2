@@ -1,27 +1,28 @@
 import { escapeHtml, formatRelativeTime, computePolygonArea, computePolylineLength, formatNumber } from '../geo.js';
 import { computeEntityBounds, expandPolylineVertices } from '../cadFormats.js';
+import { POINT_LAYER_COLORS, getPointLayerColor, isPointLayerVisible } from '../store.js';
 
-const LAYER_COLORS = {
-  Control: '#DC2626',
-  Boundary: '#4E3BC9',
-  Road: '#374151',
-  Utility: '#0D9488',
-  Topo: '#D97706'
-};
+const MINI_W = 480;
+const MINI_H = 230;
 
 function renderMiniPlotSvg(project) {
-  const points = project?.points || [];
+  const allPoints = project?.points || [];
+  const points = allPoints.filter((p) => isPointLayerVisible(project, p.layer));
   const linework = project?.linework || [];
   const cadEntities = project?.cadEntities || [];
   const visibleLayers = new Set((project?.cadLayers || []).filter((l) => l.visible !== false).map((l) => l.name));
   const visCad = cadEntities.filter((e) => !project?.cadLayers?.length || visibleLayers.has(e.layer));
-  if (points.length === 0 && visCad.length === 0) {
+  if (allPoints.length === 0 && visCad.length === 0) {
     return `<div class="mini-plot-empty">No survey points or CAD geometry yet. Open <strong>Linework/Points</strong> or <strong>Import/Export</strong> to add data.</div>`;
   }
+  if (points.length === 0 && visCad.length === 0 && linework.length === 0) {
+    return `<div class="mini-plot-empty">All point layers are currently turned off. Click a layer chip below to turn it back on.</div>`;
+  }
 
-  const byNum = new Map(points.map((p) => [Number(p.number), p]));
+  const byNum = new Map(allPoints.map((p) => [Number(p.number), p]));
+  const boundsPts = points.length > 0 ? points : allPoints;
   let minE = Infinity, maxE = -Infinity, minN = Infinity, maxN = -Infinity;
-  for (const p of points) {
+  for (const p of boundsPts) {
     minE = Math.min(minE, Number(p.easting));
     maxE = Math.max(maxE, Number(p.easting));
     minN = Math.min(minN, Number(p.northing));
@@ -35,8 +36,8 @@ function renderMiniPlotSvg(project) {
     maxN = Math.max(maxN, cadBounds.maxN);
   }
 
-  const w = 480;
-  const h = 230;
+  const w = MINI_W;
+  const h = MINI_H;
   const pad = 28;
   const spanE = Math.max(maxE - minE, 1);
   const spanN = Math.max(maxN - minN, 1);
@@ -61,7 +62,7 @@ function renderMiniPlotSvg(project) {
     .map((lw) => {
       const resolved = (lw.pointNumbers || []).map((n) => byNum.get(Number(n))).filter(Boolean);
       if (resolved.length < 2) return '';
-      const color = LAYER_COLORS[lw.layer] || '#4E3BC9';
+      const color = getPointLayerColor(lw.layer, project?.pointLayers);
       const ptsAttr = resolved.map((p) => `${toX(p.easting).toFixed(1)},${toY(p.northing).toFixed(1)}`).join(' ');
       const dash = lw.layer === 'Utility' ? ' stroke-dasharray="6 4"' : '';
       if (lw.closed && resolved.length >= 3) {
@@ -75,7 +76,7 @@ function renderMiniPlotSvg(project) {
     .map((p) => {
       const x = toX(p.easting);
       const y = toY(p.northing);
-      const color = LAYER_COLORS[p.layer] || '#4E3BC9';
+      const color = getPointLayerColor(p.layer, project?.pointLayers);
       const shape =
         p.layer === 'Control'
           ? `<polygon points="${x.toFixed(1)},${(y - 5.5).toFixed(1)} ${(x - 5).toFixed(1)},${(y + 4).toFixed(1)} ${(x + 5).toFixed(1)},${(y + 4).toFixed(1)}" fill="${color}" stroke="#181615" stroke-width="1.2" />`
@@ -125,7 +126,13 @@ export function renderOverview(container, { store, navigate, openViewer }) {
   const state = store.getState();
   const project = store.getActiveProject();
   if (!project) {
-    container.innerHTML = `
+    const pointLayers = store.getPointLayers();
+  const hasPlotGeometry = (project.points || []).length > 0 || (project.cadEntities || []).length > 0;
+  const legendItems = pointLayers.length > 0
+    ? pointLayers
+    : Object.entries(POINT_LAYER_COLORS).map(([name, color]) => ({ name, color, visible: true, count: 0 }));
+
+  container.innerHTML = `
       <div class="panel empty-state" style="padding:36px 24px;">
         <h3 style="margin:0 0 8px;">Welcome to JSI FieldOps</h3>
         <p class="muted-text" style="max-width:480px; margin:0 auto 18px;">
@@ -159,6 +166,12 @@ export function renderOverview(container, { store, navigate, openViewer }) {
   const recentNotes = (project.notes || []).slice(0, 3);
   const recentMessages = (state.messages || []).slice().sort((a, b) => b.createdAt - a.createdAt).slice(0, 3);
   const chMap = new Map((state.channels || []).map((c) => [c.id, c.name]));
+
+  const pointLayers = store.getPointLayers();
+  const hasPlotGeometry = (project.points || []).length > 0 || (project.cadEntities || []).length > 0;
+  const legendItems = pointLayers.length > 0
+    ? pointLayers
+    : Object.entries(POINT_LAYER_COLORS).map(([name, color]) => ({ name, color, visible: true, count: 0 }));
 
   container.innerHTML = `
     <div class="overview-banner">
@@ -212,15 +225,25 @@ export function renderOverview(container, { store, navigate, openViewer }) {
           </div>
           <button class="btn btn-primary" data-nav="viewer" type="button">Open Viewer &raquo;</button>
         </div>
-        <div class="mini-plot-wrap" data-action="open-viewer" role="button" tabindex="0" title="Click to open interactive Viewer">
-          ${renderMiniPlotSvg(project)}
+        <div class="mini-plot-wrap" data-action="open-viewer" role="button" tabindex="0" title="Click to open interactive Viewer (or use corner controls to zoom preview)">
+          <div id="ov-mini-plot-host">${renderMiniPlotSvg(project)}</div>
+          ${hasPlotGeometry ? `
+            <div class="plot-zoom-controls is-compact" id="ov-zoom-controls" aria-label="Site plot preview zoom controls">
+              <button type="button" class="plot-zoom-btn" id="ov-zoom-in" title="Zoom in" aria-label="Zoom in">＋</button>
+              <button type="button" class="plot-zoom-btn" id="ov-zoom-out" title="Zoom out" aria-label="Zoom out">－</button>
+              <button type="button" class="plot-zoom-btn plot-zoom-fit" id="ov-zoom-fit" title="Reset zoom" aria-label="Reset zoom">Fit</button>
+            </div>
+          ` : ''}
         </div>
-        <div class="legend-row">
-          <span><i class="legend-dot" style="background:#DC2626"></i>Control</span>
-          <span><i class="legend-dot" style="background:#4E3BC9"></i>Boundary</span>
-          <span><i class="legend-dot" style="background:#374151"></i>Road</span>
-          <span><i class="legend-dot" style="background:#0D9488"></i>Utility</span>
-          <span><i class="legend-dot" style="background:#D97706"></i>Topo</span>
+        <div class="legend-row legend-layer-chips">
+          ${legendItems
+            .map((l) => `
+              <button type="button" class="cad-layer-chip ${l.visible ? 'is-on' : 'is-off'}" data-ov-toggle-layer="${escapeHtml(l.name)}" title="Toggle ${escapeHtml(l.name)} points ${l.visible ? 'off' : 'on'}">
+                <i class="legend-dot" style="background:${escapeHtml(l.color)}"></i>
+                <span>${escapeHtml(l.name)}${pointLayers.length > 0 ? ` (${l.count})` : ''}</span>
+              </button>
+            `)
+            .join('')}
         </div>
       </section>
 
@@ -291,7 +314,114 @@ export function renderOverview(container, { store, navigate, openViewer }) {
 
   const plotWrap = container.querySelector('[data-action="open-viewer"]');
   if (plotWrap) {
-    plotWrap.addEventListener('click', () => openViewer(null));
+    let ovZoom = 1;
+    let ovPanX = 0;
+    let ovPanY = 0;
+    let dragging = false;
+    let dragStartX = 0;
+    let dragStartY = 0;
+    let startPanX = 0;
+    let startPanY = 0;
+    let movedDist = 0;
+
+    const applySvgViewBox = () => {
+      const svg = plotWrap.querySelector('svg.mini-plot-svg');
+      if (!svg) return;
+      const vbW = MINI_W / ovZoom;
+      const vbH = MINI_H / ovZoom;
+      const maxPanX = Math.max(0, (MINI_W - vbW) / 2 + MINI_W * 0.25);
+      const maxPanY = Math.max(0, (MINI_H - vbH) / 2 + MINI_H * 0.25);
+      ovPanX = Math.max(-maxPanX, Math.min(maxPanX, ovPanX));
+      ovPanY = Math.max(-maxPanY, Math.min(maxPanY, ovPanY));
+      const vbX = (MINI_W - vbW) / 2 + ovPanX;
+      const vbY = (MINI_H - vbH) / 2 + ovPanY;
+      svg.setAttribute('viewBox', `${vbX.toFixed(2)} ${vbY.toFixed(2)} ${vbW.toFixed(2)} ${vbH.toFixed(2)}`);
+      plotWrap.style.cursor = ovZoom > 1.02 ? (dragging ? 'grabbing' : 'grab') : 'pointer';
+    };
+
+    const zoomCtrl = plotWrap.querySelector('#ov-zoom-controls');
+    zoomCtrl?.addEventListener('pointerdown', (e) => e.stopPropagation());
+    zoomCtrl?.addEventListener('click', (e) => e.stopPropagation());
+
+    plotWrap.querySelector('#ov-zoom-in')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      ovZoom = Math.min(ovZoom * 1.35, 14);
+      applySvgViewBox();
+    });
+    plotWrap.querySelector('#ov-zoom-out')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      ovZoom = Math.max(ovZoom / 1.35, 0.5);
+      if (ovZoom <= 1.02) {
+        ovPanX = 0;
+        ovPanY = 0;
+      }
+      applySvgViewBox();
+    });
+    plotWrap.querySelector('#ov-zoom-fit')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      ovZoom = 1;
+      ovPanX = 0;
+      ovPanY = 0;
+      applySvgViewBox();
+    });
+
+    plotWrap.addEventListener('wheel', (e) => {
+      const svg = plotWrap.querySelector('svg.mini-plot-svg');
+      if (!svg) return;
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.2 : 1 / 1.2;
+      ovZoom = Math.min(Math.max(ovZoom * factor, 0.5), 14);
+      if (ovZoom <= 1.02) {
+        ovPanX = 0;
+        ovPanY = 0;
+      }
+      applySvgViewBox();
+    }, { passive: false });
+
+    plotWrap.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('#ov-zoom-controls')) return;
+      if (ovZoom <= 1.02) {
+        movedDist = 0;
+        return;
+      }
+      dragging = true;
+      dragStartX = e.clientX;
+      dragStartY = e.clientY;
+      startPanX = ovPanX;
+      startPanY = ovPanY;
+      movedDist = 0;
+      plotWrap.setPointerCapture?.(e.pointerId);
+      applySvgViewBox();
+    });
+
+    plotWrap.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      const rect = plotWrap.getBoundingClientRect();
+      const dx = e.clientX - dragStartX;
+      const dy = e.clientY - dragStartY;
+      movedDist = Math.max(movedDist, Math.hypot(dx, dy));
+      const scaleX = (MINI_W / ovZoom) / Math.max(rect.width, 1);
+      const scaleY = (MINI_H / ovZoom) / Math.max(rect.height, 1);
+      ovPanX = startPanX - dx * scaleX;
+      ovPanY = startPanY - dy * scaleY;
+      applySvgViewBox();
+    });
+
+    plotWrap.addEventListener('pointerup', () => {
+      if (dragging) {
+        dragging = false;
+        applySvgViewBox();
+      }
+    });
+
+    plotWrap.addEventListener('click', (e) => {
+      if (e.target.closest('#ov-zoom-controls')) return;
+      if (movedDist >= 6) {
+        movedDist = 0;
+        return;
+      }
+      openViewer(null);
+    });
     plotWrap.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
@@ -299,6 +429,14 @@ export function renderOverview(container, { store, navigate, openViewer }) {
       }
     });
   }
+
+  container.querySelectorAll('[data-ov-toggle-layer]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const layerName = btn.getAttribute('data-ov-toggle-layer');
+      store.togglePointLayer(layerName);
+      renderOverview(container, { store, navigate, openViewer });
+    });
+  });
 
   container.querySelectorAll('[data-view-pt]').forEach((btn) => {
     btn.addEventListener('click', (e) => {

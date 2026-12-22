@@ -981,7 +981,7 @@ export function renderViewer(
       for (const lw of lws) {
         const resolved = (lw.pointNumbers || []).map((num) => byNum.get(Number(num))).filter(Boolean);
         if (resolved.length < 2) continue;
-        const color = LAYER_COLORS[lw.layer] || '#4E3BC9';
+        const color = getPointLayerColor(lw.layer, project?.pointLayers);
 
         ctx.save();
         ctx.beginPath();
@@ -1396,7 +1396,7 @@ export function renderViewer(
             if (connectPts.length === 1 && !connectName) {
               const key = extractPointCodeKey(hitPt.code, codeGroupMode);
               connectName = `${key} Linework`;
-              if (hitPt.layer && POINT_LAYERS.includes(hitPt.layer)) {
+              if (hitPt.layer && store.getAvailablePointLayerNames().includes(hitPt.layer)) {
                 connectLayer = hitPt.layer;
               }
             }
