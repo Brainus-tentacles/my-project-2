@@ -262,6 +262,9 @@ function computeAxis(points = []) {
     if (len > 1e-9) {
       ux /= len;
       uy /= len;
+    } else if (cyy > cxx) {
+      ux = 0;
+      uy = 1;
     } else {
       ux = 1;
       uy = 0;
