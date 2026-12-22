@@ -8,6 +8,7 @@ import {
   guessUnknownCodeCategory,
   normalizeLearnedCodeKey,
   orderClosedPolygon,
+  parseCodeCombo,
   parseReasoningIntent,
   reasonAutoLinework,
   synthesizeCenterlinePoints
@@ -33,8 +34,25 @@ test('lineworkReasoner: classifies real-world survey codes accurately', () => {
   assert.equal(classifyPointCode('BM').category.id, 'point-only');
   assert.equal(classifyPointCode('MH').category.id, 'point-only');
   assert.equal(classifyPointCode('GS').category.id, 'point-only');
-  assert.equal(classifyPointCode('PP').category.id, 'point-only');
+  assert.equal(classifyPointCode('UP').category.id, 'point-only');
+  assert.equal(classifyPointCode('PP POLE').category.id, 'point-only');
   assert.equal(classifyPointCode('').category.id, 'point-only');
+
+  // Pipes (including PP = Plastic Pipe & sized pipe descriptions)
+  for (const pipeCode of ['RCP', 'CMP', 'MP', 'PP', 'POLY', 'HDPE', 'PVC', '18RCP', '24" CMP', '12 PP']) {
+    const cls = classifyPointCode(pipeCode);
+    assert.equal(cls.category.id, 'utility', `${pipeCode} should be utility/pipe`);
+    assert.equal(cls.isPipe, true, `${pipeCode} should set isPipe=true`);
+    assert.equal(cls.isUnknown, false, `${pipeCode} should be recognized`);
+  }
+
+  // Utility markers / boxes that don't usually need linework
+  for (const utilPt of ['FOMK', 'ECB', 'UGECB', 'GLM', 'ELMK', 'WMK', 'UGEMK', 'FOHH', 'EJB']) {
+    const cls = classifyPointCode(utilPt);
+    assert.equal(cls.category.id, 'point-only', `${utilPt} should default to point-only`);
+    assert.equal(cls.isUtilityPoint, true, `${utilPt} should set isUtilityPoint=true`);
+    assert.equal(cls.isUnknown, false, `${utilPt} should be recognized`);
+  }
 });
 
 test('lineworkReasoner: splits unnumbered zig-zag road EOP shots into two parallel edges', () => {
@@ -321,4 +339,92 @@ test('store: persists learned codes across reload and merges them via sync envel
   // Forget removes from store & persistence
   assert.equal(storeReloaded.forgetLearnedCode('STMP'), true);
   assert.equal(storeReloaded.getLearnedCodes().length, 2);
+});
+
+test('lineworkReasoner: parses code combos and connects EA+EC junction points both ways', () => {
+  assert.deepEqual(parseCodeCombo('EA+EC'), ['EA', 'EC']);
+  assert.deepEqual(parseCodeCombo('EA + EC'), ['EA', 'EC']);
+  assert.deepEqual(parseCodeCombo('B EA1+EC2 ST'), ['EA1', 'EC2']);
+  assert.deepEqual(parseCodeCombo('18" RCP+CB'), ['18RCP', 'CB']);
+
+  const comboCls = classifyPointCode('EA+EC');
+  assert.equal(comboCls.isCombo, true);
+  assert.equal(comboCls.isUnknown, false);
+  assert.deepEqual(comboCls.comboCodes, ['EA', 'EC']);
+  assert.match(comboCls.reason, /Edge of Asphalt/i);
+  assert.match(comboCls.reason, /Edge of Concrete/i);
+
+  // Asphalt edge runs East-West; concrete edge meets it at Pt 3 (EA+EC)
+  // Even though EC was shot going away starting after EA, both EA and EC include Pt 3!
+  const pts = [
+    { number: 1, northing: 5000, easting: 5000, elevation: 100, code: 'EA', layer: 'Road' },
+    { number: 2, northing: 5000, easting: 5030, elevation: 100, code: 'EA', layer: 'Road' },
+    { number: 3, northing: 5000, easting: 5060, elevation: 100, code: 'EA+EC', layer: 'Road' },
+    { number: 4, northing: 5000, easting: 5090, elevation: 100, code: 'EA', layer: 'Road' },
+    { number: 5, northing: 5000, easting: 5120, elevation: 100, code: 'EA', layer: 'Road' },
+    { number: 6, northing: 5025, easting: 5060, elevation: 100, code: 'EC', layer: 'Road' },
+    { number: 7, northing: 5050, easting: 5060, elevation: 100, code: 'EC', layer: 'Road' },
+    // Utility point markers (no linework) and a 2-shot pipe run (connected!)
+    { number: 8, northing: 5015, easting: 5010, elevation: 100, code: 'FOMK', layer: 'Utility' },
+    { number: 9, northing: 5015, easting: 5040, elevation: 100, code: 'FOMK', layer: 'Utility' },
+    { number: 10, northing: 5015, easting: 5070, elevation: 100, code: 'UGECB', layer: 'Utility' },
+    { number: 11, northing: 5015, easting: 5100, elevation: 100, code: 'ECB', layer: 'Utility' },
+    { number: 12, northing: 5015, easting: 5120, elevation: 100, code: 'GLM', layer: 'Utility' },
+    { number: 13, northing: 4990, easting: 5020, elevation: 95, code: '18" RCP', layer: 'Utility' },
+    { number: 14, northing: 4990, easting: 5080, elevation: 94.5, code: '18" RCP', layer: 'Utility' }
+  ];
+
+  const res = reasonAutoLinework(pts);
+  assert.equal(res.summary.unfamiliarCount, 0);
+  assert.equal(res.summary.comboJunctionsCount, 1);
+
+  const ea = res.proposals.find((p) => p.codeKey === 'EA');
+  const ec = res.proposals.find((p) => p.codeKey === 'EC');
+  const rcp = res.proposals.find((p) => p.codeKey === 'RCP');
+  assert.ok(ea && ec && rcp);
+
+  assert.deepEqual(ea.pointNumbers, [1, 2, 3, 4, 5]);
+  assert.deepEqual(ec.pointNumbers, [3, 6, 7]);
+  assert.equal(ea.junctionPoints.length, 1);
+  assert.equal(ec.junctionPoints.length, 1);
+  assert.equal(ea.junctionPoints[0].pointNumber, 3);
+  assert.equal(ec.junctionPoints[0].pointNumber, 3);
+  assert.ok(ec.reasons.some((r) => /EA\+EC/i.test(r)));
+
+  // Pipe is connected as a Pipe / Utility line
+  assert.equal(rcp.isPipe, true);
+  assert.equal(rcp.categoryId, 'utility');
+  assert.deepEqual(rcp.pointNumbers, [13, 14]);
+
+  // Utility markers are kept unconnected (point-only)
+  for (const code of ['FOMK', 'UGECB', 'ECB', 'GLM']) {
+    const sk = res.skipped.find((s) => s.codeKey === code);
+    assert.ok(sk, `${code} should be kept unconnected`);
+    assert.equal(sk.isUtilityPoint, true);
+    assert.equal(sk.categoryId, 'point-only');
+  }
+
+  // Combo junction insight emitted
+  assert.ok(res.insights.some((i) => i.type === 'junction' && /EA\+EC/i.test(i.title)));
+});
+
+test('lineworkReasoner: combo with an unfamiliar code queues only the unknown part for learning', () => {
+  const pts = [
+    { number: 1, northing: 5000, easting: 5000, elevation: 100, code: 'EA', layer: 'Road' },
+    { number: 2, northing: 5000, easting: 5040, elevation: 100, code: 'EA+ZXY', layer: 'Road' },
+    { number: 3, northing: 5025, easting: 5040, elevation: 100, code: 'ZXY', layer: 'Road' }
+  ];
+
+  const before = reasonAutoLinework(pts);
+  assert.equal(before.summary.unfamiliarCount, 1);
+  assert.equal(before.unfamiliarCodes[0].baseCode, 'ZXY');
+
+  const after = reasonAutoLinework(pts, {
+    learnedCodes: [{ code: 'ZXY', categoryId: 'fence', label: 'Vinyl Fence', layer: 'Boundary' }]
+  });
+  assert.equal(after.summary.unfamiliarCount, 0);
+  const zxy = after.proposals.find((p) => p.codeKey === 'ZXY');
+  assert.ok(zxy);
+  assert.equal(zxy.categoryId, 'fence');
+  assert.deepEqual(zxy.pointNumbers, [2, 3]);
 });
