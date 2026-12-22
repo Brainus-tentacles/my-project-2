@@ -916,6 +916,18 @@
       "created_at": "2026-12-22T01:56:49.775Z",
       "sender": "ios",
       "is_cancelled": false
+    },
+    {
+      "id": "b8afcae5-008a-460f-8f34-c53dc40eaad4",
+      "role": "agent",
+      "content": "Smart Connect now recognizes search ties, found iron rods, LB-numbered capped irons, and found concrete monuments.\n\n### What's New\n- **Search Ties (`SRCH` & variants)** ([lineworkReasoner.js](https://github.com/Brainus-tentacles/my-project-2/blob/main/src/dashboard/lineworkReasoner.js)):\n  - Recognizes `SRCH`, `SEARCH`, `SRCHTIE`, `SRCH_TIE`, `SCH`, `STIE`, and `STIES` (plus combos/notes like `SRCH IRF`) as **Search Tie** (`point-only`, `isSearchTie: true`) so they stay unconnected as check/search shots.\n  - Added a **Search Tie** badge on skipped rows in Smart Connect ([lineworkPoints.js](https://github.com/Brainus-tentacles/my-project-2/blob/main/src/dashboard/views/lineworkPoints.js), [dashboard.css](https://github.com/Brainus-tentacles/my-project-2/blob/main/styles/dashboard.css)).\n- **Iron Rods & Found Concrete Monuments** ([lineworkReasoner.js](https://github.com/Brainus-tentacles/my-project-2/blob/main/src/dashboard/lineworkReasoner.js)):\n  - Recognizes `IRF` (**Iron Rod Found**), `FIR` (**Found Iron Rod**), `IRS`/`SIR`, `IR`, `IPF`/`FIP`, `IPS`/`SIP`, `RBF`/`FRB`, `RBS`/`SRB`, `PIN`, and `REBAR` as boundary iron monuments (`isBoundaryMonument: true`, `isIron: true`).\n  - Recognizes `FCM` (**Found Concrete Monument**), `CMF` (**Concrete Monument Found**), `CM`, `CMS`/`SCM`, `CONCMON`, `MON`/`MONF`/`FMON`/`MONS`/`SMON`, `PRM`/`PRMF`/`FPRM`, and `PCP`/`PCPF`/`FPCP` as boundary monuments (`isBoundaryMonument: true`).\n  - All matching is case-insensitive (so `FCm`, `fir`, `srch`, etc. all match).\n- **LB + Number Capped Irons** ([lineworkReasoner.js](https://github.com/Brainus-tentacles/my-project-2/blob/main/src/dashboard/lineworkReasoner.js)):\n  - Recognizes `LB` followed by a number in any common format—`LB6845`, `LB 6845`, `LB#6845`, `LB-6845`, `LB# 6845`, `CAP LB 6845`, `IRF LB 6845`, `FIR LB6845`, or inside combos like `EA+LB 6845`—as a **Boundary / Parcel** capped iron rod and extracts `lbNumber` into the description/reasoning (e.g., `Iron Rod w/ Cap (LB 6845)` or `Found Concrete Monument (LB 4512)`).\n  - Updated `parseCodeCombo()` so `LB 6845` and `LB# 6845` normalize cleanly to `LB6845`.\n- **Offline Cache** ([sw.js](https://github.com/Brainus-tentacles/my-project-2/blob/main/sw.js)): Bumped cache name to `jsi-fieldops-v23`.\n\n### Verification\n- Expanded [lineworkReasoner.test.mjs](https://github.com/Brainus-tentacles/my-project-2/blob/main/tests/lineworkReasoner.test.mjs) with assertions for `SRCH`/`SRCH IRF`, `IRF`/`FIR`, `LB`+number variants, `FCM`/`CMF`/`FCM LB 4512`, combo normalization (`LB 6845`, `LB# 6845`, `EA+LB 6845`), and `reasonAutoLinework()` handling.\n- Ran `npm test` (**70/70 passed**), `node --check` on modified files, and `npm run build:web` (succeeded cleanly).\n- Your changes are saved automatically.\n\nPreview the site here: https://antigravity.luch.dev/site/f7661516-3350-4c18-a296-739209d96769/d43034b2c447ab84ac26f9ab/",
+      "status": "completed",
+      "model": "gemini-helium-high",
+      "client_type": "gemini-bridge",
+      "parent_message_id": "640cdd7f-54da-48e9-affb-4c2bfdce50ff",
+      "created_at": "2026-12-22T01:58:25.779Z",
+      "sender": "macOS",
+      "is_cancelled": false
     }
   ]
 }
