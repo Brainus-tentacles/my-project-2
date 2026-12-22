@@ -96,7 +96,7 @@ Open **Import / Export → 🔥 Firebase** (or click the **☁ Sync** pill in th
 
 Projects, field notes, sketches, points, linework, Messenger channels/messages, learned codes, and fleet devices sync in real time across Desktop, Android, iOS, and Web via `workspaces/{workspaceId}`.
 
-To deploy Firestore/Storage security rules and optional Firebase Hosting (project default in `.firebaserc` is `jsi-chat`):
+To deploy Firestore/Storage security rules and optional Firebase Hosting (project default in `.firebaserc` is `jchat-chat`):
 
 ```bash
 npm run build:web
@@ -106,10 +106,10 @@ npx firebase-tools deploy --only firestore:rules,storage
 npx firebase-tools deploy --only hosting
 ```
 
-To allow browser downloads/imports from Firebase Storage (`jsi-chat.firebasestorage.app`), apply `storage.cors.json` using Google Cloud CLI (or Cloud Shell inside [Google Cloud Console](https://console.cloud.google.com/)):
+To allow browser downloads/imports from Firebase Storage (`jchat-chat.firebasestorage.app`), apply `storage.cors.json` using Google Cloud CLI (or Cloud Shell inside [Google Cloud Console](https://console.cloud.google.com/)):
 
 ```bash
-gcloud storage buckets update gs://jsi-chat.firebasestorage.app --cors-file=storage.cors.json
+gcloud storage buckets update gs://jchat-chat.firebasestorage.app --cors-file=storage.cors.json
 ```
 
 ### Microsoft OneDrive / Local Folder
