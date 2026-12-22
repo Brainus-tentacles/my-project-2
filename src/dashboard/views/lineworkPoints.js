@@ -1011,6 +1011,45 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
           </form>
         ` : ''}
 
+        ${(pts.length > 0 || pointLayers.length > 0) ? `
+          <div class="panel code-filter-bar pt-layer-bar">
+            <div class="code-filter-head">
+              <div class="code-filter-title-row">
+                <span class="cad-bar-title">Point Layers (${visibleLayerCount}/${pointLayers.length} on)</span>
+                ${hiddenLayerCount > 0 ? `<span class="chip">${visiblePts.length} / ${pts.length} pts shown</span>` : ''}
+              </div>
+              <div class="code-filter-actions">
+                ${hiddenLayerCount > 0 ? `<button type="button" class="btn btn-sm btn-secondary" id="lp-layers-all-on">All On</button>` : ''}
+                ${visibleLayerCount > 0 ? `<button type="button" class="btn btn-sm btn-secondary" id="lp-layers-all-off">All Off</button>` : ''}
+                ${pts.length > 0 ? `<button type="button" class="btn btn-sm btn-secondary" id="lp-split-layers-by-code" title="Separate points into individual layers by their base feature code">Split by Code</button>` : ''}
+                <button type="button" class="btn btn-sm btn-secondary" id="lp-add-layer-toggle">${addingPointLayer ? 'Cancel' : '+ New Layer'}</button>
+              </div>
+            </div>
+            <div class="cad-layer-chips">
+              ${pointLayers
+                .map((l) => `
+                  <button type="button" class="cad-layer-chip ${l.visible ? 'is-on' : 'is-off'}" data-lp-toggle-layer="${escapeHtml(l.name)}" title="Click to turn ${escapeHtml(l.name)} layer ${l.visible ? 'off' : 'on'}">
+                    <i class="legend-dot" style="background:${escapeHtml(l.color)}"></i>
+                    <span>${escapeHtml(l.name)} (${l.count})</span>
+                  </button>
+                `)
+                .join('')}
+            </div>
+            ${addingPointLayer ? `
+              <form class="pt-layer-inline-form" id="lp-add-layer-form">
+                <input class="input input-sm" id="lp-new-layer-name" type="text" placeholder="Layer name (e.g. Trees, Curbs, Drainage)…" required />
+                <input class="pt-layer-color-input" id="lp-new-layer-color" type="color" value="#2563EB" title="Layer color" aria-label="Layer color" />
+                <button type="submit" class="btn btn-sm btn-primary">Create Layer</button>
+              </form>
+            ` : ''}
+            ${hiddenLayerCount > 0 ? `
+              <div class="code-iso-summary">
+                <strong>${hiddenLayerCount}</strong> layer${hiddenLayerCount === 1 ? '' : 's'} turned off — showing <strong>${visiblePts.length}</strong> of ${pts.length} points in plots &amp; lists.
+              </div>
+            ` : ''}
+          </div>
+        ` : ''}
+
         ${pts.length > 0 ? `
           <div class="panel code-filter-bar">
             <div class="code-filter-head">
@@ -1036,7 +1075,7 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
             <div class="code-chip-strip">
               <button type="button" class="code-chip ${isolatedCodes.size === 0 ? 'is-active' : ''}" data-iso-all="1">
                 <span>All Codes</span>
-                <span class="code-chip-count">${pts.length}</span>
+                <span class="code-chip-count">${visiblePts.length}</span>
               </button>
               ${codeGroups
                 .map((g) => {
@@ -1053,16 +1092,97 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
             </div>
             ${isolatedCodes.size > 0 ? `
               <div class="code-iso-summary">
-                Showing <strong>${filteredPts.length}</strong> of ${pts.length} points in isolated code${isolatedCodes.size > 1 ? 's' : ''}:
+                Showing <strong>${filteredPts.length}</strong> of ${visiblePts.length} visible points in isolated code${isolatedCodes.size > 1 ? 's' : ''}:
                 <strong>${isolatedList.map((c) => escapeHtml(c)).join(', ')}</strong>
               </div>
             ` : ''}
           </div>
         ` : ''}
 
-        ${ptViewMode === 'by-code' ? `
+        ${ptViewMode === 'by-layer' ? `
+          ${layerGroups.length === 0 ? `
+            <div class="empty-state">${pts.length === 0 ? 'No point layers yet. Click <strong>+ Add Point</strong> or <strong>+ New Layer</strong>.' : 'No matching layers.'}</div>
+          ` : `
+            <div class="code-groups-stack">
+              ${layerGroups
+                .map((lg) => {
+                  const isCollapsed = collapsedLayerCards.has(lg.name);
+                  const isSolo = lg.visible && visibleLayerCount === 1 && pointLayers.length > 1;
+                  return `
+                    <section class="panel code-group-card ${lg.visible ? '' : 'is-layer-off'}">
+                      <div class="code-group-head">
+                        <button type="button" class="code-group-toggle" data-toggle-layer-card="${escapeHtml(lg.name)}" aria-expanded="${!isCollapsed}">
+                          <span class="code-caret">${isCollapsed ? '▸' : '▾'}</span>
+                          <i class="code-dot code-dot-lg" style="background:${escapeHtml(lg.color)}"></i>
+                          <strong class="code-group-name">${escapeHtml(lg.name)}</strong>
+                          <span class="chip">${lg.points.length} pt${lg.points.length === 1 ? '' : 's'}</span>
+                          <span class="chip ${lg.visible ? 'chip-layer-on' : 'chip-layer-off'}">${lg.visible ? 'ON' : 'OFF'}</span>
+                          ${lg.minPt !== null ? `<span class="muted-small mono">Pt ${lg.minPt}${lg.maxPt !== lg.minPt ? `–${lg.maxPt}` : ''}</span>` : ''}
+                        </button>
+                        <div class="code-group-actions">
+                          <button type="button" class="btn btn-sm ${lg.visible ? 'btn-primary' : 'btn-secondary'}" data-lp-toggle-layer="${escapeHtml(lg.name)}">${lg.visible ? 'Hide' : 'Show'}</button>
+                          <button type="button" class="btn btn-sm ${isSolo ? 'btn-primary' : 'btn-secondary'}" data-lp-solo-layer="${escapeHtml(lg.name)}">${isSolo ? 'Solo ✓' : 'Solo'}</button>
+                          <button type="button" class="btn btn-sm btn-secondary" data-lp-viewer-layer="${escapeHtml(lg.name)}">CAD</button>
+                          ${lg.isCustom ? `<button type="button" class="btn btn-sm btn-danger" data-lp-del-layer="${escapeHtml(lg.name)}" title="Delete custom layer (points move to Topo)">Delete</button>` : ''}
+                        </div>
+                      </div>
+                      ${!isCollapsed ? `
+                        ${lg.points.length === 0 ? `
+                          <div class="muted-small" style="padding:10px 14px;">No points on this layer yet. Use any point's Layer dropdown to assign points here.</div>
+                        ` : `
+                          <div class="table-wrap code-group-table-wrap">
+                            <table class="data-table">
+                              <thead>
+                                <tr>
+                                  <th>Pt#</th>
+                                  <th>Northing</th>
+                                  <th>Easting</th>
+                                  <th>Elev</th>
+                                  <th>Description</th>
+                                  <th>Layer</th>
+                                  <th>Actions</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                ${lg.points
+                                  .map(
+                                    (p) => `
+                                  <tr>
+                                    <td><strong>${escapeHtml(p.number)}</strong></td>
+                                    <td class="mono">${formatNumber(p.northing, 3)}</td>
+                                    <td class="mono">${formatNumber(p.easting, 3)}</td>
+                                    <td class="mono">${formatNumber(p.elevation || 0, 3)}</td>
+                                    <td>${escapeHtml(p.code)}</td>
+                                    <td>
+                                      <select class="input input-sm pt-layer-inline-select" data-pt-layer-move="${escapeHtml(p.number)}" aria-label="Layer for Pt ${escapeHtml(p.number)}">
+                                        ${availLayers.map((l) => `<option value="${escapeHtml(l)}" ${(p.layer || 'Topo') === l ? 'selected' : ''}>${escapeHtml(l)}</option>`).join('')}
+                                      </select>
+                                    </td>
+                                    <td>
+                                      <div class="row-actions">
+                                        <button type="button" class="btn btn-sm btn-secondary" data-view-pt="${escapeHtml(p.number)}">View</button>
+                                        <button type="button" class="btn btn-sm btn-secondary" data-edit-pt="${escapeHtml(p.number)}">Edit</button>
+                                        <button type="button" class="btn btn-sm btn-danger" data-del-pt="${escapeHtml(p.number)}">Delete</button>
+                                      </div>
+                                    </td>
+                                  </tr>
+                                `
+                                  )
+                                  .join('')}
+                              </tbody>
+                            </table>
+                          </div>
+                        `}
+                      ` : ''}
+                    </section>
+                  `;
+                })
+                .join('')}
+            </div>
+          `}
+        ` : ptViewMode === 'by-code' ? `
           ${filteredGroups.length === 0 ? `
-            <div class="empty-state">${pts.length === 0 ? 'No survey points yet. Click <strong>+ Add Point</strong> or import a file.' : 'No matching point codes.'}</div>
+            <div class="empty-state">${pts.length === 0 ? 'No survey points yet. Click <strong>+ Add Point</strong> or import a file.' : hiddenLayerCount > 0 ? 'No visible points match (some point layers are turned off).' : 'No matching point codes.'}</div>
           ` : `
             <div class="code-groups-stack">
               ${filteredGroups
@@ -1081,6 +1201,10 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
                           ${g.minPt !== null ? `<span class="muted-small mono">Pt ${g.minPt}${g.maxPt !== g.minPt ? `–${g.maxPt}` : ''}</span>` : ''}
                         </button>
                         <div class="code-group-actions">
+                          <select class="input input-sm pt-layer-move-group" data-move-code-layer="${escapeHtml(g.key)}" title="Move all ${escapeHtml(g.key)} points to a layer" aria-label="Move ${escapeHtml(g.key)} points to layer">
+                            <option value="">Move to layer…</option>
+                            ${availLayers.map((l) => `<option value="${escapeHtml(l)}">${escapeHtml(l)}</option>`).join('')}
+                          </select>
                           <button type="button" class="btn btn-sm ${isIsoOnly ? 'btn-primary' : 'btn-secondary'}" data-solo-code="${escapeHtml(g.key)}">${isIsoOnly ? 'Isolated ✓' : 'Isolate'}</button>
                           <button type="button" class="btn btn-sm btn-secondary" data-connect-code="${escapeHtml(g.key)}" ${g.count < 2 ? 'title="Select with another code to connect"' : ''}>🔗 Connect</button>
                           <button type="button" class="btn btn-sm btn-secondary" data-viewer-code="${escapeHtml(g.key)}">CAD</button>
@@ -1111,7 +1235,11 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
                                   <td class="mono">${formatNumber(p.easting, 3)}</td>
                                   <td class="mono">${formatNumber(p.elevation || 0, 3)}</td>
                                   <td>${escapeHtml(p.code)}</td>
-                                  <td><span class="chip">${escapeHtml(p.layer)}</span></td>
+                                  <td>
+                                    <select class="input input-sm pt-layer-inline-select" data-pt-layer-move="${escapeHtml(p.number)}" aria-label="Layer for Pt ${escapeHtml(p.number)}">
+                                      ${availLayers.map((l) => `<option value="${escapeHtml(l)}" ${(p.layer || 'Topo') === l ? 'selected' : ''}>${escapeHtml(l)}</option>`).join('')}
+                                    </select>
+                                  </td>
                                   <td>
                                     <div class="row-actions">
                                       <button type="button" class="btn btn-sm btn-secondary" data-view-pt="${escapeHtml(p.number)}">View</button>
@@ -1149,7 +1277,7 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
               </thead>
               <tbody>
                 ${filteredPts.length === 0
-                  ? `<tr><td colspan="7" class="table-empty">No matching points.</td></tr>`
+                  ? `<tr><td colspan="7" class="table-empty">${hiddenLayerCount > 0 ? 'No visible points match (some point layers are turned off).' : 'No matching points.'}</td></tr>`
                   : filteredPts
                       .map(
                         (p) => `
@@ -1159,7 +1287,11 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
                       <td class="mono">${formatNumber(p.easting, 3)}</td>
                       <td class="mono">${formatNumber(p.elevation || 0, 3)}</td>
                       <td>${escapeHtml(p.code)}</td>
-                      <td><span class="chip">${escapeHtml(p.layer)}</span></td>
+                      <td>
+                        <select class="input input-sm pt-layer-inline-select" data-pt-layer-move="${escapeHtml(p.number)}" aria-label="Layer for Pt ${escapeHtml(p.number)}">
+                          ${availLayers.map((l) => `<option value="${escapeHtml(l)}" ${(p.layer || 'Topo') === l ? 'selected' : ''}>${escapeHtml(l)}</option>`).join('')}
+                        </select>
+                      </td>
                       <td>
                         <div class="row-actions">
                           <button type="button" class="btn btn-sm btn-secondary" data-view-pt="${escapeHtml(p.number)}">View</button>
