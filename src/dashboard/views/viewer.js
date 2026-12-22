@@ -16,7 +16,12 @@ import {
   parseCadOrSurveyFile
 } from '../cadFormats.js';
 import { parseDwgFile } from '../dwgBridge.js';
-import { POINT_LAYERS } from '../store.js';
+import {
+  POINT_LAYERS,
+  POINT_LAYER_COLORS,
+  getPointLayerColor,
+  isPointLayerVisible
+} from '../store.js';
 import {
   CODE_GROUP_MODES,
   buildLineworkSpecsFromCodes,
@@ -27,13 +32,7 @@ import {
 } from '../codeLinework.js';
 import { reasonAutoLinework } from '../lineworkReasoner.js';
 
-const LAYER_COLORS = {
-  Control: '#DC2626',
-  Boundary: '#4E3BC9',
-  Road: '#374151',
-  Utility: '#0D9488',
-  Topo: '#D97706'
-};
+const LAYER_COLORS = POINT_LAYER_COLORS;
 
 function pointToSegmentDist(px, py, x1, y1, x2, y2) {
   const dx = x2 - x1;
@@ -100,6 +99,7 @@ export function renderViewer(
   let selectedPtNum = focusPointNumber !== null ? Number(focusPointNumber) : null;
   let selectedEntityId = null;
   let loadingMsg = '';
+  let addingPointLayer = false;
 
   let centerE = 5100;
   let centerN = 5100;
@@ -114,9 +114,6 @@ export function renderViewer(
         <div class="viewer-tools-group">
           <button type="button" class="btn btn-sm btn-primary" id="vw-open-btn" title="Open DWG, DXF, LandXML, FBK, SCR, TXT, CSV, GeoJSON">📂 Open File</button>
           <input id="vw-file-input" type="file" accept="${CAD_ACCEPT_ATTR}" hidden />
-          <button type="button" class="btn btn-sm btn-secondary" id="vw-zoom-in" title="Zoom in">＋</button>
-          <button type="button" class="btn btn-sm btn-secondary" id="vw-zoom-out" title="Zoom out">－</button>
-          <button type="button" class="btn btn-sm btn-secondary" id="vw-fit">Fit</button>
           <button type="button" class="btn btn-sm ${measureMode ? 'btn-primary' : 'btn-secondary'}" id="vw-measure">📏 Measure</button>
           <button type="button" class="btn btn-sm ${connectMode ? 'btn-primary' : 'btn-secondary'}" id="vw-connect" title="Isolate codes & connect points into linework">🔗 Connect</button>
         </div>
@@ -130,6 +127,7 @@ export function renderViewer(
         </div>
       </div>
 
+      <div id="vw-pt-layer-bar" class="cad-bar panel hidden"></div>
       <div id="vw-code-bar" class="cad-bar panel hidden"></div>
       <div id="vw-cad-bar" class="cad-bar panel hidden"></div>
 
@@ -141,6 +139,11 @@ export function renderViewer(
           <span>Drag to pan • Scroll to zoom • Tap point/CAD to inspect</span>
         </div>
         <div class="viewer-north" aria-hidden="true">N ▲</div>
+        <div class="plot-zoom-controls" aria-label="Viewer zoom controls">
+          <button type="button" class="plot-zoom-btn" id="vw-zoom-in" title="Zoom in" aria-label="Zoom in">＋</button>
+          <button type="button" class="plot-zoom-btn" id="vw-zoom-out" title="Zoom out" aria-label="Zoom out">－</button>
+          <button type="button" class="plot-zoom-btn plot-zoom-fit" id="vw-fit" title="Fit to extents" aria-label="Fit to extents">Fit</button>
+        </div>
       </div>
 
       <div class="viewer-inspector panel" id="vw-inspector"></div>
@@ -151,6 +154,7 @@ export function renderViewer(
   const canvas = container.querySelector('#vw-canvas');
   const ctx = canvas.getContext('2d');
   const inspector = container.querySelector('#vw-inspector');
+  const ptLayerBar = container.querySelector('#vw-pt-layer-bar');
   const codeBar = container.querySelector('#vw-code-bar');
   const cadBar = container.querySelector('#vw-cad-bar');
   const hud = container.querySelector('#vw-hud');

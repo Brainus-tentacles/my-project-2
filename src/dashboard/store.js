@@ -804,6 +804,7 @@ export function createStore(storageAdapter = null) {
       project.points = [...project.points, point];
     }
     project.points.sort((a, b) => Number(a.number) - Number(b.number));
+    project.pointLayers = normalizePointLayersList(project.pointLayers, project.points);
     touchProject(projectId);
     save();
     notify();
@@ -828,10 +829,11 @@ export function createStore(storageAdapter = null) {
       easting: patch.easting !== undefined ? Number(patch.easting) : current.easting,
       elevation: patch.elevation !== undefined ? Number(patch.elevation) : current.elevation,
       code: patch.code !== undefined ? String(patch.code).trim() : current.code,
-      layer: patch.layer !== undefined ? String(patch.layer).trim() : current.layer
+      layer: patch.layer !== undefined ? (String(patch.layer).trim() || 'Topo') : current.layer
     };
     project.points[idx] = updated;
     project.points.sort((a, b) => Number(a.number) - Number(b.number));
+    project.pointLayers = normalizePointLayersList(project.pointLayers, project.points);
 
     if (nextNum !== orig) {
       project.linework = (project.linework || []).map((lw) => ({
@@ -844,6 +846,224 @@ export function createStore(storageAdapter = null) {
     save();
     notify();
     return updated;
+  }
+
+  // --- Point Layers ---
+  function getPointLayers(projectId = state.activeProjectId) {
+    const project = state.projects.find((p) => p.id === projectId);
+    if (!project) return [];
+    const normalized = normalizePointLayersList(project.pointLayers, project.points);
+    const counts = new Map();
+    for (const p of project.points || []) {
+      const lname = String(p.layer || 'Topo').trim() || 'Topo';
+      counts.set(lname, (counts.get(lname) || 0) + 1);
+    }
+    return normalized.map((l) => ({
+      name: l.name,
+      color: l.color || getPointLayerColor(l.name),
+      visible: l.visible !== false,
+      count: counts.get(l.name) || 0,
+      isCustom: !POINT_LAYERS.includes(l.name)
+    }));
+  }
+
+  function getAvailablePointLayerNames(projectId = state.activeProjectId) {
+    const names = [...POINT_LAYERS];
+    const seen = new Set(names);
+    for (const l of getPointLayers(projectId)) {
+      if (!seen.has(l.name)) {
+        seen.add(l.name);
+        names.push(l.name);
+      }
+    }
+    return names;
+  }
+
+  function addPointLayer(name, color = '', projectId = state.activeProjectId) {
+    const project = state.projects.find((p) => p.id === projectId);
+    const clean = String(name || '').trim();
+    if (!project || !clean) return null;
+    const list = normalizePointLayersList(project.pointLayers, project.points);
+    const existingIdx = list.findIndex((l) => l.name.toLowerCase() === clean.toLowerCase());
+    let entry;
+    if (existingIdx >= 0) {
+      entry = {
+        ...list[existingIdx],
+        color: String(color || '').trim() || list[existingIdx].color,
+        visible: true
+      };
+      list[existingIdx] = entry;
+    } else {
+      entry = {
+        name: clean,
+        color: String(color || '').trim() || getPointLayerColor(clean, list),
+        visible: true
+      };
+      list.push(entry);
+    }
+    project.pointLayers = list;
+    touchProject(projectId);
+    save();
+    notify();
+    return entry;
+  }
+
+  function togglePointLayer(layerName, projectId = state.activeProjectId) {
+    const project = state.projects.find((p) => p.id === projectId);
+    const clean = String(layerName || '').trim();
+    if (!project || !clean) return false;
+    const list = normalizePointLayersList(project.pointLayers, project.points);
+    let nextVisible = false;
+    let found = false;
+    const updated = list.map((l) => {
+      if (l.name !== clean) return l;
+      found = true;
+      nextVisible = l.visible === false;
+      return { ...l, visible: nextVisible };
+    });
+    if (!found) {
+      nextVisible = false;
+      updated.push({ name: clean, color: getPointLayerColor(clean), visible: false });
+    }
+    project.pointLayers = updated;
+    touchProject(projectId);
+    save();
+    notify();
+    return nextVisible;
+  }
+
+  function setPointLayerVisibility(layerName, visible, projectId = state.activeProjectId) {
+    const project = state.projects.find((p) => p.id === projectId);
+    const clean = String(layerName || '').trim();
+    if (!project || !clean) return false;
+    const list = normalizePointLayersList(project.pointLayers, project.points);
+    const nextVis = Boolean(visible);
+    let found = false;
+    const updated = list.map((l) => {
+      if (l.name !== clean) return l;
+      found = true;
+      return { ...l, visible: nextVis };
+    });
+    if (!found) {
+      updated.push({ name: clean, color: getPointLayerColor(clean), visible: nextVis });
+    }
+    project.pointLayers = updated;
+    touchProject(projectId);
+    save();
+    notify();
+    return true;
+  }
+
+  function setAllPointLayersVisibility(visible, projectId = state.activeProjectId) {
+    const project = state.projects.find((p) => p.id === projectId);
+    if (!project) return false;
+    const nextVis = Boolean(visible);
+    const list = normalizePointLayersList(project.pointLayers, project.points);
+    project.pointLayers = list.map((l) => ({ ...l, visible: nextVis }));
+    touchProject(projectId);
+    save();
+    notify();
+    return true;
+  }
+
+  function soloPointLayer(layerName, projectId = state.activeProjectId) {
+    const project = state.projects.find((p) => p.id === projectId);
+    const clean = String(layerName || '').trim();
+    if (!project || !clean) return false;
+    const list = normalizePointLayersList(project.pointLayers, project.points);
+    let found = false;
+    const updated = list.map((l) => {
+      if (l.name === clean) {
+        found = true;
+        return { ...l, visible: true };
+      }
+      return { ...l, visible: false };
+    });
+    if (!found) {
+      updated.push({ name: clean, color: getPointLayerColor(clean), visible: true });
+    }
+    project.pointLayers = updated;
+    touchProject(projectId);
+    save();
+    notify();
+    return true;
+  }
+
+  function setPointsLayer(pointNumbers, layerName, projectId = state.activeProjectId) {
+    const project = state.projects.find((p) => p.id === projectId);
+    const cleanLayer = String(layerName || '').trim();
+    if (!project || !cleanLayer || !Array.isArray(pointNumbers) || pointNumbers.length === 0) return 0;
+    const targetNums = new Set(pointNumbers.map((n) => Number(n)).filter(Number.isFinite));
+    if (targetNums.size === 0) return 0;
+    let moved = 0;
+    project.points = (project.points || []).map((p) => {
+      if (!targetNums.has(Number(p.number))) return p;
+      moved++;
+      return { ...p, layer: cleanLayer };
+    });
+    const list = normalizePointLayersList(project.pointLayers, project.points);
+    if (!list.some((l) => l.name === cleanLayer)) {
+      list.push({ name: cleanLayer, color: getPointLayerColor(cleanLayer, list), visible: true });
+    }
+    project.pointLayers = list;
+    touchProject(projectId);
+    save();
+    notify();
+    return moved;
+  }
+
+  function separatePointsByCodeIntoLayers(extractKeyFn, projectId = state.activeProjectId) {
+    const project = state.projects.find((p) => p.id === projectId);
+    if (!project || !Array.isArray(project.points) || project.points.length === 0) {
+      return { updatedPoints: 0, layerCount: 0 };
+    }
+    const resolver = typeof extractKeyFn === 'function'
+      ? extractKeyFn
+      : (p) => {
+          const raw = String(p?.code || '').trim().split(/\s+/)[0] || 'UNCODED';
+          return raw.replace(/\d+$/, '').toUpperCase() || raw.toUpperCase();
+        };
+
+    const usedLayers = new Set();
+    let updatedPoints = 0;
+    project.points = project.points.map((p) => {
+      const nextLayer = String(resolver(p) || 'Topo').trim() || 'Topo';
+      usedLayers.add(nextLayer);
+      if (p.layer !== nextLayer) updatedPoints++;
+      return { ...p, layer: nextLayer };
+    });
+
+    const prevVisibility = new Map((project.pointLayers || []).map((l) => [l.name, l.visible !== false]));
+    const prevColors = new Map((project.pointLayers || []).map((l) => [l.name, l.color]));
+    const nextList = Array.from(usedLayers)
+      .sort((a, b) => a.localeCompare(b))
+      .map((name) => ({
+        name,
+        color: prevColors.get(name) || getPointLayerColor(name),
+        visible: prevVisibility.has(name) ? prevVisibility.get(name) : true
+      }));
+    project.pointLayers = nextList;
+    touchProject(projectId);
+    save();
+    notify();
+    return { updatedPoints, layerCount: nextList.length };
+  }
+
+  function deletePointLayer(layerName, fallbackLayer = 'Topo', projectId = state.activeProjectId) {
+    const project = state.projects.find((p) => p.id === projectId);
+    const clean = String(layerName || '').trim();
+    if (!project || !clean) return false;
+    const fallback = String(fallbackLayer || 'Topo').trim() || 'Topo';
+    if (clean === fallback) return false;
+    project.points = (project.points || []).map((p) =>
+      (String(p.layer || 'Topo').trim() === clean ? { ...p, layer: fallback } : p)
+    );
+    const filtered = (project.pointLayers || []).filter((l) => l.name !== clean);
+    project.pointLayers = normalizePointLayersList(filtered, project.points);
+    touchProject(projectId);
+    save();
+    notify();
+    return true;
   }
 
   function deletePoint(pointNumber, projectId = state.activeProjectId) {
@@ -904,6 +1124,7 @@ export function createStore(storageAdapter = null) {
     }
 
     project.points = Array.from(byNum.values()).sort((a, b) => a.number - b.number);
+    project.pointLayers = normalizePointLayersList(project.pointLayers, project.points);
 
     let addedLinework = 0;
     for (const lw of linework) {
@@ -1790,6 +2011,16 @@ export function createStore(storageAdapter = null) {
     addPoint,
     updatePoint,
     deletePoint,
+    getPointLayers,
+    getAvailablePointLayerNames,
+    addPointLayer,
+    togglePointLayer,
+    setPointLayerVisibility,
+    setAllPointLayersVisibility,
+    soloPointLayer,
+    setPointsLayer,
+    separatePointsByCodeIntoLayers,
+    deletePointLayer,
     bulkImportData,
     toggleCadLayer,
     clearCadOverlay,
