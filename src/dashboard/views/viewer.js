@@ -63,7 +63,18 @@ function entityLength(ent) {
   return 0;
 }
 
-export function renderViewer(container, { store, focusPointNumber = null, navigate, toast = () => {} }) {
+export function renderViewer(
+  container,
+  {
+    store,
+    focusPointNumber = null,
+    initialIsolatedCodes = null,
+    initialCodeMode = 'string',
+    initialConnectMode = false,
+    navigate,
+    toast = () => {}
+  }
+) {
   const layers = {
     grid: true,
     cad: true,
@@ -75,6 +86,16 @@ export function renderViewer(container, { store, focusPointNumber = null, naviga
 
   let measureMode = false;
   let measurePts = []; // [{ label, northing, easting, elevation }]
+  let codeGroupMode = initialCodeMode || 'string';
+  let isolatedCodes = new Set(Array.isArray(initialIsolatedCodes) ? initialIsolatedCodes : []);
+  let dimOtherCodes = false;
+  let connectMode = Boolean(initialConnectMode);
+  let connectPts = []; // number[]
+  let connectName = '';
+  let connectLayer = 'Boundary';
+  let connectClosed = false;
+  let autoConnectStyle = 'separate'; // 'separate' | 'combined'
+  let autoOrderMode = 'point-number';
   let selectedPtNum = focusPointNumber !== null ? Number(focusPointNumber) : null;
   let selectedEntityId = null;
   let loadingMsg = '';
@@ -96,6 +117,7 @@ export function renderViewer(container, { store, focusPointNumber = null, naviga
           <button type="button" class="btn btn-sm btn-secondary" id="vw-zoom-out" title="Zoom out">－</button>
           <button type="button" class="btn btn-sm btn-secondary" id="vw-fit">Fit</button>
           <button type="button" class="btn btn-sm ${measureMode ? 'btn-primary' : 'btn-secondary'}" id="vw-measure">📏 Measure</button>
+          <button type="button" class="btn btn-sm ${connectMode ? 'btn-primary' : 'btn-secondary'}" id="vw-connect" title="Isolate codes & connect points into linework">🔗 Connect</button>
         </div>
         <div class="viewer-layers">
           <label class="toggle-chip"><input type="checkbox" data-layer="grid" checked /> Grid</label>
@@ -107,6 +129,7 @@ export function renderViewer(container, { store, focusPointNumber = null, naviga
         </div>
       </div>
 
+      <div id="vw-code-bar" class="cad-bar panel hidden"></div>
       <div id="vw-cad-bar" class="cad-bar panel hidden"></div>
 
       <div class="viewer-stage panel" id="vw-stage">
@@ -127,6 +150,7 @@ export function renderViewer(container, { store, focusPointNumber = null, naviga
   const canvas = container.querySelector('#vw-canvas');
   const ctx = canvas.getContext('2d');
   const inspector = container.querySelector('#vw-inspector');
+  const codeBar = container.querySelector('#vw-code-bar');
   const cadBar = container.querySelector('#vw-cad-bar');
   const hud = container.querySelector('#vw-hud');
   const loadingEl = container.querySelector('#vw-loading');
@@ -169,13 +193,22 @@ export function renderViewer(container, { store, focusPointNumber = null, naviga
     };
   }
 
+  function getActivePoints(project) {
+    const pts = project?.points || [];
+    if (isolatedCodes.size === 0) return pts;
+    return filterPointsByCodes(pts, isolatedCodes, codeGroupMode);
+  }
+
   function fitToExtents() {
     const project = getProject();
-    const pts = project?.points || [];
+    const allPts = project?.points || [];
+    const pts = isolatedCodes.size > 0 ? getActivePoints(project) : allPts;
     const visibleLayers = getVisibleLayerSet(project);
-    const cadEnts = (project?.cadEntities || []).filter(
-      (e) => !project?.cadLayers?.length || visibleLayers.has(e.layer)
-    );
+    const cadEnts = isolatedCodes.size > 0
+      ? []
+      : (project?.cadEntities || []).filter(
+          (e) => !project?.cadLayers?.length || visibleLayers.has(e.layer)
+        );
 
     let minE = Infinity, maxE = -Infinity, minN = Infinity, maxN = -Infinity;
     for (const p of pts) {
