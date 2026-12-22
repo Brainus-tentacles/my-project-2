@@ -7,7 +7,23 @@ const MINI_H = 230;
 
 function renderMiniPlotSvg(project) {
   const allPoints = project?.points || [];
-  const points = allPoints.filter((p) => isPointLayerVisible(project, p.layer));
+  const layerVisMap = new Map();
+  const layerColorMap = new Map();
+  for (const l of project?.pointLayers || []) {
+    if (!l || !l.name) continue;
+    layerVisMap.set(l.name, l.visible !== false);
+    if (l.color) layerColorMap.set(l.name, l.color);
+  }
+  const getColor = (name) => {
+    const clean = String(name || 'Topo').trim() || 'Topo';
+    return layerColorMap.get(clean) || getPointLayerColor(clean);
+  };
+  const points = layerVisMap.size === 0
+    ? allPoints
+    : allPoints.filter((p) => {
+        const clean = String(p.layer || 'Topo').trim() || 'Topo';
+        return layerVisMap.has(clean) ? layerVisMap.get(clean) : true;
+      });
   const linework = project?.linework || [];
   const cadEntities = project?.cadEntities || [];
   const visibleLayers = new Set((project?.cadLayers || []).filter((l) => l.visible !== false).map((l) => l.name));
@@ -19,14 +35,20 @@ function renderMiniPlotSvg(project) {
     return `<div class="mini-plot-empty">All point layers are currently turned off. Click a layer chip below to turn it back on.</div>`;
   }
 
-  const byNum = new Map(allPoints.map((p) => [Number(p.number), p]));
+  const byNum = new Map();
+  for (let i = 0; i < allPoints.length; i++) {
+    byNum.set(Number(allPoints[i].number), allPoints[i]);
+  }
   const boundsPts = points.length > 0 ? points : allPoints;
   let minE = Infinity, maxE = -Infinity, minN = Infinity, maxN = -Infinity;
-  for (const p of boundsPts) {
-    minE = Math.min(minE, Number(p.easting));
-    maxE = Math.max(maxE, Number(p.easting));
-    minN = Math.min(minN, Number(p.northing));
-    maxN = Math.max(maxN, Number(p.northing));
+  for (let i = 0; i < boundsPts.length; i++) {
+    const p = boundsPts[i];
+    const e = Number(p.easting);
+    const n = Number(p.northing);
+    if (e < minE) minE = e;
+    if (e > maxE) maxE = e;
+    if (n < minN) minN = n;
+    if (n > maxN) maxN = n;
   }
   const cadBounds = computeEntityBounds(visCad);
   if (cadBounds) {
@@ -62,7 +84,7 @@ function renderMiniPlotSvg(project) {
     .map((lw) => {
       const resolved = (lw.pointNumbers || []).map((n) => byNum.get(Number(n))).filter(Boolean);
       if (resolved.length < 2) return '';
-      const color = getPointLayerColor(lw.layer, project?.pointLayers);
+      const color = getColor(lw.layer);
       const ptsAttr = resolved.map((p) => `${toX(p.easting).toFixed(1)},${toY(p.northing).toFixed(1)}`).join(' ');
       const dash = lw.layer === 'Utility' ? ' stroke-dasharray="6 4"' : '';
       if (lw.closed && resolved.length >= 3) {
@@ -72,20 +94,24 @@ function renderMiniPlotSvg(project) {
     })
     .join('');
 
-  const ptSvg = points
-    .map((p) => {
-      const x = toX(p.easting);
-      const y = toY(p.northing);
-      const color = getPointLayerColor(p.layer, project?.pointLayers);
-      const shape =
-        p.layer === 'Control'
-          ? `<polygon points="${x.toFixed(1)},${(y - 5.5).toFixed(1)} ${(x - 5).toFixed(1)},${(y + 4).toFixed(1)} ${(x + 5).toFixed(1)},${(y + 4).toFixed(1)}" fill="${color}" stroke="#181615" stroke-width="1.2" />`
-          : p.layer === 'Boundary'
-            ? `<rect x="${(x - 3.6).toFixed(1)}" y="${(y - 3.6).toFixed(1)}" width="7.2" height="7.2" fill="${color}" stroke="#181615" stroke-width="1.1" />`
-            : `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3.6" fill="${color}" stroke="#181615" stroke-width="1.1" />`;
-      return `${shape}<text x="${(x + 6).toFixed(1)}" y="${(y - 5).toFixed(1)}" font-size="9.5" font-weight="700" fill="#1E1B2E">${escapeHtml(p.number)}</text>`;
-    })
-    .join('');
+  const showLabels = points.length <= 120;
+  const ptParts = new Array(points.length);
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i];
+    const x = toX(p.easting);
+    const y = toY(p.northing);
+    const color = getColor(p.layer);
+    const shape =
+      p.layer === 'Control'
+        ? `<polygon points="${x.toFixed(1)},${(y - 5.5).toFixed(1)} ${(x - 5).toFixed(1)},${(y + 4).toFixed(1)} ${(x + 5).toFixed(1)},${(y + 4).toFixed(1)}" fill="${color}" stroke="#181615" stroke-width="1.2" />`
+        : p.layer === 'Boundary'
+          ? `<rect x="${(x - 3.6).toFixed(1)}" y="${(y - 3.6).toFixed(1)}" width="7.2" height="7.2" fill="${color}" stroke="#181615" stroke-width="1.1" />`
+          : `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3.6" fill="${color}" stroke="#181615" stroke-width="1.1" />`;
+    ptParts[i] = showLabels
+      ? `${shape}<text x="${(x + 6).toFixed(1)}" y="${(y - 5).toFixed(1)}" font-size="9.5" font-weight="700" fill="#1E1B2E">${escapeHtml(p.number)}</text>`
+      : shape;
+  }
+  const ptSvg = ptParts.join('');
 
   const cadSvg = visCad
     .map((e) => {
@@ -317,20 +343,26 @@ export function renderOverview(container, { store, navigate, openViewer }) {
     let startPanX = 0;
     let startPanY = 0;
     let movedDist = 0;
+    let vbRafId = null;
+    let cachedWrapRect = null;
 
     const applySvgViewBox = () => {
-      const svg = plotWrap.querySelector('svg.mini-plot-svg');
-      if (!svg) return;
-      const vbW = MINI_W / ovZoom;
-      const vbH = MINI_H / ovZoom;
-      const maxPanX = Math.max(0, (MINI_W - vbW) / 2 + MINI_W * 0.25);
-      const maxPanY = Math.max(0, (MINI_H - vbH) / 2 + MINI_H * 0.25);
-      ovPanX = Math.max(-maxPanX, Math.min(maxPanX, ovPanX));
-      ovPanY = Math.max(-maxPanY, Math.min(maxPanY, ovPanY));
-      const vbX = (MINI_W - vbW) / 2 + ovPanX;
-      const vbY = (MINI_H - vbH) / 2 + ovPanY;
-      svg.setAttribute('viewBox', `${vbX.toFixed(2)} ${vbY.toFixed(2)} ${vbW.toFixed(2)} ${vbH.toFixed(2)}`);
-      plotWrap.style.cursor = ovZoom > 1.02 ? (dragging ? 'grabbing' : 'grab') : 'pointer';
+      if (vbRafId !== null) return;
+      vbRafId = requestAnimationFrame(() => {
+        vbRafId = null;
+        const svg = plotWrap.querySelector('svg.mini-plot-svg');
+        if (!svg) return;
+        const vbW = MINI_W / ovZoom;
+        const vbH = MINI_H / ovZoom;
+        const maxPanX = Math.max(0, (MINI_W - vbW) / 2 + MINI_W * 0.25);
+        const maxPanY = Math.max(0, (MINI_H - vbH) / 2 + MINI_H * 0.25);
+        ovPanX = Math.max(-maxPanX, Math.min(maxPanX, ovPanX));
+        ovPanY = Math.max(-maxPanY, Math.min(maxPanY, ovPanY));
+        const vbX = (MINI_W - vbW) / 2 + ovPanX;
+        const vbY = (MINI_H - vbH) / 2 + ovPanY;
+        svg.setAttribute('viewBox', `${vbX.toFixed(2)} ${vbY.toFixed(2)} ${vbW.toFixed(2)} ${vbH.toFixed(2)}`);
+        plotWrap.style.cursor = ovZoom > 1.02 ? (dragging ? 'grabbing' : 'grab') : 'pointer';
+      });
     };
 
     const zoomCtrl = plotWrap.querySelector('#ov-zoom-controls');
@@ -379,6 +411,7 @@ export function renderOverview(container, { store, navigate, openViewer }) {
         return;
       }
       dragging = true;
+      cachedWrapRect = plotWrap.getBoundingClientRect();
       dragStartX = e.clientX;
       dragStartY = e.clientY;
       startPanX = ovPanX;
@@ -390,7 +423,7 @@ export function renderOverview(container, { store, navigate, openViewer }) {
 
     plotWrap.addEventListener('pointermove', (e) => {
       if (!dragging) return;
-      const rect = plotWrap.getBoundingClientRect();
+      const rect = cachedWrapRect || plotWrap.getBoundingClientRect();
       const dx = e.clientX - dragStartX;
       const dy = e.clientY - dragStartY;
       movedDist = Math.max(movedDist, Math.hypot(dx, dy));

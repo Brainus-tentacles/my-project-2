@@ -341,8 +341,7 @@ textarea {
   justify-content: space-between;
   gap: 12px;
   padding: 14px 20px;
-  background: rgba(255, 255, 255, 0.96);
-  backdrop-filter: blur(8px);
+  background: rgba(255, 255, 255, 0.98);
   border-bottom: 1px solid var(--border);
 }
 
@@ -4377,7 +4376,7 @@ body {
   font-size: 13px;
   padding: 9px 12px;
   text-align: left;
-  transition: all 0.14s ease;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
 }
 
 .rail-home-btn:hover {
@@ -4395,8 +4394,7 @@ body {
 /* Crisp Sticky Frosted Header */
 .workspace-header {
   padding: max(12px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) 12px max(20px, env(safe-area-inset-left));
-  background: rgba(255, 255, 255, 0.9);
-  backdrop-filter: blur(12px);
+  background: rgba(255, 255, 255, 0.98);
   border-bottom: 1px solid var(--border);
 }
 
