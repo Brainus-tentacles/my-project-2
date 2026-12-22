@@ -82,9 +82,31 @@ In Xcode, pick your Apple Developer Team under **Signing & Capabilities**, then 
 
 ---
 
-## 6. Auto Sync Setup (Microsoft OneDrive / Local Folder)
+## 6. Auto Sync Setup (Firebase / Microsoft OneDrive / Local Folder)
 
-Open **IMPORT / EXPORT → ☁ OneDrive** (or click the **☁ Sync** pill in the top bar):
+### Firebase (Real-Time Firestore Sync, Auth & Storage)
+
+Open **Import / Export → 🔥 Firebase** (or click the **☁ Sync** pill in the top bar):
+
+1. In [Firebase Console](https://console.firebase.google.com/), create a project and add a **Web App**.
+2. Enable **Cloud Firestore**, **Authentication** (Email/Password, Google, and/or Anonymous), and optionally **Storage**.
+3. Copy your `firebaseConfig` snippet and paste it into the **Quick Setup** box in the app (or paste the keys directly into `src/dashboard/firebaseConfig.js` to pre-configure all builds).
+4. Click **Save & Connect Firebase** (and sign in if your Firestore rules require authentication).
+
+Projects, field notes, sketches, points, linework, Messenger channels/messages, learned codes, and fleet devices sync in real time across Desktop, Android, iOS, and Web via `workspaces/{workspaceId}`.
+
+To deploy Firestore/Storage security rules and optional Firebase Hosting:
+
+```bash
+npm run build:web
+npx firebase-tools login
+npx firebase-tools use --add <your-firebase-project-id>
+npx firebase-tools deploy --only firestore:rules,storage,hosting
+```
+
+### Microsoft OneDrive / Local Folder
+
+Open **Import / Export → ☁ OneDrive**:
 
 - **Cloud OneDrive (All Devices — Android, iOS, Desktop, Web):** Enter your Microsoft Entra (Azure) SPA Client ID, copy the Redirect URI shown, and sign in. Auto Sync pushes project backups automatically after edits and pulls newer backups every `30s / 1m / 3m / 5m`, on app focus, and when reconnecting from offline.
 - **Local OneDrive Folder (Desktop Chrome / Edge):** Click **Pick OneDrive Folder** — zero Azure setup required. Auto Sync writes/reads backups directly in your synced `Backups/` subfolder.
