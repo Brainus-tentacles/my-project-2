@@ -1024,6 +1024,18 @@
       "created_at": "2026-12-22T09:39:23.119Z",
       "sender": "macOS",
       "is_cancelled": false
+    },
+    {
+      "id": "cf59b850-f206-47a6-94f2-b9d627a29a03",
+      "role": "user",
+      "content": "let's add firebase",
+      "status": "pending",
+      "model": "gemini-helium-high",
+      "client_type": "gemini-bridge",
+      "parent_message_id": null,
+      "created_at": "2026-12-22T10:22:33.150Z",
+      "sender": "ios",
+      "is_cancelled": false
     }
   ]
 }
