@@ -69,6 +69,7 @@ export function createAutoSyncController({
   let intervalId = null;
   let pushTimer = null;
   let syncing = false;
+  let activeSyncPromise = null;
   let applyingRemote = false;
   let pendingPush = false;
   let lastSeenSignature = '';
@@ -476,7 +477,15 @@ export function createAutoSyncController({
   }
 
   async function syncNow({ reason = 'manual', force = false } = {}) {
-    if (destroyed || syncing) return { ok: false, skipped: true };
+    if (destroyed) return { ok: false, skipped: true };
+    if (syncing && activeSyncPromise) {
+      if (!force) return { ok: false, skipped: true };
+      const prevRes = await activeSyncPromise;
+      if (destroyed) return prevRes;
+      if (!pendingPush && reason === 'manual' && prevRes?.ok) {
+        return prevRes;
+      }
+    }
 
     const cfg = store.getOneDriveConfig();
     if (!force && !cfg.autoSyncEnabled) {
@@ -499,91 +508,97 @@ export function createAutoSyncController({
     syncing = true;
     emitStatus('syncing', reason === 'push' ? 'Auto-syncing across devices…' : 'Syncing fleet…');
 
-    let totalPushed = 0;
-    let totalPulled = 0;
-    const errors = [];
-    const deviceInfo = registerSelfDevice();
+    const run = (async () => {
+      let totalPushed = 0;
+      let totalPulled = 0;
+      const errors = [];
+      const deviceInfo = registerSelfDevice();
 
-    try {
-      if (targets.firebase && isOnlineFn()) {
-        try {
-          const fbRes = await syncWithFirebase(deviceInfo);
-          totalPushed += fbRes.pushed;
-          totalPulled += fbRes.pulled;
-        } catch (err) {
-          errors.push(`Firebase: ${err?.message || 'sync error'}`);
-        }
-      }
-
-      if (targets.local) {
-        try {
-          const localRes = await syncWithLocalFolder(deviceInfo);
-          totalPushed += localRes.pushed;
-          totalPulled += localRes.pulled;
-        } catch (err) {
-          errors.push(`Local folder: ${err?.message || 'sync error'}`);
-        }
-      }
-
-      if (targets.cloud && isOnlineFn()) {
-        try {
-          const token = await resolveToken();
-          if (token) {
-            const cloudRes = await syncWithCloud(token, deviceInfo);
-            totalPushed += cloudRes.pushed;
-            totalPulled += cloudRes.pulled;
+      try {
+        if (targets.firebase && isOnlineFn()) {
+          try {
+            const fbRes = await syncWithFirebase(deviceInfo);
+            totalPushed += fbRes.pushed;
+            totalPulled += fbRes.pulled;
+          } catch (err) {
+            errors.push(`Firebase: ${err?.message || 'sync error'}`);
           }
-        } catch (err) {
-          errors.push(`OneDrive: ${err?.message || 'sync error'}`);
         }
-      }
 
-      if (targets.relay && isOnlineFn()) {
-        try {
-          const relayRes = await syncWithRelay(deviceInfo);
-          totalPushed += relayRes.pushed;
-          totalPulled += relayRes.pulled;
-        } catch (err) {
-          errors.push(`Relay: ${err?.message || 'sync error'}`);
+        if (targets.local) {
+          try {
+            const localRes = await syncWithLocalFolder(deviceInfo);
+            totalPushed += localRes.pushed;
+            totalPulled += localRes.pulled;
+          } catch (err) {
+            errors.push(`Local folder: ${err?.message || 'sync error'}`);
+          }
         }
+
+        if (targets.cloud && isOnlineFn()) {
+          try {
+            const token = await resolveToken();
+            if (token) {
+              const cloudRes = await syncWithCloud(token, deviceInfo);
+              totalPushed += cloudRes.pushed;
+              totalPulled += cloudRes.pulled;
+            }
+          } catch (err) {
+            errors.push(`OneDrive: ${err?.message || 'sync error'}`);
+          }
+        }
+
+        if (targets.relay && isOnlineFn()) {
+          try {
+            const relayRes = await syncWithRelay(deviceInfo);
+            totalPushed += relayRes.pushed;
+            totalPulled += relayRes.pulled;
+          } catch (err) {
+            errors.push(`Relay: ${err?.message || 'sync error'}`);
+          }
+        }
+
+        if (errors.length > 0) {
+          const msg = errors.join(' | ');
+          store.updateOneDriveConfig({ lastSyncStatus: `Error: ${msg}` });
+          emitStatus('error', msg);
+          return { ok: false, error: msg, pushed: totalPushed, pulled: totalPulled };
+        }
+
+        pendingPush = false;
+        const now = Date.now();
+        const summary =
+          totalPushed > 0 || totalPulled > 0
+            ? `Synced (↑${totalPushed} ↓${totalPulled})`
+            : 'Up to date';
+        const direction =
+          totalPushed > 0 && totalPulled > 0
+            ? 'both'
+            : totalPushed > 0
+              ? 'push'
+              : totalPulled > 0
+                ? 'pull'
+                : 'idle';
+
+        const sig = computeStateSignature();
+        lastSeenSignature = sig;
+        lastPushedSignature = sig;
+
+        store.updateOneDriveConfig({
+          lastSyncAt: now,
+          lastSyncStatus: summary,
+          lastSyncDirection: direction
+        });
+        emitStatus('synced', summary);
+        return { ok: true, pushed: totalPushed, pulled: totalPulled, summary };
+      } finally {
+        syncing = false;
+        if (activeSyncPromise === run) activeSyncPromise = null;
       }
+    })();
 
-      if (errors.length > 0) {
-        const msg = errors.join(' | ');
-        store.updateOneDriveConfig({ lastSyncStatus: `Error: ${msg}` });
-        emitStatus('error', msg);
-        return { ok: false, error: msg, pushed: totalPushed, pulled: totalPulled };
-      }
-
-      pendingPush = false;
-      const now = Date.now();
-      const summary =
-        totalPushed > 0 || totalPulled > 0
-          ? `Synced (↑${totalPushed} ↓${totalPulled})`
-          : 'Up to date';
-      const direction =
-        totalPushed > 0 && totalPulled > 0
-          ? 'both'
-          : totalPushed > 0
-            ? 'push'
-            : totalPulled > 0
-              ? 'pull'
-              : 'idle';
-
-      const sig = computeStateSignature();
-      lastSeenSignature = sig;
-      lastPushedSignature = sig;
-
-      store.updateOneDriveConfig({
-        lastSyncAt: now,
-        lastSyncStatus: summary,
-        lastSyncDirection: direction
-      });
-      emitStatus('synced', summary);
-      return { ok: true, pushed: totalPushed, pulled: totalPulled, summary };
-    } finally {
-      syncing = false;
-    }
+    activeSyncPromise = run;
+    return run;
   }
 
   function schedulePush() {

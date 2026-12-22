@@ -393,82 +393,87 @@ test('autoSync + firebase: bidirectional Firestore sync, real-time live updates 
   storeA.setSenderIdentity('Crew A');
   storeA.sendMessage('Set hub & tack at CP1', ch.id);
 
-  const syncA = createAutoSyncController({
-    store: storeA,
-    firebaseClient: clientA,
-    pushDebounceMs: 25,
-    getDeviceInfoFn: () => ({
-      deviceId: 'dev_desktop_a',
-      deviceLabel: 'Office Desktop',
-      platform: 'desktop',
-      appId: 'com.johnstonssurveying.fieldops.desktop',
-      version: '1.0.0'
-    })
-  });
+  let syncA = null;
+  let syncB = null;
+  let syncC = null;
+  try {
+    syncA = createAutoSyncController({
+      store: storeA,
+      firebaseClient: clientA,
+      pushDebounceMs: 25,
+      getDeviceInfoFn: () => ({
+        deviceId: 'dev_desktop_a',
+        deviceLabel: 'Office Desktop',
+        platform: 'desktop',
+        appId: 'com.johnstonssurveying.fieldops.desktop',
+        version: '1.0.0'
+      })
+    });
 
-  const resA = await syncA.syncNow({ reason: 'manual', force: true });
-  assert.equal(resA.ok, true);
-  assert.ok(resA.pushed >= 2); // project + message
+    const resA = await syncA.syncNow({ reason: 'manual', force: true });
+    assert.equal(resA.ok, true);
+    assert.ok(resA.pushed >= 2); // project + message
 
-  // Test connection helper
-  const testRes = await clientA.testConnection();
-  assert.equal(testRes.ok, true);
-  assert.equal(testRes.projectCount, 1);
-  assert.equal(testRes.messageCount, 1);
+    // Test connection helper
+    const testRes = await clientA.testConnection();
+    assert.equal(testRes.ok, true);
+    assert.equal(testRes.projectCount, 1);
+    assert.equal(testRes.messageCount, 1);
 
-  // Device B syncs from the same Firestore workspace
-  const syncB = createAutoSyncController({
-    store: storeB,
-    firebaseClient: clientB,
-    pushDebounceMs: 25,
-    getDeviceInfoFn: () => ({
-      deviceId: 'dev_android_b',
-      deviceLabel: 'Field Tablet (Android)',
-      platform: 'android',
-      appId: 'com.johnstonssurveying.fieldops.android',
-      version: '1.0.0'
-    })
-  });
+    // Device B syncs from the same Firestore workspace
+    syncB = createAutoSyncController({
+      store: storeB,
+      firebaseClient: clientB,
+      pushDebounceMs: 25,
+      getDeviceInfoFn: () => ({
+        deviceId: 'dev_android_b',
+        deviceLabel: 'Field Tablet (Android)',
+        platform: 'android',
+        appId: 'com.johnstonssurveying.fieldops.android',
+        version: '1.0.0'
+      })
+    });
 
-  const resB = await syncB.syncNow({ reason: 'manual', force: true });
-  assert.equal(resB.ok, true);
-  assert.ok(resB.pulled >= 2);
-  assert.equal(storeB.getState().projects.length, 1);
-  assert.equal(storeB.getState().projects[0].name, 'Oakridge Phase 2');
-  assert.equal(storeB.getState().projects[0].points.length, 1);
-  assert.equal(storeB.getState().messages.length, 1);
-  assert.equal(clientB.getStatus().live, true);
+    const resB = await syncB.syncNow({ reason: 'manual', force: true });
+    assert.equal(resB.ok, true);
+    assert.ok(resB.pulled >= 2);
+    assert.equal(storeB.getState().projects.length, 1);
+    assert.equal(storeB.getState().projects[0].name, 'Oakridge Phase 2');
+    assert.equal(storeB.getState().projects[0].points.length, 1);
+    assert.equal(storeB.getState().messages.length, 1);
+    assert.equal(clientB.getStatus().live, true);
 
-  // Real-time live update: remote Firestore change arrives immediately on Device B without echo loop
-  mock.resetSetDocCalls();
-  mock.injectRemoteDoc(`workspaces/jsi-test-fleet/projects/${projA.id}`, {
-    ...storeA.getState().projects[0],
-    name: 'Oakridge Phase 2 (Staked)',
-    updatedAt: Date.now() + 50_000
-  });
-  await new Promise((r) => setTimeout(r, 60));
-  assert.equal(storeB.getState().projects[0].name, 'Oakridge Phase 2 (Staked)');
-  assert.equal(mock.getSetDocCalls(), 0, 'Remote live update must not echo-push back to Firestore');
+    // Real-time live update: remote Firestore change arrives immediately on Device B without echo loop
+    mock.resetSetDocCalls();
+    mock.injectRemoteDoc(`workspaces/jsi-test-fleet/projects/${projA.id}`, {
+      ...storeA.getState().projects[0],
+      name: 'Oakridge Phase 2 (Staked)',
+      updatedAt: Date.now() + 50_000
+    });
+    await new Promise((r) => setTimeout(r, 60));
+    assert.equal(storeB.getState().projects[0].name, 'Oakridge Phase 2 (Staked)');
+    assert.equal(mock.getSetDocCalls(), 0, 'Remote live update must not echo-push back to Firestore');
 
-  // RequireAuth gating test
-  const storeC = createStore(makeMemoryStorage());
-  const clientC = createFirebaseClient({ sdkLoader: async () => mock.sdk });
-  storeC.updateFirebaseConfig({ ...SAMPLE_CONFIG, requireAuth: true });
-  const syncC = createAutoSyncController({
-    store: storeC,
-    firebaseClient: clientC,
-    pushDebounceMs: 25
-  });
-  const blocked = await syncC.syncNow({ reason: 'manual', force: true });
-  assert.equal(blocked.skipped, true);
+    // RequireAuth gating test
+    const storeC = createStore(makeMemoryStorage());
+    const clientC = createFirebaseClient({ sdkLoader: async () => mock.sdk });
+    storeC.updateFirebaseConfig({ ...SAMPLE_CONFIG, requireAuth: true });
+    syncC = createAutoSyncController({
+      store: storeC,
+      firebaseClient: clientC,
+      pushDebounceMs: 25
+    });
+    const blocked = await syncC.syncNow({ reason: 'manual', force: true });
+    assert.equal(blocked.skipped, true);
 
-  await clientC.connect(storeC.getFirebaseConfig());
-  await clientC.signInWithEmail('crew@jsi.com', 'pw1234');
-  const allowed = await syncC.syncNow({ reason: 'manual', force: true });
-  assert.equal(allowed.ok, true);
-  assert.equal(storeC.getState().projects.length, 1);
-
-  syncA.destroy();
-  syncB.destroy();
-  syncC.destroy();
+    await clientC.connect(storeC.getFirebaseConfig());
+    await clientC.signInWithEmail('crew@jsi.com', 'pw1234');
+    const allowed = await syncC.syncNow({ reason: 'manual', force: true });
+    assert.equal(allowed.ok, true);
+    assert.equal(storeC.getState().projects.length, 1);
+  } finally {
+    syncA?.destroy();
+    syncB?.destroy();
+    syncC?.destroy();
+  }
 });
