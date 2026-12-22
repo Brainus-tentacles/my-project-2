@@ -2,9 +2,10 @@
  * Cross-Platform Auto Sync Controller for JSI FieldOps.
  *
  * Keeps independent Desktop, Android, iOS, and Web PWA apps synchronized together:
- * 1. Microsoft OneDrive Cloud (/JSI-FieldOps/Sync & /JSI-FieldOps/Backups)
- * 2. Local OneDrive Sync Folder (File System Access API on Desktop)
- * 3. Optional Custom HTTPS Sync Relay endpoint (syncEndpointUrl)
+ * 1. Firebase Cloud Firestore (real-time onSnapshot + automatic delta sync)
+ * 2. Microsoft OneDrive Cloud (/JSI-FieldOps/Sync & /JSI-FieldOps/Backups)
+ * 3. Local OneDrive Sync Folder (File System Access API on Desktop)
+ * 4. Optional Custom HTTPS Sync Relay endpoint (syncEndpointUrl)
  *
  * Synchronizes:
  * - All projects (points, linework, CAD entities/layers, field notes, field book, sketches)
@@ -24,6 +25,7 @@ import {
   saveFileToLocalFolder,
   uploadOneDriveFile
 } from './onedrive.js';
+import { isFirebaseConfigValid } from './firebase.js';
 import { getPlatformInfo } from './platform.js';
 
 const DEFAULT_PUSH_DEBOUNCE_MS = 4000;
@@ -53,6 +55,7 @@ function isValidRelayUrl(url) {
 
 export function createAutoSyncController({
   store,
+  firebaseClient = null,
   onStatus = () => {},
   pushDebounceMs = DEFAULT_PUSH_DEBOUNCE_MS,
   tokenStorage = null,
@@ -71,12 +74,23 @@ export function createAutoSyncController({
   let lastSeenSignature = '';
   let lastPushedSignature = '';
   let lastPushedVersions = new Map();
+  let firebasePushedVersions = new Map();
+  let firebasePushedMessageIds = new Set();
+  let firebaseStatusUnsub = null;
   let destroyed = false;
 
   const checkConnected = () =>
     typeof isConnectedFn === 'function' ? isConnectedFn() : isOneDriveConnected(tokenStorage);
 
   const checkRelay = () => isValidRelayUrl(store.getOneDriveConfig().syncEndpointUrl);
+
+  const checkFirebase = () => {
+    if (!firebaseClient || typeof store.getFirebaseConfig !== 'function') return false;
+    const fbCfg = store.getFirebaseConfig();
+    if (!fbCfg || fbCfg.enabled === false || !isFirebaseConfigValid(fbCfg)) return false;
+    if (fbCfg.requireAuth && !firebaseClient.getCurrentUser?.()) return false;
+    return true;
+  };
 
   const resolveToken = () =>
     typeof getTokenFn === 'function'
@@ -113,19 +127,30 @@ export function createAutoSyncController({
     return {
       cloud: checkConnected(),
       local: Boolean(localDirHandle),
-      relay: checkRelay()
+      relay: checkRelay(),
+      firebase: checkFirebase()
     };
+  }
+
+  function hasAnyTarget(t = getActiveTargets()) {
+    return Boolean(t.cloud || t.local || t.relay || t.firebase);
   }
 
   function emitStatus(state, message = '') {
     const t = getActiveTargets();
+    const fbStatus = firebaseClient?.getStatus?.() || null;
+    const odLast = store.getOneDriveConfig().lastSyncAt || null;
+    const fbLast = typeof store.getFirebaseConfig === 'function' ? store.getFirebaseConfig().lastSyncAt || null : null;
+    const lastSyncAt = Math.max(Number(odLast) || 0, Number(fbLast) || 0) || null;
     onStatus({
       state, // 'off' | 'idle' | 'pending' | 'syncing' | 'synced' | 'offline' | 'error'
       message,
       hasCloud: t.cloud,
       hasLocalFolder: t.local,
       hasRelay: t.relay,
-      lastSyncAt: store.getOneDriveConfig().lastSyncAt || null
+      hasFirebase: t.firebase,
+      firebaseLive: Boolean(t.firebase && fbStatus?.live),
+      lastSyncAt
     });
   }
 
@@ -138,7 +163,7 @@ export function createAutoSyncController({
     const cfg = store.getOneDriveConfig();
     if (!cfg.autoSyncEnabled) return;
     const t = getActiveTargets();
-    if (!t.cloud && !t.local && !t.relay) return;
+    if (!hasAnyTarget(t)) return;
 
     const sec = Math.max(15, Number(cfg.autoSyncIntervalSec) || 60);
     intervalId = setInterval(() => {
@@ -146,7 +171,7 @@ export function createAutoSyncController({
     }, sec * 1000);
   }
 
-  async function applyIncomingJson(parsed) {
+  async function applyIncomingJson(parsed, { fromFirebase = false } = {}) {
     if (!parsed || typeof parsed !== 'object') return { projectsChanged: 0, addedMessages: 0 };
     applyingRemote = true;
     try {
@@ -156,15 +181,23 @@ export function createAutoSyncController({
           : Array.isArray(parsed.projects)
             ? parsed.projects
             : [];
+      const incomingMessages = Array.isArray(parsed.messages) ? parsed.messages : [];
       const res = store.applySyncEnvelope(parsed);
-      if (res.projectsChanged > 0) {
+      if (res.projectsChanged > 0 || fromFirebase) {
         for (const p of incomingProjects) {
           if (p?.id) {
             const local = (store.getState().projects || []).find((lp) => lp.id === p.id);
             if (local) {
-              lastPushedVersions.set(local.id, Number(local.updatedAt) || 0);
+              const ver = Number(local.updatedAt) || 0;
+              lastPushedVersions.set(local.id, ver);
+              if (fromFirebase) firebasePushedVersions.set(local.id, ver);
             }
           }
+        }
+      }
+      if (fromFirebase) {
+        for (const m of incomingMessages) {
+          if (m?.id) firebasePushedMessageIds.add(m.id);
         }
       }
       return res;
@@ -360,6 +393,88 @@ export function createAutoSyncController({
     return { pushed: 1, pulled };
   }
 
+  async function ensureFirebaseRealtime() {
+    if (!firebaseClient || !checkFirebase() || !isOnlineFn()) return false;
+    const fbCfg = store.getFirebaseConfig();
+    await firebaseClient.connect(fbCfg);
+    if (fbCfg.realtimeEnabled === false) {
+      firebaseClient.stopRealtimeSync();
+      return false;
+    }
+    if (firebaseClient.getStatus().live) return true;
+
+    firebaseClient.startRealtimeSync({
+      onRemoteEnvelope: async (envelope) => {
+        if (destroyed) return;
+        const res = await applyIncomingJson(envelope, { fromFirebase: true });
+        const sig = computeStateSignature();
+        lastSeenSignature = sig;
+        lastPushedSignature = sig;
+        const changes = (res.projectsChanged || 0) + (res.addedMessages || 0) + (res.addedChannels || 0);
+        if (changes > 0 && typeof store.updateFirebaseConfig === 'function') {
+          applyingRemote = true;
+          try {
+            store.updateFirebaseConfig({
+              lastSyncAt: Date.now(),
+              lastSyncStatus: `Live sync (↓${changes})`
+            });
+          } finally {
+            applyingRemote = false;
+          }
+          emitStatus('synced', `Firebase live sync (↓${changes})`);
+        }
+      },
+      onError: (err) => {
+        if (destroyed) return;
+        emitStatus('error', `Firebase live: ${err?.message || 'listener error'}`);
+      }
+    });
+    return true;
+  }
+
+  async function syncWithFirebase(deviceInfo) {
+    if (!firebaseClient || !checkFirebase()) return { pushed: 0, pulled: 0 };
+    const fbCfg = store.getFirebaseConfig();
+    await firebaseClient.connect(fbCfg);
+
+    // 1. Pull remote Firestore workspace
+    let pulled = 0;
+    const remote = await firebaseClient.pullWorkspaceEnvelope();
+    const pullRes = await applyIncomingJson(remote, { fromFirebase: true });
+    pulled += (pullRes.projectsChanged || 0) + (pullRes.addedMessages || 0);
+
+    // 2. Push local changes to Firestore
+    const envelope = store.exportSyncEnvelope(deviceInfo);
+    const pushRes = await firebaseClient.pushWorkspaceEnvelope(envelope, {
+      lastPushedProjectVersions: firebasePushedVersions,
+      pushedMessageIds: firebasePushedMessageIds
+    });
+    const pushed = (pushRes.pushedProjects || 0) + (pushRes.pushedMessages || 0);
+
+    // 3. Keep real-time listener active when enabled
+    if (fbCfg.realtimeEnabled !== false) {
+      await ensureFirebaseRealtime();
+    } else {
+      firebaseClient.stopRealtimeSync();
+    }
+
+    if (typeof store.updateFirebaseConfig === 'function') {
+      const statusText =
+        pushed > 0 || pulled > 0 ? `Synced (↑${pushed} ↓${pulled})` : 'Up to date';
+      applyingRemote = true;
+      try {
+        store.updateFirebaseConfig({
+          lastSyncAt: Date.now(),
+          lastSyncStatus: statusText
+        });
+      } finally {
+        applyingRemote = false;
+      }
+    }
+
+    return { pushed, pulled };
+  }
+
   async function syncNow({ reason = 'manual', force = false } = {}) {
     if (destroyed || syncing) return { ok: false, skipped: true };
 
@@ -370,12 +485,12 @@ export function createAutoSyncController({
     }
 
     const targets = getActiveTargets();
-    if (!targets.cloud && !targets.local && !targets.relay) {
-      emitStatus('idle', 'Connect OneDrive, Local Folder, or Sync Relay');
+    if (!hasAnyTarget(targets)) {
+      emitStatus('idle', 'Connect Firebase, OneDrive, Local Folder, or Sync Relay');
       return { ok: false, skipped: true };
     }
 
-    if ((targets.cloud || targets.relay) && !targets.local && !isOnlineFn()) {
+    if ((targets.cloud || targets.relay || targets.firebase) && !targets.local && !isOnlineFn()) {
       pendingPush = true;
       emitStatus('offline', 'Offline — changes queued for auto sync');
       return { ok: false, offline: true };
@@ -390,6 +505,16 @@ export function createAutoSyncController({
     const deviceInfo = registerSelfDevice();
 
     try {
+      if (targets.firebase && isOnlineFn()) {
+        try {
+          const fbRes = await syncWithFirebase(deviceInfo);
+          totalPushed += fbRes.pushed;
+          totalPulled += fbRes.pulled;
+        } catch (err) {
+          errors.push(`Firebase: ${err?.message || 'sync error'}`);
+        }
+      }
+
       if (targets.local) {
         try {
           const localRes = await syncWithLocalFolder(deviceInfo);
@@ -465,7 +590,7 @@ export function createAutoSyncController({
     if (destroyed) return;
     const cfg = store.getOneDriveConfig();
     const t = getActiveTargets();
-    if (!cfg.autoSyncEnabled || (!t.cloud && !t.local && !t.relay)) return;
+    if (!cfg.autoSyncEnabled || !hasAnyTarget(t)) return;
 
     if (!isOnlineFn() && !t.local) {
       pendingPush = true;
@@ -513,15 +638,24 @@ export function createAutoSyncController({
     const t = getActiveTargets();
     resetIntervalTimer();
     if (!cfg.autoSyncEnabled) {
+      firebaseClient?.stopRealtimeSync?.();
       emitStatus('off', 'Auto sync paused');
-    } else if (!t.cloud && !t.local && !t.relay) {
+    } else if (!hasAnyTarget(t)) {
       emitStatus('idle', 'Not connected');
     } else if (!isOnlineFn() && !t.local) {
       emitStatus('offline', 'Offline — queued');
     } else if (pendingPush) {
       emitStatus('pending', 'Changes queued');
     } else {
-      emitStatus('synced', cfg.lastSyncStatus || 'Auto sync active');
+      const fbLive = Boolean(t.firebase && firebaseClient?.getStatus?.().live);
+      const fbLastStatus =
+        typeof store.getFirebaseConfig === 'function' ? store.getFirebaseConfig().lastSyncStatus : '';
+      emitStatus(
+        'synced',
+        fbLive
+          ? fbLastStatus || 'Firebase real-time sync active'
+          : cfg.lastSyncStatus || fbLastStatus || 'Auto sync active'
+      );
     }
   }
 
@@ -535,7 +669,7 @@ export function createAutoSyncController({
   const onVisibility = () => {
     if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
       const t = getActiveTargets();
-      if (store.getOneDriveConfig().autoSyncEnabled && (t.cloud || t.local || t.relay)) {
+      if (store.getOneDriveConfig().autoSyncEnabled && hasAnyTarget(t)) {
         syncNow({ reason: 'focus' });
       }
     }
@@ -544,6 +678,11 @@ export function createAutoSyncController({
   registerSelfDevice();
   lastSeenSignature = computeStateSignature();
   const unsubscribe = store.subscribe(handleStoreChange);
+  if (firebaseClient && typeof firebaseClient.subscribeStatus === 'function') {
+    firebaseStatusUnsub = firebaseClient.subscribeStatus(() => {
+      if (!destroyed) refreshStatus();
+    });
+  }
 
   if (typeof window !== 'undefined') {
     window.addEventListener('online', onOnline);
@@ -555,8 +694,14 @@ export function createAutoSyncController({
 
   refreshStatus();
 
+  // Auto-connect Firebase on startup when valid config is already saved
+  if (checkFirebase() && store.getOneDriveConfig().autoSyncEnabled && isOnlineFn()) {
+    syncNow({ reason: 'startup' }).catch(() => {});
+  }
+
   return {
     syncNow,
+    ensureFirebaseRealtime,
     setLocalDirHandle,
     getLocalDirHandle,
     refreshStatus,
@@ -565,6 +710,8 @@ export function createAutoSyncController({
       if (intervalId) clearInterval(intervalId);
       if (pushTimer) clearTimeout(pushTimer);
       unsubscribe();
+      if (firebaseStatusUnsub) firebaseStatusUnsub();
+      firebaseClient?.stopRealtimeSync?.();
       if (typeof window !== 'undefined') {
         window.removeEventListener('online', onOnline);
         window.removeEventListener('offline', onOffline);
