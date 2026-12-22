@@ -1204,6 +1204,18 @@
       "created_at": "2026-12-22T12:24:04.562Z",
       "sender": "macOS",
       "is_cancelled": false
+    },
+    {
+      "id": "d9660975-0538-4e2d-8ee6-3ba0c75f84b1",
+      "role": "agent",
+      "content": "[API_KEY_DETECTED] Your message looks like it contains an API key or credentials.\nFor your safety I didn't forward it to Gemini. API keys do not go in the chat —\nGemini CLI reads them from your shell environment.\n\nOn your computer, in Terminal:\n  • Run `gemini` once and complete sign-in, OR\n  • Add `export GEMINI_API_KEY=...` to your shell profile (~/.zshrc or ~/.bashrc), then restart the bridge.\n\nThen resend your message (without the key).",
+      "status": "error",
+      "model": "gemini-helium-high",
+      "client_type": "gemini-bridge",
+      "parent_message_id": "656457a4-54d9-45d2-a293-2d4793788652",
+      "created_at": "2026-12-22T12:25:00.181Z",
+      "sender": "macOS",
+      "is_cancelled": false
     }
   ]
 }
