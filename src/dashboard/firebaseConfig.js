@@ -18,7 +18,7 @@ export const DEFAULT_FIREBASE_WORKSPACE_ID = 'jsi-fieldops-sync-v1';
  * Public keys are safe for client-side use; keep the matching private key secret.
  */
 export const DEFAULT_FIREBASE_VAPID_KEY =
-  'BPL-uYREvizhZ9pOWsD2rl_IhbX1xovPuSYCIQShl7KSCgPUC75rmQRR7d3Rw-pTnIossTI786dcYl3x5rSJ0E8';
+  'BDgHdis5Ix2hZc95eg15JiY2uxzx0yh5xBv_b5B3kavEEoBRiymJfGw6_PdOHjNJWthQ3gdrxBfnRO8a4ztqCWs';
 
 export const DEFAULT_FIREBASE_CONFIG = {
   apiKey: '',
