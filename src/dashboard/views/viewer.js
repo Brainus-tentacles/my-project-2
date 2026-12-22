@@ -107,6 +107,45 @@ export function renderViewer(
   let canvasWidth = 600;
   let canvasHeight = 420;
   let hasFitted = false;
+  let canvasRafId = null;
+  let pendingHudText = null;
+  let lastHudText = '';
+  let cachedCanvasRect = null;
+  const polylineCache = new WeakMap();
+
+  function getCachedPolyline(ent) {
+    let cached = polylineCache.get(ent);
+    if (!cached) {
+      cached = expandPolylineVertices(ent.vertices || [], ent.closed, 14);
+      polylineCache.set(ent, cached);
+    }
+    return cached;
+  }
+
+  function buildPointLayerMaps(project) {
+    const vis = new Map();
+    const colors = new Map();
+    const list = project?.pointLayers;
+    if (Array.isArray(list)) {
+      for (const l of list) {
+        if (!l || !l.name) continue;
+        vis.set(l.name, l.visible !== false);
+        if (l.color) colors.set(l.name, l.color);
+      }
+    }
+    return { vis, colors };
+  }
+
+  function getFastLayerColor(layerName, colorMap) {
+    const clean = String(layerName || 'Topo').trim() || 'Topo';
+    return colorMap.get(clean) || getPointLayerColor(clean);
+  }
+
+  function isFastLayerVisible(layerName, visMap) {
+    if (visMap.size === 0) return true;
+    const clean = String(layerName || 'Topo').trim() || 'Topo';
+    return visMap.has(clean) ? visMap.get(clean) : true;
+  }
 
   container.innerHTML = `
     <div class="viewer-layout">
@@ -824,203 +863,273 @@ export function renderViewer(
     });
   }
 
-  function render() {
+  function drawCanvas() {
     const project = getProject();
     const pts = project?.points || [];
     const lws = project?.linework || [];
     const cadEnts = project?.cadEntities || [];
     const visibleLayers = getVisibleLayerSet(project);
-    const byNum = new Map(pts.map((p) => [Number(p.number), p]));
+    const hasCadLayers = Boolean(project?.cadLayers?.length);
+    const { vis: ptLayerVisMap, colors: ptLayerColorMap } = buildPointLayerMaps(project);
+    const byNum = new Map();
+    for (let i = 0; i < pts.length; i++) {
+      byNum.set(Number(pts[i].number), pts[i]);
+    }
 
-    ctx.clearRect(0, 0, canvasWidth, canvasHeight);
+    const cw = canvasWidth;
+    const ch = canvasHeight;
+    const halfW = cw / 2;
+    const halfH = ch / 2;
+    const s = scale;
+    const cE = centerE;
+    const cN = centerN;
+    const toX = (e) => halfW + (e - cE) * s;
+    const toY = (n) => halfH - (n - cN) * s;
+
+    ctx.clearRect(0, 0, cw, ch);
     ctx.fillStyle = '#FAF9FE';
-    ctx.fillRect(0, 0, canvasWidth, canvasHeight);
+    ctx.fillRect(0, 0, cw, ch);
 
     // Coordinate grid
     if (layers.grid) {
-      const topLeft = screenToWorld(0, 0);
-      const botRight = screenToWorld(canvasWidth, canvasHeight);
-      const step = niceStep(80 / scale);
+      const topLeftE = cE - halfW / s;
+      const topLeftN = cN + halfH / s;
+      const botRightE = cE + halfW / s;
+      const botRightN = cN - halfH / s;
+      const step = niceStep(80 / s);
 
       ctx.strokeStyle = '#E5E2F3';
       ctx.lineWidth = 1;
+      ctx.beginPath();
+      const startE = Math.floor(topLeftE / step) * step;
+      for (let e = startE; e <= botRightE; e += step) {
+        const sx = toX(e);
+        ctx.moveTo(sx, 0);
+        ctx.lineTo(sx, ch);
+      }
+      const startN = Math.floor(botRightN / step) * step;
+      for (let n = startN; n <= topLeftN; n += step) {
+        const sy = toY(n);
+        ctx.moveTo(0, sy);
+        ctx.lineTo(cw, sy);
+      }
+      ctx.stroke();
+
       ctx.fillStyle = '#736E8A';
       ctx.font = '600 10px ui-monospace, SFMono-Regular, Menlo, monospace';
-
-      const startE = Math.floor(topLeft.e / step) * step;
-      for (let e = startE; e <= botRight.e; e += step) {
-        const sx = worldToScreen(e, centerN).x;
-        ctx.beginPath();
-        ctx.moveTo(sx, 0);
-        ctx.lineTo(sx, canvasHeight);
-        ctx.stroke();
-        if (sx > 30 && sx < canvasWidth - 30) {
-          ctx.fillText(`E ${Math.round(e)}`, sx + 3, canvasHeight - 8);
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'alphabetic';
+      for (let e = startE; e <= botRightE; e += step) {
+        const sx = toX(e);
+        if (sx > 30 && sx < cw - 30) {
+          ctx.fillText(`E ${Math.round(e)}`, sx + 3, ch - 8);
         }
       }
-
-      const startN = Math.floor(botRight.n / step) * step;
-      for (let n = startN; n <= topLeft.n; n += step) {
-        const sy = worldToScreen(centerE, n).y;
-        ctx.beginPath();
-        ctx.moveTo(0, sy);
-        ctx.lineTo(canvasWidth, sy);
-        ctx.stroke();
-        if (sy > 16 && sy < canvasHeight - 20) {
+      for (let n = startN; n <= topLeftN; n += step) {
+        const sy = toY(n);
+        if (sy > 16 && sy < ch - 20) {
           ctx.fillText(`N ${Math.round(n)}`, 6, sy - 3);
         }
       }
     }
 
-    // CAD Entities (TIN faces underneath, then vector entities)
-    const isLayerVisible = (lname) => !project?.cadLayers?.length || visibleLayers.has(lname);
+    const margin = 40;
+    const isInBounds = (minX, minY, maxX, maxY) =>
+      maxX >= -margin && minX <= cw + margin && maxY >= -margin && minY <= ch + margin;
 
-    if (layers.tin) {
-      for (const ent of cadEnts) {
+    // CAD Entities (TIN faces underneath, then vector entities)
+    const isLayerVisible = (lname) => !hasCadLayers || visibleLayers.has(lname);
+
+    if (layers.tin && cadEnts.length > 0) {
+      for (let i = 0; i < cadEnts.length; i++) {
+        const ent = cadEnts[i];
         if (ent.type !== '3DFACE' || !isLayerVisible(ent.layer)) continue;
         const verts = ent.vertices || [];
         if (verts.length < 3) continue;
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        ctx.beginPath();
+        for (let j = 0; j < verts.length; j++) {
+          const sx = toX(verts[j].x);
+          const sy = toY(verts[j].y);
+          if (sx < minX) minX = sx;
+          if (sx > maxX) maxX = sx;
+          if (sy < minY) minY = sy;
+          if (sy > maxY) maxY = sy;
+          if (j === 0) ctx.moveTo(sx, sy);
+          else ctx.lineTo(sx, sy);
+        }
+        if (!isInBounds(minX, minY, maxX, maxY)) continue;
         const isSel = ent.id === selectedEntityId;
         const color = isSel ? '#FF6B24' : (ent.color || '#16A34A');
-        ctx.save();
-        ctx.beginPath();
-        verts.forEach((v, idx) => {
-          const sp = worldToScreen(v.x, v.y);
-          if (idx === 0) ctx.moveTo(sp.x, sp.y);
-          else ctx.lineTo(sp.x, sp.y);
-        });
         ctx.closePath();
         ctx.fillStyle = `${color}22`;
         ctx.fill();
         ctx.strokeStyle = `${color}AA`;
         ctx.lineWidth = isSel ? 2.4 : 1.0;
         ctx.stroke();
-        ctx.restore();
       }
     }
 
-    if (layers.cad) {
-      for (const ent of cadEnts) {
+    if (layers.cad && cadEnts.length > 0) {
+      ctx.setLineDash([]);
+      for (let i = 0; i < cadEnts.length; i++) {
+        const ent = cadEnts[i];
         if (ent.type === '3DFACE' || !isLayerVisible(ent.layer)) continue;
         const isSel = ent.id === selectedEntityId;
         const color = isSel ? '#FF6B24' : (ent.color || '#4E3BC9');
 
-        ctx.save();
-        ctx.strokeStyle = color;
-        ctx.fillStyle = color;
-        ctx.lineWidth = isSel ? 3.5 : 2.0;
-
         if (ent.type === 'LINE') {
-          const s1 = worldToScreen(ent.x1, ent.y1);
-          const s2 = worldToScreen(ent.x2, ent.y2);
+          const x1 = toX(ent.x1);
+          const y1 = toY(ent.y1);
+          const x2 = toX(ent.x2);
+          const y2 = toY(ent.y2);
+          if (!isInBounds(Math.min(x1, x2), Math.min(y1, y2), Math.max(x1, x2), Math.max(y1, y2))) continue;
+          ctx.strokeStyle = color;
+          ctx.lineWidth = isSel ? 3.5 : 2.0;
           ctx.beginPath();
-          ctx.moveTo(s1.x, s1.y);
-          ctx.lineTo(s2.x, s2.y);
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(x2, y2);
           ctx.stroke();
         } else if (ent.type === 'POLYLINE') {
-          const expanded = expandPolylineVertices(ent.vertices || [], ent.closed, 14);
-          if (expanded.length >= 2) {
-            ctx.beginPath();
-            expanded.forEach((v, i) => {
-              const sp = worldToScreen(v.x, v.y);
-              if (i === 0) ctx.moveTo(sp.x, sp.y);
-              else ctx.lineTo(sp.x, sp.y);
-            });
-            if (ent.closed) {
-              ctx.closePath();
-              ctx.fillStyle = `${color}16`;
-              ctx.fill();
-            }
-            ctx.stroke();
-          }
-        } else if (ent.type === 'CIRCLE') {
-          const sp = worldToScreen(ent.cx, ent.cy);
-          const rPx = Math.max(1, Math.abs(ent.radius || 0) * scale);
+          const expanded = getCachedPolyline(ent);
+          if (expanded.length < 2) continue;
+          let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
           ctx.beginPath();
-          ctx.arc(sp.x, sp.y, rPx, 0, Math.PI * 2);
+          for (let j = 0; j < expanded.length; j++) {
+            const sx = toX(expanded[j].x);
+            const sy = toY(expanded[j].y);
+            if (sx < minX) minX = sx;
+            if (sx > maxX) maxX = sx;
+            if (sy < minY) minY = sy;
+            if (sy > maxY) maxY = sy;
+            if (j === 0) ctx.moveTo(sx, sy);
+            else ctx.lineTo(sx, sy);
+          }
+          if (!isInBounds(minX, minY, maxX, maxY)) continue;
+          ctx.strokeStyle = color;
+          ctx.lineWidth = isSel ? 3.5 : 2.0;
+          if (ent.closed) {
+            ctx.closePath();
+            ctx.fillStyle = `${color}16`;
+            ctx.fill();
+          }
+          ctx.stroke();
+        } else if (ent.type === 'CIRCLE') {
+          const sx = toX(ent.cx);
+          const sy = toY(ent.cy);
+          const rPx = Math.max(1, Math.abs(ent.radius || 0) * s);
+          if (!isInBounds(sx - rPx, sy - rPx, sx + rPx, sy + rPx)) continue;
+          ctx.strokeStyle = color;
+          ctx.lineWidth = isSel ? 3.5 : 2.0;
+          ctx.beginPath();
+          ctx.arc(sx, sy, rPx, 0, Math.PI * 2);
           ctx.stroke();
         } else if (ent.type === 'ARC') {
-          // AutoCAD angles are CCW from East (+X); Canvas Y points down so negate angles & draw anticlockwise=true
-          const sp = worldToScreen(ent.cx, ent.cy);
-          const rPx = Math.max(1, Math.abs(ent.radius || 0) * scale);
+          const sx = toX(ent.cx);
+          const sy = toY(ent.cy);
+          const rPx = Math.max(1, Math.abs(ent.radius || 0) * s);
+          if (!isInBounds(sx - rPx, sy - rPx, sx + rPx, sy + rPx)) continue;
           const a1 = -((ent.startAngle || 0) * Math.PI) / 180;
           const a2 = -((ent.endAngle || 180) * Math.PI) / 180;
+          ctx.strokeStyle = color;
+          ctx.lineWidth = isSel ? 3.5 : 2.0;
           ctx.beginPath();
-          ctx.arc(sp.x, sp.y, rPx, a1, a2, true);
+          ctx.arc(sx, sy, rPx, a1, a2, true);
           ctx.stroke();
         } else if (ent.type === 'TEXT' && layers.labels) {
-          const sp = worldToScreen(ent.x, ent.y);
-          const pxSize = Math.max(10, Math.min(22, (ent.height || 2.5) * scale * 0.9));
-          ctx.translate(sp.x, sp.y);
+          const sx = toX(ent.x);
+          const sy = toY(ent.y);
+          if (!isInBounds(sx - 120, sy - 30, sx + 120, sy + 30)) continue;
+          const pxSize = Math.max(10, Math.min(22, (ent.height || 2.5) * s * 0.9));
+          ctx.save();
+          ctx.translate(sx, sy);
           if (ent.rotation) ctx.rotate((-ent.rotation * Math.PI) / 180);
           ctx.font = `700 ${pxSize.toFixed(1)}px system-ui, -apple-system, sans-serif`;
           ctx.textAlign = 'left';
           ctx.textBaseline = 'middle';
           ctx.fillStyle = isSel ? '#FF6B24' : '#181615';
           ctx.fillText(ent.text || '', 0, 0);
+          ctx.restore();
         } else if (ent.type === 'INSERT') {
-          const sp = worldToScreen(ent.x, ent.y);
-          ctx.strokeRect(sp.x - 5, sp.y - 5, 10, 10);
+          const sx = toX(ent.x);
+          const sy = toY(ent.y);
+          if (!isInBounds(sx - 10, sy - 10, sx + 10, sy + 10)) continue;
+          ctx.strokeStyle = color;
+          ctx.lineWidth = isSel ? 3.5 : 2.0;
+          ctx.strokeRect(sx - 5, sy - 5, 10, 10);
           ctx.beginPath();
-          ctx.moveTo(sp.x - 7, sp.y);
-          ctx.lineTo(sp.x + 7, sp.y);
-          ctx.moveTo(sp.x, sp.y - 7);
-          ctx.lineTo(sp.x, sp.y + 7);
+          ctx.moveTo(sx - 7, sy);
+          ctx.lineTo(sx + 7, sy);
+          ctx.moveTo(sx, sy - 7);
+          ctx.lineTo(sx, sy + 7);
           ctx.stroke();
           if (layers.labels && ent.blockName) {
+            ctx.fillStyle = color;
             ctx.font = '700 9.5px ui-monospace, monospace';
-            ctx.fillText(ent.blockName, sp.x + 8, sp.y + 3);
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'alphabetic';
+            ctx.fillText(ent.blockName, sx + 8, sy + 3);
           }
         }
-        ctx.restore();
       }
     }
 
     // Project Linework
-    if (layers.linework) {
-      for (const lw of lws) {
-        const resolved = (lw.pointNumbers || []).map((num) => byNum.get(Number(num))).filter(Boolean);
-        if (resolved.length < 2) continue;
-        const color = getPointLayerColor(lw.layer, project?.pointLayers);
-
-        ctx.save();
+    if (layers.linework && lws.length > 0) {
+      for (let i = 0; i < lws.length; i++) {
+        const lw = lws[i];
+        const nums = lw.pointNumbers || [];
+        if (nums.length < 2) continue;
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        let count = 0;
         ctx.beginPath();
-        resolved.forEach((p, i) => {
-          const sp = worldToScreen(p.easting, p.northing);
-          if (i === 0) ctx.moveTo(sp.x, sp.y);
-          else ctx.lineTo(sp.x, sp.y);
-        });
-        if (lw.closed && resolved.length >= 3) {
+        for (let j = 0; j < nums.length; j++) {
+          const p = byNum.get(Number(nums[j]));
+          if (!p) continue;
+          const sx = toX(p.easting);
+          const sy = toY(p.northing);
+          if (sx < minX) minX = sx;
+          if (sx > maxX) maxX = sx;
+          if (sy < minY) minY = sy;
+          if (sy > maxY) maxY = sy;
+          if (count === 0) ctx.moveTo(sx, sy);
+          else ctx.lineTo(sx, sy);
+          count++;
+        }
+        if (count < 2 || !isInBounds(minX, minY, maxX, maxY)) continue;
+        const color = getFastLayerColor(lw.layer, ptLayerColorMap);
+        if (lw.closed && count >= 3) {
           ctx.closePath();
           ctx.fillStyle = `${color}1C`;
           ctx.fill();
         }
         ctx.strokeStyle = color;
         ctx.lineWidth = 2.6;
-        if (lw.layer === 'Utility') {
-          ctx.setLineDash([7, 5]);
-        }
+        if (lw.layer === 'Utility') ctx.setLineDash([7, 5]);
+        else ctx.setLineDash([]);
         ctx.stroke();
-        ctx.restore();
       }
+      ctx.setLineDash([]);
     }
 
     // Measure rubber line
     if (measurePts.length === 2) {
       const [p1, p2] = measurePts;
-      const s1 = worldToScreen(p1.easting, p1.northing);
-      const s2 = worldToScreen(p2.easting, p2.northing);
-      ctx.save();
+      const s1x = toX(p1.easting);
+      const s1y = toY(p1.northing);
+      const s2x = toX(p2.easting);
+      const s2y = toY(p2.northing);
       ctx.strokeStyle = '#FF6B24';
       ctx.lineWidth = 3;
       ctx.setLineDash([8, 4]);
       ctx.beginPath();
-      ctx.moveTo(s1.x, s1.y);
-      ctx.lineTo(s2.x, s2.y);
+      ctx.moveTo(s1x, s1y);
+      ctx.lineTo(s2x, s2y);
       ctx.stroke();
+      ctx.setLineDash([]);
 
-      const mx = (s1.x + s2.x) / 2;
-      const my = (s1.y + s2.y) / 2;
+      const mx = (s1x + s2x) / 2;
+      const my = (s1y + s2y) / 2;
       const label = `${formatNumber(computeDistance2D(p1, p2), 2)} ft`;
       ctx.font = '800 11px system-ui, sans-serif';
       const tw = ctx.measureText(label).width;
@@ -1030,21 +1139,23 @@ export function renderViewer(
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(label, mx, my - 1);
-      ctx.restore();
     }
 
     // Connect Mode draft polyline preview
     if (connectMode && connectPts.length >= 2) {
-      const resolvedDraft = connectPts.map((num) => byNum.get(Number(num))).filter(Boolean);
-      if (resolvedDraft.length >= 2) {
-        ctx.save();
-        ctx.beginPath();
-        resolvedDraft.forEach((p, i) => {
-          const sp = worldToScreen(p.easting, p.northing);
-          if (i === 0) ctx.moveTo(sp.x, sp.y);
-          else ctx.lineTo(sp.x, sp.y);
-        });
-        if (connectClosed && resolvedDraft.length >= 3) {
+      let count = 0;
+      ctx.beginPath();
+      for (let i = 0; i < connectPts.length; i++) {
+        const p = byNum.get(Number(connectPts[i]));
+        if (!p) continue;
+        const sx = toX(p.easting);
+        const sy = toY(p.northing);
+        if (count === 0) ctx.moveTo(sx, sy);
+        else ctx.lineTo(sx, sy);
+        count++;
+      }
+      if (count >= 2) {
+        if (connectClosed && count >= 3) {
           ctx.closePath();
           ctx.fillStyle = 'rgba(255, 107, 36, 0.14)';
           ctx.fill();
@@ -1053,102 +1164,137 @@ export function renderViewer(
         ctx.lineWidth = 3.2;
         ctx.setLineDash([8, 4]);
         ctx.stroke();
-        ctx.restore();
+        ctx.setLineDash([]);
       }
     }
 
-    // Survey Points & Labels
-    if (layers.points) {
+    // Survey Points & Labels (viewport-culled, fast O(1) layer lookups)
+    if (layers.points && pts.length > 0) {
       const hasIso = isolatedCodes.size > 0;
-      const connectOrderMap = new Map();
-      connectPts.forEach((num, idx) => {
-        connectOrderMap.set(Number(num), idx + 1);
-      });
+      const connectOrderMap = connectMode && connectPts.length > 0 ? new Map() : null;
+      if (connectOrderMap) {
+        for (let i = 0; i < connectPts.length; i++) {
+          connectOrderMap.set(Number(connectPts[i]), i + 1);
+        }
+      }
+      const measuredSet = measurePts.length > 0
+        ? new Set(measurePts.map((m) => m.label))
+        : null;
 
-      for (const p of pts) {
-        if (!isPointLayerVisible(project, p.layer)) continue;
-        const codeKey = extractPointCodeKey(p.code, codeGroupMode);
+      // Collect visible screen-space points once so we can cap dense label rendering smoothly
+      const inViewPts = [];
+      for (let i = 0; i < pts.length; i++) {
+        const p = pts[i];
+        if (!isFastLayerVisible(p.layer, ptLayerVisMap)) continue;
+        const sx = toX(p.easting);
+        const sy = toY(p.northing);
+        if (sx < -24 || sx > cw + 24 || sy < -24 || sy > ch + 24) continue;
+        const codeKey = hasIso ? extractPointCodeKey(p.code, codeGroupMode) : '';
         const isVisible = !hasIso || isolatedCodes.has(codeKey);
         if (!isVisible && !dimOtherCodes) continue;
+        inViewPts.push({ p, sx, sy, codeKey, isVisible });
+      }
 
-        const sp = worldToScreen(p.easting, p.northing);
+      const drawAllLabels = layers.labels && inViewPts.length <= 320;
+      ctx.lineWidth = 1.5;
+
+      for (let i = 0; i < inViewPts.length; i++) {
+        const { p, sx, sy, codeKey, isVisible } = inViewPts[i];
         if (!isVisible && dimOtherCodes) {
-          ctx.save();
           ctx.beginPath();
-          ctx.arc(sp.x, sp.y, 3.2, 0, Math.PI * 2);
+          ctx.arc(sx, sy, 3.2, 0, Math.PI * 2);
           ctx.fillStyle = 'rgba(130, 125, 155, 0.25)';
           ctx.fill();
-          ctx.restore();
           continue;
         }
 
-        const color = hasIso ? getCodeColor(codeKey) : getPointLayerColor(p.layer, project?.pointLayers);
-        const isSelected = Number(p.number) === Number(selectedPtNum);
-        const isMeasured = measurePts.some((m) => m.label === `Pt ${p.number}`);
-        const connSeq = connectMode ? connectOrderMap.get(Number(p.number)) : null;
+        const ptNum = Number(p.number);
+        const color = hasIso ? getCodeColor(codeKey) : getFastLayerColor(p.layer, ptLayerColorMap);
+        const isSelected = ptNum === Number(selectedPtNum);
+        const isMeasured = measuredSet ? measuredSet.has(`Pt ${p.number}`) : false;
+        const connSeq = connectOrderMap ? connectOrderMap.get(ptNum) : null;
 
         if (isSelected || isMeasured || connSeq) {
           ctx.beginPath();
-          ctx.arc(sp.x, sp.y, 12, 0, Math.PI * 2);
+          ctx.arc(sx, sy, 12, 0, Math.PI * 2);
           ctx.fillStyle = isMeasured || connSeq ? 'rgba(255,107,36,0.22)' : 'rgba(78,59,201,0.22)';
           ctx.fill();
           ctx.strokeStyle = isMeasured || connSeq ? '#FF6B24' : '#4E3BC9';
           ctx.lineWidth = 2;
           ctx.stroke();
+          ctx.lineWidth = 1.5;
         }
 
         ctx.fillStyle = color;
         ctx.strokeStyle = '#181615';
-        ctx.lineWidth = 1.5;
 
         if (p.layer === 'Control') {
           ctx.beginPath();
-          ctx.moveTo(sp.x, sp.y - 7);
-          ctx.lineTo(sp.x - 6.5, sp.y + 5);
-          ctx.lineTo(sp.x + 6.5, sp.y + 5);
+          ctx.moveTo(sx, sy - 7);
+          ctx.lineTo(sx - 6.5, sy + 5);
+          ctx.lineTo(sx + 6.5, sy + 5);
           ctx.closePath();
           ctx.fill();
           ctx.stroke();
         } else if (p.layer === 'Boundary') {
-          ctx.fillRect(sp.x - 4.8, sp.y - 4.8, 9.6, 9.6);
-          ctx.strokeRect(sp.x - 4.8, sp.y - 4.8, 9.6, 9.6);
+          ctx.fillRect(sx - 4.8, sy - 4.8, 9.6, 9.6);
+          ctx.strokeRect(sx - 4.8, sy - 4.8, 9.6, 9.6);
         } else {
           ctx.beginPath();
-          ctx.arc(sp.x, sp.y, 4.8, 0, Math.PI * 2);
+          ctx.arc(sx, sy, 4.8, 0, Math.PI * 2);
           ctx.fill();
           ctx.stroke();
         }
 
         if (connSeq) {
-          ctx.save();
           ctx.beginPath();
-          ctx.arc(sp.x - 10, sp.y - 10, 8, 0, Math.PI * 2);
+          ctx.arc(sx - 10, sy - 10, 8, 0, Math.PI * 2);
           ctx.fillStyle = '#FF6B24';
           ctx.fill();
           ctx.strokeStyle = '#181615';
           ctx.lineWidth = 1.2;
           ctx.stroke();
+          ctx.lineWidth = 1.5;
           ctx.fillStyle = '#FFFFFF';
           ctx.font = '900 9.5px system-ui, sans-serif';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.fillText(String(connSeq), sp.x - 10, sp.y - 9.5);
-          ctx.restore();
+          ctx.fillText(String(connSeq), sx - 10, sy - 9.5);
         }
 
-        if (layers.labels) {
+        if (layers.labels && (drawAllLabels || isSelected || isMeasured || connSeq)) {
           ctx.font = '800 11px system-ui, -apple-system, sans-serif';
           ctx.textAlign = 'left';
           ctx.textBaseline = 'bottom';
           ctx.fillStyle = '#181615';
-          ctx.fillText(String(p.number), sp.x + 8, sp.y - 3);
+          ctx.fillText(String(p.number), sx + 8, sy - 3);
           ctx.font = '600 9.5px system-ui, -apple-system, sans-serif';
           ctx.fillStyle = '#534E6A';
-          ctx.fillText((p.code || '').slice(0, 14), sp.x + 8, sp.y + 9);
+          ctx.fillText((p.code || '').slice(0, 14), sx + 8, sy + 9);
         }
       }
     }
+  }
 
+  function scheduleCanvasRender() {
+    if (canvasRafId !== null) return;
+    canvasRafId = requestAnimationFrame(() => {
+      canvasRafId = null;
+      if (pendingHudText !== null && pendingHudText !== lastHudText) {
+        lastHudText = pendingHudText;
+        hud.textContent = pendingHudText;
+      }
+      pendingHudText = null;
+      drawCanvas();
+    });
+  }
+
+  function render() {
+    if (canvasRafId !== null) {
+      cancelAnimationFrame(canvasRafId);
+      canvasRafId = null;
+    }
+    drawCanvas();
     drawPointLayersBar();
     drawCodeBar();
     drawCadBar();
@@ -1158,7 +1304,8 @@ export function renderViewer(
   function resizeCanvas() {
     const rect = stage.getBoundingClientRect();
     if (rect.width < 10 || rect.height < 10) return;
-    const dpr = window.devicePixelRatio || 1;
+    cachedCanvasRect = rect;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
     canvasWidth = rect.width;
     canvasHeight = rect.height;
     canvas.width = Math.round(rect.width * dpr);
@@ -1173,7 +1320,7 @@ export function renderViewer(
         centerOnPoint(focusPointNumber);
       }
     } else {
-      render();
+      scheduleCanvasRender();
     }
   }
 
@@ -1353,6 +1500,7 @@ export function renderViewer(
 
   canvas.addEventListener('pointerdown', (e) => {
     canvas.setPointerCapture(e.pointerId);
+    cachedCanvasRect = canvas.getBoundingClientRect();
     dragging = true;
     dragStartX = e.clientX;
     dragStartY = e.clientY;
@@ -1362,26 +1510,33 @@ export function renderViewer(
   });
 
   canvas.addEventListener('pointermove', (e) => {
-    const rect = canvas.getBoundingClientRect();
+    const rect = cachedCanvasRect || canvas.getBoundingClientRect();
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
     const w = screenToWorld(sx, sy);
-    hud.textContent = `N ${w.n.toFixed(2)}  •  E ${w.e.toFixed(2)}  •  Zoom ${scale.toFixed(1)} px/ft`;
+    pendingHudText = `N ${w.n.toFixed(2)}  •  E ${w.e.toFixed(2)}  •  Zoom ${scale.toFixed(1)} px/ft`;
 
-    if (!dragging) return;
+    if (!dragging) {
+      if (pendingHudText !== lastHudText) {
+        lastHudText = pendingHudText;
+        hud.textContent = pendingHudText;
+      }
+      pendingHudText = null;
+      return;
+    }
     const dx = e.clientX - dragStartX;
     const dy = e.clientY - dragStartY;
     pointerMoved = Math.max(pointerMoved, Math.hypot(dx, dy));
     centerE = startCenterE - dx / scale;
     centerN = startCenterN + dy / scale;
-    render();
+    scheduleCanvasRender();
   });
 
   canvas.addEventListener('pointerup', (e) => {
     if (!dragging) return;
     dragging = false;
     if (pointerMoved < 6) {
-      const rect = canvas.getBoundingClientRect();
+      const rect = cachedCanvasRect || canvas.getBoundingClientRect();
       const sx = e.clientX - rect.left;
       const sy = e.clientY - rect.top;
       const hitPt = findNearestPoint(sx, sy);
@@ -1427,9 +1582,13 @@ export function renderViewer(
     }
   });
 
+  canvas.addEventListener('pointercancel', () => {
+    dragging = false;
+  });
+
   canvas.addEventListener('wheel', (e) => {
     e.preventDefault();
-    const rect = canvas.getBoundingClientRect();
+    const rect = cachedCanvasRect || canvas.getBoundingClientRect();
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
     const before = screenToWorld(sx, sy);
@@ -1437,21 +1596,22 @@ export function renderViewer(
     scale = Math.min(Math.max(scale * factor, 0.05), 60);
     centerE = before.e - (sx - canvasWidth / 2) / scale;
     centerN = before.n + (sy - canvasHeight / 2) / scale;
-    render();
+    pendingHudText = `N ${before.n.toFixed(2)}  •  E ${before.e.toFixed(2)}  •  Zoom ${scale.toFixed(1)} px/ft`;
+    scheduleCanvasRender();
   }, { passive: false });
 
-  // Floating right-hand corner zoom controls
+  // Floating right-hand corner zoom controls (canvas-only rAF redraw, no DOM thrash)
   const zoomCtrlEl = container.querySelector('.plot-zoom-controls');
   zoomCtrlEl?.addEventListener('pointerdown', (e) => e.stopPropagation());
   container.querySelector('#vw-zoom-in')?.addEventListener('click', (e) => {
     e.stopPropagation();
     scale = Math.min(scale * 1.3, 60);
-    render();
+    scheduleCanvasRender();
   });
   container.querySelector('#vw-zoom-out')?.addEventListener('click', (e) => {
     e.stopPropagation();
     scale = Math.max(scale / 1.3, 0.05);
-    render();
+    scheduleCanvasRender();
   });
   container.querySelector('#vw-fit')?.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -1502,5 +1662,9 @@ export function renderViewer(
 
   return () => {
     if (ro) ro.disconnect();
+    if (canvasRafId !== null) {
+      cancelAnimationFrame(canvasRafId);
+      canvasRafId = null;
+    }
   };
 }
