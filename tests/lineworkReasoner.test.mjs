@@ -479,3 +479,28 @@ test('lineworkReasoner: combo with an unfamiliar code queues only the unknown pa
   assert.equal(zxy.categoryId, 'fence');
   assert.deepEqual(zxy.pointNumbers, [2, 3]);
 });
+
+test('lineworkReasoner: handles SRCH ties as point-only and recognizes LB/IRF/FIR/FCM/CMF monuments', () => {
+  assert.deepEqual(parseCodeCombo('LB 6845'), ['LB6845']);
+  assert.deepEqual(parseCodeCombo('LB# 6845'), ['LB6845']);
+  assert.deepEqual(parseCodeCombo('EA+LB 6845'), ['EA', 'LB6845']);
+
+  const pts = [
+    { number: 1, northing: 5000, easting: 5000, elevation: 100, code: 'SRCH', layer: 'Control' },
+    { number: 2, northing: 5010, easting: 5005, elevation: 100, code: 'SRCH', layer: 'Control' },
+    { number: 3, northing: 5000, easting: 5100, elevation: 100, code: 'IRF', layer: 'Boundary' },
+    { number: 4, northing: 5100, easting: 5100, elevation: 100, code: 'FIR', layer: 'Boundary' },
+    { number: 5, northing: 5100, easting: 5000, elevation: 100, code: 'LB 6845', layer: 'Boundary' },
+    { number: 6, northing: 5200, easting: 5000, elevation: 100, code: 'FCM', layer: 'Boundary' },
+    { number: 7, northing: 5200, easting: 5100, elevation: 100, code: 'CMF', layer: 'Boundary' }
+  ];
+
+  const res = reasonAutoLinework(pts);
+  assert.equal(res.summary.unfamiliarCount, 0);
+
+  const srchSkip = res.skipped.find((s) => s.codeKey === 'SRCH');
+  assert.ok(srchSkip);
+  assert.equal(srchSkip.isSearchTie, true);
+  assert.equal(srchSkip.categoryId, 'point-only');
+  assert.match(srchSkip.categoryLabel, /Search Tie/i);
+});
