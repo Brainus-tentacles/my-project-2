@@ -976,6 +976,18 @@
       "created_at": "2026-12-22T06:57:21.246Z",
       "sender": "macOS",
       "is_cancelled": false
+    },
+    {
+      "id": "63f91239-1380-4a52-a14b-a339801dc892",
+      "role": "user",
+      "content": "can you integrate a civil engineering/land surveying ai into the linework smart connect",
+      "status": "pending",
+      "model": "gemini-helium-high",
+      "client_type": "gemini-bridge",
+      "parent_message_id": null,
+      "created_at": "2026-12-22T07:00:31.135Z",
+      "sender": "ios",
+      "is_cancelled": false
     }
   ]
 }
