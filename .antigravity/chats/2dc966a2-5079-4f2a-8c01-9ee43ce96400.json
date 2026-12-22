@@ -940,6 +940,18 @@
       "created_at": "2026-12-22T02:14:50.351Z",
       "sender": "ios",
       "is_cancelled": false
+    },
+    {
+      "id": "ef2786a4-a5e9-42e7-9445-6e6c621ef011",
+      "role": "agent",
+      "content": "Direct APK download link (published automatically by [build-android.yml](https://github.com/Brainus-tentacles/my-project-2/blob/main/.github/workflows/build-android.yml)):\n\n- **Direct APK:** https://github.com/Brainus-tentacles/my-project-2/releases/download/latest/JSI-FieldOps-Android.apk\n- **Releases page:** https://github.com/Brainus-tentacles/my-project-2/releases/tag/latest\n- **Actions builds (if the newest run is still finishing):** https://github.com/Brainus-tentacles/my-project-2/actions/workflows/build-android.yml\n\nNotes:\n- I can't verify from this environment whether the latest GitHub Actions run has finished uploading yet—if the download link returns 404 or shows an older build, wait a couple of minutes for the **Build Android App (Standalone APK)** workflow on `main` (commit `4b6a6e7`, which includes all of the Smart Connect review/learning, code combo, pipe, utility marker, `SRCH`, `IRF`/`FIR`, `LB`, and `FCM`/`CMF` updates) to complete.\n- If the repository is private, sign in to GitHub in your browser first before clicking the download link.",
+      "status": "completed",
+      "model": "gemini-helium-high",
+      "client_type": "gemini-bridge",
+      "parent_message_id": "b3138dc0-c032-4ec1-ba66-a445edb1754a",
+      "created_at": "2026-12-22T02:15:27.155Z",
+      "sender": "macOS",
+      "is_cancelled": false
     }
   ]
 }
