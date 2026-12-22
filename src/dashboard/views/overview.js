@@ -126,13 +126,7 @@ export function renderOverview(container, { store, navigate, openViewer }) {
   const state = store.getState();
   const project = store.getActiveProject();
   if (!project) {
-    const pointLayers = store.getPointLayers();
-  const hasPlotGeometry = (project.points || []).length > 0 || (project.cadEntities || []).length > 0;
-  const legendItems = pointLayers.length > 0
-    ? pointLayers
-    : Object.entries(POINT_LAYER_COLORS).map(([name, color]) => ({ name, color, visible: true, count: 0 }));
-
-  container.innerHTML = `
+    container.innerHTML = `
       <div class="panel empty-state" style="padding:36px 24px;">
         <h3 style="margin:0 0 8px;">Welcome to JSI FieldOps</h3>
         <p class="muted-text" style="max-width:480px; margin:0 auto 18px;">
