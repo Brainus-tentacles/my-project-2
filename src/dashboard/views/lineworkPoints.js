@@ -14,6 +14,10 @@ import {
   groupPointsByCode,
   serializePointsByCodeCsv
 } from '../codeLinework.js';
+import {
+  REASONER_PRESETS,
+  reasonAutoLinework
+} from '../lineworkReasoner.js';
 
 function downloadTextFile(filename, content, mime = 'text/csv;charset=utf-8') {
   const blob = new Blob([content], { type: mime });
@@ -35,22 +39,42 @@ function sanitizeFileSlug(str) {
     .slice(0, 40) || 'points';
 }
 
-export function renderLineworkPoints(container, { store, initialSubTab = 'points', openViewer, toast }) {
+export function renderLineworkPoints(container, { store, initialSubTab = 'points', initialIsolateCodes = null, openViewer, toast }) {
   let subTab =
     initialSubTab === 'linework'
       ? 'linework'
       : initialSubTab === 'by-code'
         ? 'by-code'
-        : 'points';
+        : initialSubTab === 'smart'
+          ? 'smart'
+          : 'points';
 
   // Points tab state
   let search = '';
   let ptViewMode = 'by-code'; // 'by-code' | 'table'
   let codeGroupMode = 'string'; // 'string' | 'base' | 'exact'
-  let isolatedCodes = new Set(); // empty = show all
+  let isolatedCodes = new Set(Array.isArray(initialIsolateCodes) ? initialIsolateCodes : []); // empty = show all
   let collapsedGroups = new Set();
   let ptFormOpen = false;
   let editingPtNum = null;
+
+  // Smart Auto-Connect Reasoner state
+  let smartPrompt = '';
+  let smartSplitParallel = true;
+  let smartSplitGaps = true;
+  let smartGapSensitivity = 'balanced';
+  let smartAutoClose = true;
+  let smartUncrossPolygons = true;
+  let smartShowCenterlines = true;
+  let smartCreateCenterlines = false;
+  let smartForceCodes = new Set();
+  let smartExcludeCodes = new Set();
+  let smartDisabledProposalIds = new Set();
+  let smartNameOverrides = {};
+  let smartLayerOverrides = {};
+  let smartClosedOverrides = {};
+  let smartHoverProposalId = null;
+  let smartOnlyIsolated = Array.isArray(initialIsolateCodes) && initialIsolateCodes.length > 0;
 
   // Connect-by-Code builder state
   let builderSelectedCodes = new Set();

@@ -1,0 +1,1404 @@
+/**
+ * Spatial & semantic reasoning engine for surveying auto-linework.
+ * Analyzes point codes, geometry, parallel corridors (roads, sidewalks, curbs),
+ * gaps, turn continuity, polygon closure, and self-intersections to propose
+ * explainable linework with confidence scores.
+ *
+ * Pure ESM with zero DOM or external dependencies (100% offline).
+ */
+
+import {
+  computeDistance2D,
+  computePolygonArea,
+  computePolylineLength
+} from './geo.js';
+import { extractPointCodeKey, getCodeColor } from './codeLinework.js';
+
+export const FEATURE_CATEGORIES = {
+  road: {
+    id: 'road',
+    label: 'Road / Curb',
+    shortLabel: 'Road',
+    icon: '🛣️',
+    layer: 'Road',
+    color: '#EA580C',
+    defaultClosed: false,
+    minGapSplitFt: 65,
+    parallelSplit: { enabled: true, minWidth: 6, maxWidth: 80, labelA: 'Side A', labelB: 'Side B', pairLabel: 'Road Corridor' },
+    patterns: [
+      /^(EOP|EP|AC|ASPH|ASPHALT|PAV|PVMT|PAVED|EDGE|ROAD|RD|CL|CNTR|CENTER|CENT|CNTRLN|BOC|TC|FC|CURB|CRB|FL|GUT|GUTR|GUTTER|LIP|SHLD|SHLDR|SHOULDER|DW|DRWY|DRIVE|DRIVEWAY|ALLEY|APRN|APRON|TRN|TURN|STRP|STRIPE|LANE|MED|MEDIAN|ISLAND|ISL)$/
+    ]
+  },
+  sidewalk: {
+    id: 'sidewalk',
+    label: 'Sidewalk / Path',
+    shortLabel: 'Sidewalk',
+    icon: '🚶',
+    layer: 'Road',
+    color: '#0D9488',
+    defaultClosed: false,
+    minGapSplitFt: 40,
+    parallelSplit: { enabled: true, minWidth: 2.5, maxWidth: 16, labelA: 'Edge A', labelB: 'Edge B', pairLabel: 'Sidewalk Corridor' },
+    patterns: [
+      /^(SW|SDWK|SWK|SIDEWALK|WALK|WLK|WALKWAY|CONC|CONCRETE|PATH|TRL|TRAIL|BIKE|ADA|RAMP|CROSSWALK|XWALK|STEP|STEPS|STAIR|STAIRS|BOARDWALK)$/
+    ]
+  },
+  building: {
+    id: 'building',
+    label: 'Building / Structure',
+    shortLabel: 'Building',
+    icon: '🏠',
+    layer: 'Boundary',
+    color: '#181615',
+    defaultClosed: true,
+    minGapSplitFt: 55,
+    parallelSplit: { enabled: false },
+    patterns: [
+      /^(BLDG|BLD|BUILDING|HOUSE|HSE|HOME|GAR|GARAGE|SHED|BARN|DECK|PATIO|PORCH|PRCH|FOUND|FNDTN|SLAB|PAD|CANOPY|AWNING|STOOP|STR|STRUCT|POOL|ROOF|OH|OVERHANG|CARPORT|OUTBLDG|FOUNDATION)$/
+    ]
+  },
+  boundary: {
+    id: 'boundary',
+    label: 'Boundary / Parcel',
+    shortLabel: 'Boundary',
+    icon: '📐',
+    layer: 'Boundary',
+    color: '#4E3BC9',
+    defaultClosed: true,
+    minGapSplitFt: 120,
+    parallelSplit: { enabled: false },
+    patterns: [
+      /^(BNDRY|BND|BOUNDARY|PROP|PL|LOT|PARCEL|ROW|RWLINE|ESMT|EASE|EASEMENT|SETBACK|SB|COR|CORNER|IPF|IPS|IRF|IRS|IP|PIN|MON|MONUMENT|REBAR|PLINE)$/
+    ]
+  },
+  fence: {
+    id: 'fence',
+    label: 'Fence / Wall',
+    shortLabel: 'Fence / Wall',
+    icon: '🧱',
+    layer: 'Boundary',
+    color: '#7C3AED',
+    defaultClosed: false,
+    minGapSplitFt: 48,
+    parallelSplit: { enabled: false },
+    patterns: [
+      /^(FNC|FENCE|CLF|WF|BF|PF|CF|VINYL|GATE|GT|WALL|RW|RET|RETWALL|BLK|BLOCK|BRICK|STONE|HEDGE|BARRIER|GUARD|GR|RAIL|RAILING|HANDRAIL)$/
+    ]
+  },
+  utility: {
+    id: 'utility',
+    label: 'Utility Line',
+    shortLabel: 'Utility',
+    icon: '🔧',
+    layer: 'Utility',
+    color: '#2563EB',
+    defaultClosed: false,
+    minGapSplitFt: 130,
+    parallelSplit: { enabled: false },
+    patterns: [
+      /^(SD|STM|STRM|STORM|SS|SAN|SEW|SEWER|WM|WTR|WATER|FM|GAS|NGAS|FO|FIBER|FBR|ELEC|ELC|UG|UGE|UGT|OHW|OHE|OHU|TEL|PHONE|CATV|CABLE|COMM|IRR|IRRIG|CULV|CULVERT|PIPE|DRAIN|TILE|Trench|UTIL|LINE)$/i
+    ]
+  },
+  drainage: {
+    id: 'drainage',
+    label: 'Drainage / Breakline',
+    shortLabel: 'Breakline',
+    icon: '💧',
+    layer: 'Topo',
+    color: '#0284C7',
+    defaultClosed: false,
+    minGapSplitFt: 65,
+    parallelSplit: { enabled: true, minWidth: 3, maxWidth: 65, labelA: 'Bank A', labelB: 'Bank B', pairLabel: 'Channel / Ditch' },
+    patterns: [
+      /^(DITCH|DTCH|SWALE|SWL|CRK|CREEK|STREAM|RIVER|CHANNEL|CHAN|BANK|TOP|TB|TOB|TOE|BS|BOS|CREST|BERM|RIDGE|GULLY|SLOPE|BREAK|BRK|BRKLN|WET|WETLAND|POND|SHORE|OHWM)$/
+    ]
+  },
+  'point-only': {
+    id: 'point-only',
+    label: 'Point Only (Skip)',
+    shortLabel: 'Point Only',
+    icon: '📍',
+    layer: 'Topo',
+    color: '#64748B',
+    defaultClosed: false,
+    minGapSplitFt: Infinity,
+    parallelSplit: { enabled: false },
+    patterns: [
+      /^(BM|CP|TBM|GPS|CTRL|CONTROL|HUB|TACK|STA|NAIL|PK|TREE|TR|OAK|PINE|PALM|MAPLE|BIRCH|STUMP|SHRUB|BUSH|GS|SPOT|SHOT|NG|FG|TOPO|ELEV|MH|SMH|SDMH|SSMH|CB|DI|INLET|GRATE|FH|HYD|HYDRANT|WV|GV|VALVE|PP|UP|LP|POLE|LIGHT|LGT|GUY|ANCH|SIGN|MB|MAIL|MAILBOX|BOX|JBOX|PED|PEDESTAL|METER|WMET|GMET|EMET|CO|CLEANOUT|BOLLARD|BOL|BENCH|POST|WELL|SEPTIC|TANK|ACUNIT|HVAC|XFMR|TRANS|UNCODED)$/
+    ]
+  },
+  generic: {
+    id: 'generic',
+    label: 'General Feature',
+    shortLabel: 'Feature',
+    icon: '➖',
+    layer: 'Topo',
+    color: '#6D28D9',
+    defaultClosed: false,
+    minGapSplitFt: 60,
+    parallelSplit: { enabled: true, minWidth: 3, maxWidth: 60, labelA: 'Side A', labelB: 'Side B', pairLabel: 'Parallel Pair' },
+    patterns: []
+  }
+};
+
+export const REASONER_PRESETS = [
+  { id: 'all', label: 'All Features', prompt: '' },
+  { id: 'roads-sidewalks', label: 'Roads & Sidewalks', prompt: 'roads and sidewalks only' },
+  { id: 'roads', label: 'Roads & Curbs', prompt: 'roads only, include centerlines' },
+  { id: 'sidewalks', label: 'Sidewalks', prompt: 'sidewalks only' },
+  { id: 'structures', label: 'Buildings & Boundary', prompt: 'buildings and boundary, close polygons' },
+  { id: 'utilities', label: 'Utilities', prompt: 'utilities only' }
+];
+
+const SIDE_MODIFIERS = {
+  L: 'L', LT: 'L', LEFT: 'L',
+  R: 'R', RT: 'R', RIGHT: 'R',
+  N: 'N', NORTH: 'N',
+  S: 'S', SOUTH: 'S',
+  E: 'E', EAST: 'E',
+  W: 'W', WEST: 'W'
+};
+
+const F2F_CONTROL_TOKENS = new Set([
+  'ST', 'BEG', 'BEGIN', 'START', 'B',
+  'END', 'E',
+  'CLOSE', 'CLS', 'CL',
+  'PC', 'PT', 'OC'
+]);
+
+const GAP_SENSITIVITY_FACTOR = {
+  tight: 2.4,
+  balanced: 3.6,
+  loose: 5.5
+};
+
+/**
+ * Classify a survey code string into a semantic feature category.
+ */
+export function classifyPointCode(rawCode = '', layerHint = '') {
+  const cleaned = String(rawCode ?? '').trim().toUpperCase();
+  if (!cleaned) {
+    return { category: FEATURE_CATEGORIES['point-only'], baseCode: 'UNCODED', stringKey: 'UNCODED', side: null, hasExplicitString: false, confidence: 0.9, reason: 'Uncoded point' };
+  }
+
+  const stringKey = extractPointCodeKey(cleaned, 'string');
+  const baseRaw = stringKey.replace(/[-_](L|R|LT|RT|LEFT|RIGHT|N|S|E|W)$/i, '');
+  const baseCode = baseRaw.replace(/\d+$/, '') || baseRaw;
+  const hasExplicitDigits = /\d+$/.test(baseRaw) && baseCode !== baseRaw;
+
+  // Detect explicit side suffix or second token (e.g., "EOP-L", "EOP LT", "SW R")
+  let side = null;
+  const suffixMatch = stringKey.match(/[-_](L|R|LT|RT|LEFT|RIGHT|N|S|E|W)$/i);
+  if (suffixMatch) {
+    side = SIDE_MODIFIERS[suffixMatch[1].toUpperCase()] || null;
+  } else {
+    const tokens = cleaned.split(/\s+/);
+    for (let i = 1; i < Math.min(tokens.length, 4); i++) {
+      const tok = tokens[i].replace(/[^A-Z]/g, '');
+      if (SIDE_MODIFIERS[tok] && !F2F_CONTROL_TOKENS.has(tok)) {
+        side = SIDE_MODIFIERS[tok];
+        break;
+      }
+    }
+  }
+
+  // Exact/pattern match on baseCode
+  const order = ['point-only', 'road', 'sidewalk', 'building', 'boundary', 'fence', 'utility', 'drainage'];
+  for (const catId of order) {
+    const cat = FEATURE_CATEGORIES[catId];
+    if (cat.patterns.some((rx) => rx.test(baseCode))) {
+      return {
+        category: cat,
+        baseCode,
+        stringKey,
+        side,
+        hasExplicitString: hasExplicitDigits || Boolean(side),
+        confidence: 0.92,
+        reason: `Recognized "${baseCode}" as ${cat.label}`
+      };
+    }
+  }
+
+  // Secondary check against description tokens (e.g., "MISC SIDEWALK" or "CONC WALK")
+  const tokens = cleaned.split(/[\s\-_/]+/).filter(Boolean);
+  for (const tok of tokens) {
+    const tokBase = tok.replace(/\d+$/, '');
+    if (!tokBase) continue;
+    for (const catId of order) {
+      const cat = FEATURE_CATEGORIES[catId];
+      if (cat.patterns.some((rx) => rx.test(tokBase))) {
+        return {
+          category: cat,
+          baseCode,
+          stringKey,
+          side,
+          hasExplicitString: hasExplicitDigits || Boolean(side),
+          confidence: 0.78,
+          reason: `Matched keyword "${tokBase}" inside "${cleaned}" as ${cat.label}`
+        };
+      }
+    }
+  }
+
+  // Fallback to layer hint when code is unknown
+  const lyr = String(layerHint || '').trim().toLowerCase();
+  if (lyr === 'control') {
+    return { category: FEATURE_CATEGORIES['point-only'], baseCode, stringKey, side, hasExplicitString: hasExplicitDigits || Boolean(side), confidence: 0.7, reason: 'Control layer points are kept unconnected' };
+  }
+  if (lyr === 'road') {
+    return { category: FEATURE_CATEGORIES.road, baseCode, stringKey, side, hasExplicitString: hasExplicitDigits || Boolean(side), confidence: 0.65, reason: `Layer "Road" suggests road/corridor feature` };
+  }
+  if (lyr === 'utility') {
+    return { category: FEATURE_CATEGORIES.utility, baseCode, stringKey, side, hasExplicitString: hasExplicitDigits || Boolean(side), confidence: 0.65, reason: `Layer "Utility" suggests utility run` };
+  }
+  if (lyr === 'boundary') {
+    return { category: FEATURE_CATEGORIES.boundary, baseCode, stringKey, side, hasExplicitString: hasExplicitDigits || Boolean(side), confidence: 0.62, reason: `Layer "Boundary" suggests parcel/boundary line` };
+  }
+
+  return {
+    category: FEATURE_CATEGORIES.generic,
+    baseCode,
+    stringKey,
+    side,
+    hasExplicitString: hasExplicitDigits || Boolean(side),
+    confidence: 0.5,
+    reason: `Unrecognized code "${baseCode}" — reasoned purely from geometry`
+  };
+}
+
+/**
+ * Parse an optional natural-language reasoning instruction.
+ */
+export function parseReasoningIntent(rawPrompt = '') {
+  const text = String(rawPrompt || '').trim().toLowerCase();
+  const intent = {
+    raw: String(rawPrompt || '').trim(),
+    allowedCategories: null, // Set | null
+    excludedCategories: new Set(),
+    forceCloseCategories: new Set(),
+    forceOpenCategories: new Set(),
+    maxGapFt: null,
+    splitParallel: null, // boolean | null
+    includeCenterlines: false,
+    notes: []
+  };
+
+  if (!text) return intent;
+
+  const categoryKeywords = {
+    road: /\b(roads?|streets?|pavements?|asphalt|curbs?|eop|boc|flowlines?|driveways?|centerlines?)\b/,
+    sidewalk: /\b(sidewalks?|sdwk|walks?|walkways?|paths?|trails?|concrete|conc)\b/,
+    building: /\b(buildings?|bldg|houses?|garages?|sheds?|patios?|decks?|slabs?|footprints?|structures?)\b/,
+    boundary: /\b(boundary|boundaries|bndry|parcels?|lots?|property|prop|monuments?|pins?|row)\b/,
+    fence: /\b(fences?|fnc|walls?|retaining|gates?)\b/,
+    utility: /\b(utilit(y|ies)|sewer|storm|water|gas|pipes?|fiber|electric|drain)\b/,
+    drainage: /\b(ditch(es)?|swales?|creeks?|streams?|breaklines?|banks?|slopes?)\b/
+  };
+
+  // Detect explicit exclusions ("skip fences", "no utilities", "without buildings", "exclude trees")
+  const exclMatch = text.match(/(?:skip|exclude|ignore|without|no|don'?t connect)\s+([^,.;]+)/g) || [];
+  const excludedText = exclMatch.join(' ');
+  for (const [catId, rx] of Object.entries(categoryKeywords)) {
+    if (rx.test(excludedText)) {
+      intent.excludedCategories.add(catId);
+    }
+  }
+
+  // Detect explicit inclusions ("only", or naming specific categories)
+  const mentioned = [];
+  for (const [catId, rx] of Object.entries(categoryKeywords)) {
+    if (rx.test(text) && !intent.excludedCategories.has(catId)) {
+      mentioned.push(catId);
+    }
+  }
+
+  const isRestrictive = /\bonly\b|\bjust\b|\bfocus on\b/.test(text) || mentioned.length > 0;
+  if (isRestrictive && mentioned.length > 0 && !/\ball\b|\beverything\b/.test(text)) {
+    intent.allowedCategories = new Set(mentioned);
+    intent.notes.push(`Focusing on: ${mentioned.map((id) => FEATURE_CATEGORIES[id].shortLabel).join(', ')}`);
+  }
+
+  if (intent.excludedCategories.size > 0) {
+    intent.notes.push(`Excluding: ${Array.from(intent.excludedCategories).map((id) => FEATURE_CATEGORIES[id].shortLabel).join(', ')}`);
+  }
+
+  // Detect gap threshold override ("gap 30", "gaps over 25 ft", "split > 40ft")
+  const gapMatch = text.match(/(?:gap|gaps|split)\s*(?:over|above|>|at|of|max)?\s*(\d+(?:\.\d+)?)\s*(?:ft|feet|')?/);
+  if (gapMatch) {
+    const val = Number(gapMatch[1]);
+    if (Number.isFinite(val) && val >= 2 && val <= 5000) {
+      intent.maxGapFt = val;
+      intent.notes.push(`Max gap threshold set to ${val} ft`);
+    }
+  }
+
+  // Detect close/open hints
+  if (/\bclose\b|\bclosed\b|\bpolygons?\b|\bloops?\b/.test(text)) {
+    if (/\ball\b/.test(text)) {
+      Object.keys(categoryKeywords).forEach((id) => intent.forceCloseCategories.add(id));
+      intent.notes.push('Closing all detected polygons');
+    } else {
+      for (const [catId, rx] of Object.entries(categoryKeywords)) {
+        if (rx.test(text)) intent.forceCloseCategories.add(catId);
+      }
+      if (intent.forceCloseCategories.size > 0) {
+        intent.notes.push(`Auto-closing: ${Array.from(intent.forceCloseCategories).map((id) => FEATURE_CATEGORIES[id].shortLabel).join(', ')}`);
+      }
+    }
+  }
+
+  if (/\bopen\b|\bdon'?t close\b|\bno close\b/.test(text)) {
+    for (const [catId, rx] of Object.entries(categoryKeywords)) {
+      if (rx.test(text)) intent.forceOpenCategories.add(catId);
+    }
+  }
+
+  // Detect parallel splitting override
+  if (/\b(don'?t|do not|no)\s+split\b|\bsingle line\b|\bcombine\b/.test(text)) {
+    intent.splitParallel = false;
+    intent.notes.push('Parallel edge splitting disabled');
+  } else if (/\bsplit\s+(edges|sides|parallel|lanes)\b|\bboth sides\b/.test(text)) {
+    intent.splitParallel = true;
+    intent.notes.push('Parallel edge splitting enabled');
+  }
+
+  // Detect centerline request
+  if (/\bcenter\s*lines?\b|\bcl\b|\bmedian\b|\bmiddle\b/.test(text)) {
+    intent.includeCenterlines = true;
+    intent.notes.push('Synthesizing corridor centerlines');
+  }
+
+  return intent;
+}
+
+// =========================================================
+// 2D Geometry Helpers
+// =========================================================
+
+export function computePrincipalAxis(points = []) {
+  if (!points.length) {
+    return { meanE: 0, meanN: 0, ux: 1, uy: 0, nx: 0, ny: 1, lambda1: 0, lambda2: 0, linearity: 1 };
+  }
+  const n = points.length;
+  let meanE = 0;
+  let meanN = 0;
+  for (const p of points) {
+    meanE += Number(p.easting);
+    meanN += Number(p.northing);
+  }
+  meanE /= n;
+  meanN /= n;
+
+  let cxx = 0;
+  let cxy = 0;
+  let cyy = 0;
+  for (const p of points) {
+    const dx = Number(p.easting) - meanE;
+    const dy = Number(p.northing) - meanN;
+    cxx += dx * dx;
+    cxy += dx * dy;
+    cyy += dy * dy;
+  }
+  cxx /= n;
+  cxy /= n;
+  cyy /= n;
+
+  const trace = cxx + cyy;
+  const diff = cxx - cyy;
+  const disc = Math.sqrt(diff * diff + 4 * cxy * cxy);
+  const lambda1 = Math.max(0, (trace + disc) / 2);
+  const lambda2 = Math.max(0, (trace - disc) / 2);
+
+  let ux = 1;
+  let uy = 0;
+  if (Math.abs(cxy) > 1e-9 || Math.abs(cxx - cyy) > 1e-9) {
+    ux = lambda1 - cyy;
+    uy = cxy;
+    const len = Math.hypot(ux, uy);
+    if (len > 1e-9) {
+      ux /= len;
+      uy /= len;
+    } else {
+      ux = 1;
+      uy = 0;
+    }
+  }
+
+  // Normalize sign so axis points generally East or North consistently
+  if (ux < -1e-6 || (Math.abs(ux) <= 1e-6 && uy < 0)) {
+    ux = -ux;
+    uy = -uy;
+  }
+
+  const linearity = lambda2 > 1e-6 ? Math.sqrt(lambda1 / lambda2) : lambda1 > 0 ? 100 : 1;
+
+  return {
+    meanE,
+    meanN,
+    ux,
+    uy,
+    nx: -uy,
+    ny: ux,
+    lambda1,
+    lambda2,
+    linearity
+  };
+}
+
+function projectToAxis(p, axis) {
+  const dx = Number(p.easting) - axis.meanE;
+  const dy = Number(p.northing) - axis.meanN;
+  return {
+    u: dx * axis.ux + dy * axis.uy,
+    v: dx * axis.nx + dy * axis.ny
+  };
+}
+
+function median(values = []) {
+  if (!values.length) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+function turnAngleDeg(pPrev, pCurr, pNext) {
+  const v1x = Number(pCurr.easting) - Number(pPrev.easting);
+  const v1y = Number(pCurr.northing) - Number(pPrev.northing);
+  const v2x = Number(pNext.easting) - Number(pCurr.easting);
+  const v2y = Number(pNext.northing) - Number(pCurr.northing);
+  const l1 = Math.hypot(v1x, v1y);
+  const l2 = Math.hypot(v2x, v2y);
+  if (l1 < 1e-6 || l2 < 1e-6) return 0;
+  const cos = Math.max(-1, Math.min(1, (v1x * v2x + v1y * v2y) / (l1 * l2)));
+  return (Math.acos(cos) * 180) / Math.PI;
+}
+
+function pathStats(pts = []) {
+  if (pts.length < 2) return { length: 0, medianStep: 0, avgStep: 0, maxStep: 0, sharpTurns: 0, maxTurn: 0 };
+  const steps = [];
+  let total = 0;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const d = computeDistance2D(pts[i], pts[i + 1]);
+    steps.push(d);
+    total += d;
+  }
+  let sharpTurns = 0;
+  let maxTurn = 0;
+  for (let i = 1; i < pts.length - 1; i++) {
+    const ang = turnAngleDeg(pts[i - 1], pts[i], pts[i + 1]);
+    if (ang > maxTurn) maxTurn = ang;
+    if (ang > 110) sharpTurns++;
+  }
+  return {
+    length: total,
+    medianStep: median(steps),
+    avgStep: total / steps.length,
+    maxStep: Math.max(...steps),
+    sharpTurns,
+    maxTurn
+  };
+}
+
+function orient2d(a, b, c) {
+  return (
+    (Number(b.easting) - Number(a.easting)) * (Number(c.northing) - Number(a.northing)) -
+    (Number(b.northing) - Number(a.northing)) * (Number(c.easting) - Number(a.easting))
+  );
+}
+
+function segmentsProperlyIntersect(a, b, c, d) {
+  const o1 = orient2d(a, b, c);
+  const o2 = orient2d(a, b, d);
+  const o3 = orient2d(c, d, a);
+  const o4 = orient2d(c, d, b);
+  return o1 * o2 < -1e-9 && o3 * o4 < -1e-9;
+}
+
+function countSelfIntersections(pts = [], closed = true) {
+  const n = pts.length;
+  if (n < 4) return 0;
+  const segCount = closed ? n : n - 1;
+  let hits = 0;
+  for (let i = 0; i < segCount; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % n];
+    for (let j = i + 2; j < segCount; j++) {
+      if (closed && i === 0 && j === segCount - 1) continue;
+      const c = pts[j];
+      const d = pts[(j + 1) % n];
+      if (segmentsProperlyIntersect(a, b, c, d)) hits++;
+    }
+  }
+  return hits;
+}
+
+function uncrossPolygon2Opt(pts = [], maxPasses = 12) {
+  const best = [...pts];
+  const n = best.length;
+  if (n < 4) return { points: best, uncrossed: 0 };
+
+  let uncrossed = 0;
+  for (let pass = 0; pass < maxPasses; pass++) {
+    let improved = false;
+    for (let i = 0; i < n; i++) {
+      const a = best[i];
+      const b = best[(i + 1) % n];
+      for (let j = i + 2; j < n; j++) {
+        if (i === 0 && j === n - 1) continue;
+        const c = best[j];
+        const d = best[(j + 1) % n];
+        if (segmentsProperlyIntersect(a, b, c, d)) {
+          // Reverse segment [i+1 .. j]
+          let l = i + 1;
+          let r = j;
+          while (l < r) {
+            const tmp = best[l];
+            best[l] = best[r];
+            best[r] = tmp;
+            l++;
+            r--;
+          }
+          uncrossed++;
+          improved = true;
+        }
+      }
+    }
+    if (!improved) break;
+  }
+
+  return { points: best, uncrossed };
+}
+
+/**
+ * Mean distance from points in polyline A to polyline B.
+ */
+function distancePointToPolyline(pt, poly = []) {
+  if (poly.length === 0) return Infinity;
+  if (poly.length === 1) return computeDistance2D(pt, poly[0]);
+  let best = Infinity;
+  const px = Number(pt.easting);
+  const py = Number(pt.northing);
+  for (let i = 0; i < poly.length - 1; i++) {
+    const x1 = Number(poly[i].easting);
+    const y1 = Number(poly[i].northing);
+    const x2 = Number(poly[i + 1].easting);
+    const y2 = Number(poly[i + 1].northing);
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const lenSq = dx * dx + dy * dy;
+    let t = lenSq > 1e-9 ? ((px - x1) * dx + (py - y1) * dy) / lenSq : 0;
+    t = Math.max(0, Math.min(1, t));
+    const d = Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+    if (d < best) best = d;
+  }
+  return best;
+}
+
+function nearestPointOnPolyline(pt, poly = []) {
+  if (poly.length === 0) return null;
+  if (poly.length === 1) return { e: Number(poly[0].easting), n: Number(poly[0].northing), z: Number(poly[0].elevation || 0), dist: computeDistance2D(pt, poly[0]) };
+  let best = null;
+  const px = Number(pt.easting);
+  const py = Number(pt.northing);
+  for (let i = 0; i < poly.length - 1; i++) {
+    const x1 = Number(poly[i].easting);
+    const y1 = Number(poly[i].northing);
+    const z1 = Number(poly[i].elevation || 0);
+    const x2 = Number(poly[i + 1].easting);
+    const y2 = Number(poly[i + 1].northing);
+    const z2 = Number(poly[i + 1].elevation || 0);
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const lenSq = dx * dx + dy * dy;
+    let t = lenSq > 1e-9 ? ((px - x1) * dx + (py - y1) * dy) / lenSq : 0;
+    t = Math.max(0, Math.min(1, t));
+    const ex = x1 + t * dx;
+    const ny = y1 + t * dy;
+    const dist = Math.hypot(px - ex, py - ny);
+    if (!best || dist < best.dist) {
+      best = { e: ex, n: ny, z: z1 + t * (z2 - z1), dist };
+    }
+  }
+  return best;
+}
+
+// =========================================================
+// Corridor Detection & Parallel Edge Splitting
+// =========================================================
+
+/**
+ * Attempt to split a single unnumbered code group into two parallel sides
+ * (e.g., Left & Right edge of a road or sidewalk).
+ */
+export function detectParallelCorridor(points = [], category = FEATURE_CATEGORIES.generic) {
+  const cfg = category?.parallelSplit;
+  if (!cfg?.enabled || points.length < 4) return null;
+
+  const byPtNum = [...points].sort((a, b) => Number(a.number) - Number(b.number));
+  const axis = computePrincipalAxis(byPtNum);
+
+  // Strategy 1: U-turn reversal detection (crew shot up side A, crossed over, walked down side B)
+  for (let i = 2; i < byPtNum.length - 1; i++) {
+    const prev = byPtNum[i - 1];
+    const curr = byPtNum[i];
+    const next = byPtNum[i + 1];
+    const turnIn = turnAngleDeg(byPtNum[i - 2], prev, curr);
+    const turnOut = turnAngleDeg(prev, curr, next);
+    const crossDist = computeDistance2D(prev, curr);
+
+    if (
+      crossDist >= cfg.minWidth &&
+      crossDist <= cfg.maxWidth &&
+      turnIn >= 68 &&
+      turnOut >= 68
+    ) {
+      const sideA = byPtNum.slice(0, i);
+      const sideB = byPtNum.slice(i);
+      if (sideA.length >= 2 && sideB.length >= 2) {
+        // Confirm side A and side B actually travel roughly parallel (dot product of directions)
+        const dirAx = Number(sideA[sideA.length - 1].easting) - Number(sideA[0].easting);
+        const dirAy = Number(sideA[sideA.length - 1].northing) - Number(sideA[0].northing);
+        const dirBx = Number(sideB[sideB.length - 1].easting) - Number(sideB[0].easting);
+        const dirBy = Number(sideB[sideB.length - 1].northing) - Number(sideB[0].northing);
+        const lenA = Math.hypot(dirAx, dirAy);
+        const lenB = Math.hypot(dirBx, dirBy);
+        if (lenA >= cfg.minWidth * 0.7 && lenB >= cfg.minWidth * 0.7) {
+          const cos = Math.abs((dirAx * dirBx + dirAy * dirBy) / (lenA * lenB));
+          if (cos >= 0.72) {
+            const width = median(sideA.map((p) => distancePointToPolyline(p, sideB)));
+            if (width >= cfg.minWidth && width <= cfg.maxWidth) {
+              // Order both sides consistently along principal axis
+              const orderA = [...sideA].sort((a, b) => projectToAxis(a, axis).u - projectToAxis(b, axis).u);
+              const orderB = [...sideB].sort((a, b) => projectToAxis(a, axis).u - projectToAxis(b, axis).u);
+              const meanVA = median(orderA.map((p) => projectToAxis(p, axis).v));
+              const meanVB = median(orderB.map((p) => projectToAxis(p, axis).v));
+              const first = meanVA >= meanVB ? orderA : orderB;
+              const second = meanVA >= meanVB ? orderB : orderA;
+              return {
+                method: 'u-turn',
+                widthFt: width,
+                axis,
+                sides: [
+                  { label: cfg.labelA || 'Side A', points: first },
+                  { label: cfg.labelB || 'Side B', points: second }
+                ],
+                reason: `Split U-turn crossover between Pt ${prev.number} & Pt ${curr.number} into two parallel edges (~${width.toFixed(1)} ft apart)`
+              };
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // Strategy 2: PCA cross-axis bimodal gap split (handles zig-zag or arbitrary shot order)
+  const projected = byPtNum.map((p) => ({ p, ...projectToAxis(p, axis) }));
+  const sortedByV = [...projected].sort((a, b) => a.v - b.v);
+
+  let bestSplit = null;
+  let bestGap = -1;
+  for (let i = 1; i < sortedByV.length - 2; i++) {
+    // Require at least 2 points on each side
+    if (i + 1 < 2 || sortedByV.length - (i + 1) < 2) continue;
+    const gap = sortedByV[i + 1].v - sortedByV[i].v;
+    if (gap > bestGap) {
+      bestGap = gap;
+      bestSplit = i;
+    }
+  }
+
+  if (bestSplit !== null && bestGap >= cfg.minWidth * 0.72) {
+    const low = sortedByV.slice(0, bestSplit + 1);
+    const high = sortedByV.slice(bestSplit + 1);
+
+    const lowV = low.map((x) => x.v);
+    const highV = high.map((x) => x.v);
+    const meanLowV = lowV.reduce((s, v) => s + v, 0) / lowV.length;
+    const meanHighV = highV.reduce((s, v) => s + v, 0) / highV.length;
+    const estWidth = meanHighV - meanLowV;
+
+    // Cross-axis scatter inside each side
+    const lowSpread = Math.max(...lowV) - Math.min(...lowV);
+    const highSpread = Math.max(...highV) - Math.min(...highV);
+    const maxInternalSpread = Math.max(lowSpread, highSpread, 0.01);
+    const totalCrossSpan = Math.max(...sortedByV.map((x) => x.v)) - Math.min(...sortedByV.map((x) => x.v));
+
+    // Longitudinal overlap check (so two sequential segments aren't split as parallel)
+    const lowUs = low.map((x) => x.u);
+    const highUs = high.map((x) => x.u);
+    const lowMinU = Math.min(...lowUs);
+    const lowMaxU = Math.max(...lowUs);
+    const highMinU = Math.min(...highUs);
+    const highMaxU = Math.max(...highUs);
+    const overlapU = Math.max(0, Math.min(lowMaxU, highMaxU) - Math.max(lowMinU, highMinU));
+    const minSpanU = Math.max(1e-3, Math.min(lowMaxU - lowMinU, highMaxU - highMinU));
+    const overlapRatio = overlapU / minSpanU;
+
+    const cleanGap = bestGap >= Math.max(totalCrossSpan * 0.42, maxInternalSpread * 1.45);
+    const widthInRange = estWidth >= cfg.minWidth && estWidth <= cfg.maxWidth;
+    const goodOverlap = overlapRatio >= 0.35 || overlapU >= 15;
+
+    if (cleanGap && widthInRange && goodOverlap && axis.linearity >= 1.25) {
+      const orderHigh = high.sort((a, b) => a.u - b.u).map((x) => x.p);
+      const orderLow = low.sort((a, b) => a.u - b.u).map((x) => x.p);
+      const width = median(orderHigh.map((p) => distancePointToPolyline(p, orderLow)));
+      return {
+        method: 'pca-bimodal',
+        widthFt: Number.isFinite(width) ? width : estWidth,
+        axis,
+        sides: [
+          { label: cfg.labelA || 'Side A', points: orderHigh },
+          { label: cfg.labelB || 'Side B', points: orderLow }
+        ],
+        reason: `Detected 2 parallel strips (${cfg.pairLabel || 'corridor'}, ~${(Number.isFinite(width) ? width : estWidth).toFixed(1)} ft wide) and separated them to prevent cross-street zig-zags`
+      };
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Order a linear feature's points smoothly (keeping clean field order when valid,
+ * or switching to axis/nearest-chain order when field sequence jumps/backtracks).
+ */
+export function orderLinearFeature(points = []) {
+  if (points.length <= 2) {
+    return {
+      points: [...points].sort((a, b) => Number(a.number) - Number(b.number)),
+      method: 'field',
+      reordered: false,
+      note: null
+    };
+  }
+
+  const fieldOrder = [...points].sort((a, b) => Number(a.number) - Number(b.number));
+  const fieldStats = pathStats(fieldOrder);
+
+  // Candidate 2: principal-axis projection
+  const axis = computePrincipalAxis(fieldOrder);
+  const axisOrder = [...fieldOrder].sort((a, b) => projectToAxis(a, axis).u - projectToAxis(b, axis).u);
+  const axisStats = pathStats(axisOrder);
+
+  // Candidate 3: directional nearest-neighbor starting from an extreme axis endpoint
+  const startPt = axisOrder[0];
+  const remaining = fieldOrder.filter((p) => Number(p.number) !== Number(startPt.number));
+  const nnOrder = [startPt];
+  while (remaining.length > 0) {
+    const cur = nnOrder[nnOrder.length - 1];
+    let bestIdx = 0;
+    let bestScore = Infinity;
+    for (let i = 0; i < remaining.length; i++) {
+      const cand = remaining[i];
+      const dist = computeDistance2D(cur, cand);
+      let penalty = 1;
+      if (nnOrder.length >= 2) {
+        const turn = turnAngleDeg(nnOrder[nnOrder.length - 2], cur, cand);
+        if (turn > 120) penalty = 1.9;
+        else if (turn > 85) penalty = 1.3;
+      }
+      const score = dist * penalty;
+      if (score < bestScore) {
+        bestScore = score;
+        bestIdx = i;
+      }
+    }
+    nnOrder.push(remaining.splice(bestIdx, 1)[0]);
+  }
+  const nnStats = pathStats(nnOrder);
+
+  const scorePath = (st) => st.length * (1 + st.sharpTurns * 0.25);
+  const fieldScore = scorePath(fieldStats);
+  const axisScore = scorePath(axisStats);
+  const nnScore = scorePath(nnStats);
+
+  // Prefer field order unless an alternative is meaningfully cleaner (>12% better)
+  let winner = { points: fieldOrder, method: 'field', stats: fieldStats, score: fieldScore };
+  if (axisScore < winner.score * 0.88 && axis.linearity >= 1.5) {
+    winner = { points: axisOrder, method: 'axis', stats: axisStats, score: axisScore };
+  }
+  if (nnScore < winner.score * 0.9 && nnScore < fieldScore * 0.88) {
+    winner = { points: nnOrder, method: 'spatial-chain', stats: nnStats, score: nnScore };
+  }
+
+  const sameOrder = winner.points.every((p, i) => Number(p.number) === Number(fieldOrder[i].number));
+  let note = null;
+  if (!sameOrder) {
+    note = winner.method === 'axis'
+      ? 'Aligned points along corridor axis to eliminate backtracking'
+      : 'Reordered points by spatial path continuity to prevent cross-jumps';
+  }
+
+  return {
+    points: winner.points,
+    method: winner.method,
+    reordered: !sameOrder,
+    note
+  };
+}
+
+/**
+ * Order points for a closed polygon (building / boundary / slab) and eliminate crossed edges.
+ */
+export function orderClosedPolygon(points = []) {
+  if (points.length < 3) {
+    return { points: [...points], uncrossed: 0, note: null };
+  }
+
+  const fieldOrder = [...points].sort((a, b) => Number(a.number) - Number(b.number));
+  const fieldHits = countSelfIntersections(fieldOrder, true);
+  const fieldLen = computePolylineLength(fieldOrder, true);
+
+  // Polar sort around centroid
+  const meanE = fieldOrder.reduce((s, p) => s + Number(p.easting), 0) / fieldOrder.length;
+  const meanN = fieldOrder.reduce((s, p) => s + Number(p.northing), 0) / fieldOrder.length;
+  const polarOrder = [...fieldOrder].sort(
+    (a, b) =>
+      Math.atan2(Number(a.northing) - meanN, Number(a.easting) - meanE) -
+      Math.atan2(Number(b.northing) - meanN, Number(b.easting) - meanE)
+  );
+  const polarLen = computePolylineLength(polarOrder, true);
+
+  // Start with the cleaner non-crossing candidate
+  let chosen = fieldOrder;
+  let switchedToPolar = false;
+  if (fieldHits > 0 || polarLen < fieldLen * 0.88) {
+    const polarHits = countSelfIntersections(polarOrder, true);
+    if (polarHits < fieldHits || (polarHits === fieldHits && polarLen < fieldLen * 0.92)) {
+      chosen = polarOrder;
+      switchedToPolar = true;
+    }
+  }
+
+  const uncrossRes = uncrossPolygon2Opt(chosen);
+  let note = null;
+  if (uncrossRes.uncrossed > 0) {
+    note = `Uncrossed ${uncrossRes.uncrossed} self-intersecting edge${uncrossRes.uncrossed === 1 ? '' : 's'} (2-opt)`;
+  } else if (switchedToPolar) {
+    note = 'Ordered corners radially around centroid to form a clean non-crossing loop';
+  }
+
+  return {
+    points: uncrossRes.points,
+    uncrossed: uncrossRes.uncrossed,
+    note
+  };
+}
+
+/**
+ * Split an ordered chain wherever a segment exceeds the adaptive gap threshold.
+ */
+export function splitChainByGaps(orderedPts = [], category = FEATURE_CATEGORIES.generic, options = {}) {
+  if (orderedPts.length <= 2) return { runs: [orderedPts], orphans: [], threshold: null };
+  const steps = [];
+  for (let i = 0; i < orderedPts.length - 1; i++) {
+    steps.push(computeDistance2D(orderedPts[i], orderedPts[i + 1]));
+  }
+  const med = median(steps);
+  const factor = GAP_SENSITIVITY_FACTOR[options.gapSensitivity] || GAP_SENSITIVITY_FACTOR.balanced;
+  const threshold = Number.isFinite(options.maxGapFt) && options.maxGapFt > 0
+    ? Number(options.maxGapFt)
+    : Math.max(category.minGapSplitFt || 60, med * factor);
+
+  const rawRuns = [];
+  let cur = [orderedPts[0]];
+  for (let i = 0; i < steps.length; i++) {
+    if (steps[i] > threshold) {
+      rawRuns.push(cur);
+      cur = [orderedPts[i + 1]];
+    } else {
+      cur.push(orderedPts[i + 1]);
+    }
+  }
+  rawRuns.push(cur);
+
+  const runs = rawRuns.filter((r) => r.length >= 2);
+  const orphans = rawRuns.filter((r) => r.length === 1).flat();
+  return { runs, orphans, threshold };
+}
+
+/**
+ * Check for wild vertical jumps along linear utility/drainage runs.
+ */
+function checkElevationWarning(pts = [], category) {
+  if (pts.length < 3 || (category.id !== 'utility' && category.id !== 'drainage')) return null;
+  const zs = pts.map((p) => Number(p.elevation || 0));
+  if (zs.every((z) => z === 0)) return null;
+  const dzs = [];
+  for (let i = 0; i < pts.length - 1; i++) {
+    const hd = computeDistance2D(pts[i], pts[i + 1]);
+    const dz = Math.abs(zs[i + 1] - zs[i]);
+    if (hd > 1) dzs.push({ dz, hd, p1: pts[i].number, p2: pts[i + 1].number });
+  }
+  if (!dzs.length) return null;
+  const big = dzs.find((x) => x.dz >= 6 && x.dz / x.hd > 0.25);
+  if (big) {
+    return `Heads-up: ${big.dz.toFixed(1)} ft elevation jump between Pt ${big.p1} & Pt ${big.p2} (verify rim vs. invert)`;
+  }
+  return null;
+}
+
+/**
+ * Synthesize midpoint centerline coordinates between two parallel polylines.
+ */
+export function synthesizeCenterlinePoints(sideA = [], sideB = []) {
+  if (sideA.length < 2 || sideB.length < 2) return [];
+  const axis = computePrincipalAxis([...sideA, ...sideB]);
+  const aOrd = [...sideA].sort((p1, p2) => projectToAxis(p1, axis).u - projectToAxis(p2, axis).u);
+  const bOrd = [...sideB].sort((p1, p2) => projectToAxis(p1, axis).u - projectToAxis(p2, axis).u);
+
+  const rawSamples = [];
+  for (const p of aOrd) {
+    const np = nearestPointOnPolyline(p, bOrd);
+    if (!np) continue;
+    const mid = {
+      easting: (Number(p.easting) + np.e) / 2,
+      northing: (Number(p.northing) + np.n) / 2,
+      elevation: (Number(p.elevation || 0) + np.z) / 2
+    };
+    rawSamples.push({ u: projectToAxis(mid, axis).u, ...mid, width: np.dist });
+  }
+  for (const p of bOrd) {
+    const np = nearestPointOnPolyline(p, aOrd);
+    if (!np) continue;
+    const mid = {
+      easting: (Number(p.easting) + np.e) / 2,
+      northing: (Number(p.northing) + np.n) / 2,
+      elevation: (Number(p.elevation || 0) + np.z) / 2
+    };
+    rawSamples.push({ u: projectToAxis(mid, axis).u, ...mid, width: np.dist });
+  }
+
+  rawSamples.sort((a, b) => a.u - b.u);
+
+  // Merge samples that sit close together along the centerline
+  const merged = [];
+  for (const s of rawSamples) {
+    const last = merged[merged.length - 1];
+    if (last && Math.hypot(s.easting - last.easting, s.northing - last.northing) < Math.max(1.5, s.width * 0.18)) {
+      last.easting = (last.easting + s.easting) / 2;
+      last.northing = (last.northing + s.northing) / 2;
+      last.elevation = (last.elevation + s.elevation) / 2;
+    } else {
+      merged.push({ easting: s.easting, northing: s.northing, elevation: s.elevation });
+    }
+  }
+  return merged;
+}
+
+/**
+ * Detect parallel relationships across different generated strings (e.g., EOP1 + EOP2, SW parallel to BOC).
+ */
+function detectCrossFeatureInsights(proposals = [], existingPairs = []) {
+  const insights = [...existingPairs];
+  const seenPairs = new Set(existingPairs.map((i) => i.pairKey));
+
+  for (let i = 0; i < proposals.length; i++) {
+    const a = proposals[i];
+    if (a.points.length < 2) continue;
+    const axisA = computePrincipalAxis(a.points);
+    for (let j = i + 1; j < proposals.length; j++) {
+      const b = proposals[j];
+      if (b.points.length < 2) continue;
+      const pairKey = [a.id, b.id].sort().join('|');
+      if (seenPairs.has(pairKey)) continue;
+
+      const axisB = computePrincipalAxis(b.points);
+      const parallelCos = Math.abs(axisA.ux * axisB.ux + axisA.uy * axisB.uy);
+      if (parallelCos < 0.88) continue;
+
+      const dists = a.points.map((p) => distancePointToPolyline(p, b.points));
+      const medDist = median(dists);
+      const maxSpread = Math.max(...dists) - Math.min(...dists);
+      if (!Number.isFinite(medDist) || medDist < 0.4 || medDist > 80) continue;
+      if (maxSpread > Math.max(6, medDist * 0.55)) continue;
+
+      // Same base code (e.g. EOP1 + EOP2 or SW1 + SW2)
+      if (a.baseCode === b.baseCode && (a.categoryId === 'road' || a.categoryId === 'sidewalk' || a.categoryId === 'drainage')) {
+        const cat = FEATURE_CATEGORIES[a.categoryId];
+        const centerPts = synthesizeCenterlinePoints(a.points, b.points);
+        seenPairs.add(pairKey);
+        insights.push({
+          pairKey,
+          type: 'corridor',
+          categoryId: a.categoryId,
+          title: `${cat.parallelSplit.pairLabel}: ${a.name} & ${b.name}`,
+          detail: `Parallel edges ~${medDist.toFixed(1)} ft apart`,
+          widthFt: medDist,
+          sourceIds: [a.id, b.id],
+          centerlinePoints: centerPts,
+          suggestedCode: a.categoryId === 'road' ? 'CL' : a.categoryId === 'sidewalk' ? 'SW_CL' : 'FL_CL',
+          layer: cat.layer
+        });
+      } else if (
+        (a.categoryId === 'road' && b.categoryId === 'sidewalk') ||
+        (a.categoryId === 'sidewalk' && b.categoryId === 'road')
+      ) {
+        seenPairs.add(pairKey);
+        insights.push({
+          pairKey,
+          type: 'context',
+          categoryId: 'sidewalk',
+          title: `Sidewalk alongside Road`,
+          detail: `${a.codeKey} runs parallel to ${b.codeKey} (~${medDist.toFixed(1)} ft offset)`,
+          widthFt: medDist,
+          sourceIds: [a.id, b.id],
+          centerlinePoints: null
+        });
+      } else if (a.categoryId === 'road' && b.categoryId === 'road' && a.baseCode !== b.baseCode) {
+        seenPairs.add(pairKey);
+        insights.push({
+          pairKey,
+          type: 'context',
+          categoryId: 'road',
+          title: `Road Section Alignment`,
+          detail: `${a.codeKey} & ${b.codeKey} run parallel (~${medDist.toFixed(1)} ft offset)`,
+          widthFt: medDist,
+          sourceIds: [a.id, b.id],
+          centerlinePoints: null
+        });
+      }
+    }
+  }
+
+  return insights;
+}
+
+function buildProposalConfidence(category, stats, meta = {}) {
+  let score = 55;
+  if (category.id !== 'generic') score += 22;
+  if (meta.parallelSplit) score += 8;
+  if (meta.reordered) score -= 2;
+  if (meta.gapSplit) score -= 2;
+  if (meta.elevationWarning) score -= 12;
+  if (meta.uncrossed > 0) score += 4;
+  if (stats.count >= 4) score += 5;
+  if (stats.sharpTurns === 0 && !meta.closed) score += 5;
+  else if (stats.sharpTurns >= 2 && !meta.closed) score -= 10;
+
+  if (stats.count === 2) score -= 4;
+  score = Math.max(30, Math.min(98, Math.round(score)));
+  const level = score >= 80 ? 'high' : score >= 58 ? 'medium' : 'review';
+  return { score, level };
+}
+
+/**
+ * Main entry point: reason over survey points and propose explainable linework.
+ */
+export function reasonAutoLinework(points = [], options = {}) {
+  const {
+    prompt = '',
+    splitParallel = true,
+    splitGaps = true,
+    gapSensitivity = 'balanced',
+    maxGapFt = null,
+    autoClose = true,
+    uncrossPolygons = true,
+    forceCodes = [],
+    excludeCodes = [],
+    isolateCodes = null
+  } = options;
+
+  const intent = parseReasoningIntent(prompt);
+  const effectiveSplitParallel = intent.splitParallel !== null ? intent.splitParallel : Boolean(splitParallel);
+  const effectiveMaxGapFt = intent.maxGapFt !== null ? intent.maxGapFt : maxGapFt;
+
+  const forcedSet = new Set((forceCodes || []).map((c) => String(c).toUpperCase()));
+  const excludedSet = new Set((excludeCodes || []).map((c) => String(c).toUpperCase()));
+  const isoSet = isolateCodes && (isolateCodes instanceof Set ? isolateCodes.size > 0 : isolateCodes.length > 0)
+    ? new Set((isolateCodes instanceof Set ? Array.from(isolateCodes) : isolateCodes).map((c) => String(c).toUpperCase()))
+    : null;
+
+  // Step 1: Group points by code + string/side key
+  const grouped = new Map();
+  for (const p of points || []) {
+    if (!p || !Number.isFinite(Number(p.number))) continue;
+    const cls = classifyPointCode(p.code, p.layer);
+    const key = cls.stringKey;
+    if (isoSet && !isoSet.has(key) && !isoSet.has(cls.baseCode)) continue;
+    if (!grouped.has(key)) {
+      grouped.set(key, {
+        key,
+        baseCode: cls.baseCode,
+        cls,
+        points: []
+      });
+    }
+    grouped.get(key).points.push(p);
+  }
+
+  const proposals = [];
+  const skipped = [];
+  const corridorInsights = [];
+  let idCounter = 1;
+
+  const sortedGroups = Array.from(grouped.values()).sort((a, b) =>
+    a.key.localeCompare(b.key, undefined, { numeric: true, sensitivity: 'base' })
+  );
+
+  for (const group of sortedGroups) {
+    const cat = group.cls.category;
+    const isForced = forcedSet.has(group.key) || forcedSet.has(group.baseCode);
+    const isExcluded = excludedSet.has(group.key) || excludedSet.has(group.baseCode);
+
+    if (isExcluded) {
+      skipped.push({
+        codeKey: group.key,
+        count: group.points.length,
+        categoryId: cat.id,
+        categoryLabel: cat.label,
+        reason: 'Excluded by user',
+        canForce: true
+      });
+      continue;
+    }
+
+    // Apply natural-language intent filters
+    if (!isForced && intent.excludedCategories.has(cat.id)) {
+      skipped.push({
+        codeKey: group.key,
+        count: group.points.length,
+        categoryId: cat.id,
+        categoryLabel: cat.label,
+        reason: `Excluded by reasoning prompt ("${intent.raw}")`,
+        canForce: group.points.length >= 2
+      });
+      continue;
+    }
+
+    if (!isForced && intent.allowedCategories && !intent.allowedCategories.has(cat.id)) {
+      skipped.push({
+        codeKey: group.key,
+        count: group.points.length,
+        categoryId: cat.id,
+        categoryLabel: cat.label,
+        reason: `Outside selected focus (${Array.from(intent.allowedCategories).map((id) => FEATURE_CATEGORIES[id].shortLabel).join(', ')})`,
+        canForce: group.points.length >= 2
+      });
+      continue;
+    }
+
+    // Skip point-only features unless explicitly forced
+    if (!isForced && cat.id === 'point-only') {
+      skipped.push({
+        codeKey: group.key,
+        count: group.points.length,
+        categoryId: cat.id,
+        categoryLabel: cat.label,
+        reason: `${group.cls.reason} — kept as individual point${group.points.length === 1 ? '' : 's'}`,
+        canForce: group.points.length >= 2
+      });
+      continue;
+    }
+
+    if (group.points.length < 2) {
+      skipped.push({
+        codeKey: group.key,
+        count: group.points.length,
+        categoryId: cat.id,
+        categoryLabel: cat.label,
+        reason: 'Only 1 shot — need at least 2 points to form a line',
+        canForce: false
+      });
+      continue;
+    }
+
+    // Step 2: Check if unnumbered linear code should be split into parallel corridor edges
+    let strands = [{ label: '', points: group.points, parallelNote: null }];
+    let parallelDetected = null;
+    if (
+      effectiveSplitParallel &&
+      !group.cls.hasExplicitString &&
+      group.points.length >= 4 &&
+      cat.parallelSplit?.enabled
+    ) {
+      const split = detectParallelCorridor(group.points, cat);
+      if (split) {
+        parallelDetected = split;
+        strands = split.sides.map((s) => ({
+          label: s.label,
+          points: s.points,
+          parallelNote: split.reason
+        }));
+      }
+    }
+
+    const strandProposalIds = [];
+
+    for (const strand of strands) {
+      const wantClosed =
+        intent.forceOpenCategories.has(cat.id)
+          ? false
+          : intent.forceCloseCategories.has(cat.id)
+            ? true
+            : Boolean(autoClose && cat.defaultClosed);
+
+      // Step 3: Decide ordering & gap splitting
+      let runs = [];
+      let orphans = [];
+      let reorderNote = null;
+      let uncrossNote = null;
+      let uncrossedCount = 0;
+      let gapThresholdUsed = null;
+      let isClosed = false;
+
+      if (wantClosed && strand.points.length >= 3 && !parallelDetected) {
+        const polyRes = uncrossPolygons
+          ? orderClosedPolygon(strand.points)
+          : { points: [...strand.points].sort((a, b) => Number(a.number) - Number(b.number)), uncrossed: 0, note: null };
+        runs = [polyRes.points];
+        uncrossedCount = polyRes.uncrossed;
+        uncrossNote = polyRes.note;
+        isClosed = true;
+      } else {
+        const ordRes = orderLinearFeature(strand.points);
+        reorderNote = ordRes.note;
+        if (splitGaps && ordRes.points.length >= 3) {
+          const gapRes = splitChainByGaps(ordRes.points, cat, {
+            gapSensitivity,
+            maxGapFt: effectiveMaxGapFt
+          });
+          runs = gapRes.runs;
+          orphans = gapRes.orphans;
+          if (runs.length > 1 || orphans.length > 0) {
+            gapThresholdUsed = gapRes.threshold;
+          }
+        } else {
+          runs = [ordRes.points];
+        }
+
+        // Check if an open linear string naturally forms a closed loop (except roads/sidewalks/utilities unless forced)
+        if (
+          intent.forceCloseCategories.has(cat.id) &&
+          runs.length === 1 &&
+          runs[0].length >= 3
+        ) {
+          isClosed = true;
+        } else if (
+          autoClose &&
+          cat.defaultClosed &&
+          runs.length === 1 &&
+          runs[0].length >= 3
+        ) {
+          isClosed = true;
+        }
+      }
+
+      if (orphans.length > 0) {
+        skipped.push({
+          codeKey: `${group.key} (outlier)`,
+          count: orphans.length,
+          categoryId: cat.id,
+          categoryLabel: cat.label,
+          reason: `Isolated Pt ${orphans.map((p) => p.number).join(', ')} exceeded ${Math.round(gapThresholdUsed || 0)} ft gap threshold`,
+          canForce: false
+        });
+      }
+
+      runs.forEach((runPts, runIdx) => {
+        if (runPts.length < 2) return;
+        const closedFinal = isClosed && runPts.length >= 3;
+        const stats = { count: runPts.length, ...pathStats(runPts) };
+        const elevWarning = checkElevationWarning(runPts, cat);
+        const reasons = [group.cls.reason];
+
+        if (strand.parallelNote) reasons.push(strand.parallelNote);
+        if (reorderNote) reasons.push(reorderNote);
+        if (runs.length > 1) {
+          reasons.push(`Split into ${runs.length} segments at gap > ${Math.round(gapThresholdUsed || 0)} ft (Run ${runIdx + 1})`);
+        }
+        if (closedFinal) {
+          reasons.push(`Auto-closed ${cat.shortLabel.toLowerCase()} loop (${runPts.length} vertices)`);
+        }
+        if (uncrossNote) reasons.push(uncrossNote);
+        if (elevWarning) reasons.push(elevWarning);
+
+        const conf = buildProposalConfidence(cat, stats, {
+          parallelSplit: Boolean(strand.parallelNote),
+          reordered: Boolean(reorderNote),
+          gapSplit: runs.length > 1,
+          closed: closedFinal,
+          uncrossed: uncrossedCount,
+          elevationWarning: Boolean(elevWarning)
+        });
+
+        const parts = [group.key];
+        if (strand.label) parts.push(strand.label);
+        if (runs.length > 1) parts.push(`Run ${runIdx + 1}`);
+        const defaultName = parts.join(' ');
+        const id = `rprop_${idCounter++}`;
+        strandProposalIds.push(id);
+
+        const len = computePolylineLength(runPts, closedFinal);
+        const area = closedFinal ? computePolygonArea(runPts) : null;
+
+        proposals.push({
+          id,
+          codeKey: group.key,
+          baseCode: group.baseCode,
+          name: defaultName,
+          layer: cat.layer || group.points[0]?.layer || 'Topo',
+          categoryId: cat.id,
+          categoryLabel: cat.label,
+          categoryIcon: cat.icon,
+          color: cat.id !== 'generic' ? cat.color : getCodeColor(group.key),
+          closed: closedFinal,
+          pointNumbers: runPts.map((p) => Number(p.number)),
+          points: runPts,
+          length: len,
+          area,
+          avgSpacing: stats.avgStep,
+          confidence: conf.score,
+          confidenceLevel: conf.level,
+          reasons,
+          hasWarning: Boolean(elevWarning),
+          widthFt: parallelDetected ? parallelDetected.widthFt : null
+        });
+      });
+    }
+
+    // Record corridor insight for freshly split parallel pair
+    if (parallelDetected && strandProposalIds.length >= 2) {
+      const sideA = proposals.find((x) => x.id === strandProposalIds[0]);
+      const sideB = proposals.find((x) => x.id === strandProposalIds[1]);
+      if (sideA && sideB) {
+        const pairKey = [sideA.id, sideB.id].sort().join('|');
+        corridorInsights.push({
+          pairKey,
+          type: 'corridor',
+          categoryId: cat.id,
+          title: `${cat.parallelSplit.pairLabel}: ${group.key}`,
+          detail: `Auto-split into 2 edges • ~${parallelDetected.widthFt.toFixed(1)} ft wide`,
+          widthFt: parallelDetected.widthFt,
+          sourceIds: [sideA.id, sideB.id],
+          centerlinePoints: synthesizeCenterlinePoints(sideA.points, sideB.points),
+          suggestedCode: cat.id === 'road' ? 'CL' : cat.id === 'sidewalk' ? 'SW_CL' : 'FL_CL',
+          layer: cat.layer
+        });
+      }
+    }
+  }
+
+  // Step 4: Cross-feature corridor & context reasoning
+  const allInsights = detectCrossFeatureInsights(proposals, corridorInsights);
+
+  // Summary breakdown by category
+  const byCategory = {};
+  for (const p of proposals) {
+    byCategory[p.categoryId] = (byCategory[p.categoryId] || 0) + 1;
+  }
+
+  return {
+    proposals,
+    skipped,
+    insights: allInsights,
+    intent,
+    summary: {
+      totalProposals: proposals.length,
+      totalPointsConnected: new Set(proposals.flatMap((p) => p.pointNumbers)).size,
+      totalSkippedGroups: skipped.length,
+      corridorsDetected: allInsights.filter((i) => i.type === 'corridor').length,
+      byCategory
+    }
+  };
+}
