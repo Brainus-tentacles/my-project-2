@@ -52,7 +52,9 @@ import {
 } from '../onedrive.js';
 import { PLATFORM_META, getPlatformInfo, saveDeviceLabel } from '../platform.js';
 import {
+  DEFAULT_FIREBASE_VAPID_KEY,
   DEFAULT_FIREBASE_WORKSPACE_ID,
+  isFcmConfigReady,
   isFirebaseConfigValid,
   normalizeWorkspaceId,
   parseFirebaseConfigInput
@@ -119,6 +121,10 @@ export function renderImportExport(container, { store, openViewer, toast, autoSy
   let fbStorageError = '';
   let fbAuthEmail = store.getFirebaseConfig().accountEmail || '';
   let fbAuthName = store.getState().senderIdentity || store.getFirebaseConfig().accountName || '';
+  let fbFcmDevices = [];
+  let fbFcmDevicesLoaded = false;
+  let fbFcmBusy = false;
+  let fbFcmError = '';
 
   const unsubFirebaseStatus = firebaseClient?.subscribeStatus
     ? firebaseClient.subscribeStatus((st) => {
@@ -2152,18 +2158,41 @@ export function renderImportExport(container, { store, openViewer, toast, autoSy
     }
   }
 
+  async function loadFcmDevices() {
+    if (!firebaseClient?.listFcmTokens) return;
+    const cfg = store.getFirebaseConfig();
+    if (!isFirebaseConfigValid(cfg)) return;
+    fbFcmDevicesLoaded = true;
+    try {
+      await firebaseClient.connect(cfg);
+      fbFcmDevices = await firebaseClient.listFcmTokens();
+    } catch {
+      fbFcmDevices = [];
+    }
+    if (activeTab === 'firebase') draw();
+  }
+
   function renderFirebaseTab(host, project, fb, slug) {
     const cfg = store.getFirebaseConfig();
     const configured = isFirebaseConfigValid(cfg);
+    const fcmReady = isFcmConfigReady(cfg);
     const status = firebaseClient?.getStatus?.() || {
       configured,
       connected: false,
       live: false,
       storageReady: false,
+      fcmSupported: false,
+      fcmActive: false,
+      fcmToken: cfg.fcmToken || '',
+      vapidConfigured: Boolean(cfg.vapidKey || DEFAULT_FIREBASE_VAPID_KEY),
       user: null,
       lastError: ''
     };
     const user = status.user;
+    const activeToken = status.fcmToken || cfg.fcmToken || '';
+    const notifPermission =
+      typeof Notification !== 'undefined' ? Notification.permission : 'unsupported';
+    const fcmActive = Boolean(activeToken && cfg.fcmEnabled !== false && notifPermission === 'granted');
     const state = store.getState();
     const totalPoints = (state.projects || []).reduce((acc, p) => acc + (p.points?.length || 0), 0);
     const fleetDevices = store.getSyncedDevices();
@@ -2174,6 +2203,9 @@ export function renderImportExport(container, { store, openViewer, toast, autoSy
 
     if (storageEnabled && status.connected && !fbStorageLoaded && !fbStorageLoading && !fbStorageError) {
       loadFirebaseStorageListing(fbStorageSubfolder);
+    }
+    if (configured && status.connected && !fbFcmDevicesLoaded) {
+      loadFcmDevices();
     }
 
     const statusBadgeClass = status.live
@@ -2313,6 +2345,10 @@ export function renderImportExport(container, { store, openViewer, toast, autoSy
                   <span>Measurement ID (optional)</span>
                   <input class="input mono" name="measurementId" value="${escapeHtml(cfg.measurementId)}" placeholder="G-XXXXXXXXXX" />
                 </label>
+                <label class="field field-span-2">
+                  <span>Web Push VAPID Public Key (FCM)</span>
+                  <input class="input mono" name="vapidKey" value="${escapeHtml(cfg.vapidKey || DEFAULT_FIREBASE_VAPID_KEY)}" placeholder="BPL-..." />
+                </label>
               </div>
 
               <div class="form-actions">
@@ -2370,6 +2406,63 @@ export function renderImportExport(container, { store, openViewer, toast, autoSy
               </div>
             </form>
           `}
+        </section>
+
+        <!-- Firebase Cloud Messaging (FCM Web Push) -->
+        <section class="panel ie-card">
+          <div class="panel-header">
+            <div>
+              <h3>🔔 Push Notifications (FCM)</h3>
+              <p class="panel-sub">
+                ${fcmActive
+                  ? `Active on this device • ${escapeHtml(fbFcmDevices.length || 1)} registered crew device(s) in <code class="mono">fcmTokens/</code>.`
+                  : !fcmReady
+                    ? 'VAPID public key is saved. Add your Firebase <code>apiKey</code>, <code>projectId</code>, and <code>messagingSenderId</code> above to activate push alerts.'
+                    : notifPermission === 'denied'
+                      ? 'Notifications are blocked in browser settings. Enable them for this site to receive field alerts.'
+                      : 'Receive real-time push notifications for new Messenger messages and remote project sync updates.'}
+              </p>
+            </div>
+            <div class="od-head-badges">
+              <span class="chip ${fcmActive ? 'od-chip-connected' : ''}">${fcmActive ? '● Push Active' : notifPermission === 'denied' ? '✖ Blocked' : fcmReady ? '○ Ready' : '○ Needs Config'}</span>
+            </div>
+          </div>
+
+          <div class="od-autosync-bar">
+            <div class="fb-toggle-group">
+              <label class="ditfa-check-pill od-autosync-toggle">
+                <input type="checkbox" id="fb-notify-messages-toggle" ${cfg.notifyMessages !== false ? 'checked' : ''} />
+                <span><strong>Messenger alerts</strong></span>
+              </label>
+              <label class="ditfa-check-pill od-autosync-toggle">
+                <input type="checkbox" id="fb-notify-sync-toggle" ${cfg.notifySync !== false ? 'checked' : ''} />
+                <span><strong>Project sync alerts</strong></span>
+              </label>
+            </div>
+            <div class="od-autosync-controls">
+              <button type="button" class="btn btn-sm btn-secondary" id="fb-fcm-test-btn" ${notifPermission === 'unsupported' ? 'disabled' : ''}>Send Test Alert</button>
+              ${fcmActive
+                ? `<button type="button" class="btn btn-sm btn-danger" id="fb-fcm-disable-btn" ${fbFcmBusy ? 'disabled' : ''}>Disable Push</button>`
+                : `<button type="button" class="btn btn-sm btn-primary" id="fb-fcm-enable-btn" ${!fcmReady || fbFcmBusy || (cfg.requireAuth && !user) ? 'disabled' : ''}>${fbFcmBusy ? 'Enabling…' : 'Enable Push Notifications'}</button>`}
+            </div>
+          </div>
+
+          ${activeToken ? `
+            <div class="od-sync-strip">
+              <span>Device FCM Token: <code class="mono">${escapeHtml(activeToken.slice(0, 24))}…${escapeHtml(activeToken.slice(-8))}</code></span>
+              <button type="button" class="btn btn-sm btn-secondary" id="fb-fcm-copy-token-btn">Copy Token</button>
+            </div>
+          ` : ''}
+
+          ${cfg.vapidKey ? `
+            <div class="od-sync-strip">
+              <span>VAPID Key: <code class="mono">${escapeHtml(cfg.vapidKey.slice(0, 18))}…${escapeHtml(cfg.vapidKey.slice(-6))}</code></span>
+              <span>• Service Worker: <code class="mono">sw.js</code></span>
+              ${fbFcmDevices.length > 0 ? `<span>• Fleet Push Devices: <strong>${escapeHtml(fbFcmDevices.length)}</strong></span>` : ''}
+            </div>
+          ` : ''}
+
+          ${fbFcmError ? `<div class="od-error-box">${escapeHtml(fbFcmError)}</div>` : ''}
         </section>
 
         <!-- Firebase Storage Deliverables & File Browser -->
@@ -2526,7 +2619,8 @@ export function renderImportExport(container, { store, openViewer, toast, autoSy
         appId: String(fd.get('appId') || '').trim(),
         messagingSenderId: String(fd.get('messagingSenderId') || '').trim(),
         workspaceId: normalizeWorkspaceId(fd.get('workspaceId') || DEFAULT_FIREBASE_WORKSPACE_ID),
-        measurementId: String(fd.get('measurementId') || '').trim()
+        measurementId: String(fd.get('measurementId') || '').trim(),
+        vapidKey: String(fd.get('vapidKey') || DEFAULT_FIREBASE_VAPID_KEY).trim()
       });
 
       if (!isFirebaseConfigValid(nextCfg)) {
@@ -2577,6 +2671,8 @@ export function renderImportExport(container, { store, openViewer, toast, autoSy
         messagingSenderId: '',
         appId: '',
         measurementId: '',
+        fcmEnabled: false,
+        fcmToken: '',
         accountEmail: '',
         accountName: '',
         lastSyncAt: null,
@@ -2585,6 +2681,9 @@ export function renderImportExport(container, { store, openViewer, toast, autoSy
       fbSnippetText = '';
       fbTestResult = null;
       fbError = '';
+      fbFcmError = '';
+      fbFcmDevices = [];
+      fbFcmDevicesLoaded = false;
       fbStorageFiles = [];
       fbStorageLoaded = false;
       fbShowSetup = true;
@@ -2796,6 +2895,140 @@ export function renderImportExport(container, { store, openViewer, toast, autoSy
         toast('Signed out of Firebase');
       } catch (err) {
         toast(err?.message || 'Sign-out failed');
+      }
+      draw();
+    });
+
+    // FCM Push Notification handlers
+    host.querySelector('#fb-notify-messages-toggle')?.addEventListener('change', (e) => {
+      const notifyMessages = e.target.checked;
+      const cur = store.updateFirebaseConfig({ notifyMessages });
+      if (cur.fcmToken && firebaseClient?.registerFcmTokenDoc && firebaseClient.getStatus?.().connected) {
+        firebaseClient
+          .registerFcmTokenDoc({
+            token: cur.fcmToken,
+            deviceInfo: getPlatformInfo(),
+            userName: store.getState().senderIdentity || cur.accountName || '',
+            notifyMessages,
+            notifySync: cur.notifySync
+          })
+          .catch(() => {});
+      }
+      toast(notifyMessages ? 'Messenger alerts enabled' : 'Messenger alerts muted');
+    });
+
+    host.querySelector('#fb-notify-sync-toggle')?.addEventListener('change', (e) => {
+      const notifySync = e.target.checked;
+      const cur = store.updateFirebaseConfig({ notifySync });
+      if (cur.fcmToken && firebaseClient?.registerFcmTokenDoc && firebaseClient.getStatus?.().connected) {
+        firebaseClient
+          .registerFcmTokenDoc({
+            token: cur.fcmToken,
+            deviceInfo: getPlatformInfo(),
+            userName: store.getState().senderIdentity || cur.accountName || '',
+            notifyMessages: cur.notifyMessages,
+            notifySync
+          })
+          .catch(() => {});
+      }
+      toast(notifySync ? 'Project sync alerts enabled' : 'Project sync alerts muted');
+    });
+
+    host.querySelector('#fb-fcm-enable-btn')?.addEventListener('click', async () => {
+      if (!firebaseClient?.enablePushNotifications) return;
+      fbFcmBusy = true;
+      fbFcmError = '';
+      draw();
+      try {
+        const cur = store.getFirebaseConfig();
+        await firebaseClient.connect(cur);
+        const res = await firebaseClient.enablePushNotifications({
+          vapidKey: cur.vapidKey || DEFAULT_FIREBASE_VAPID_KEY,
+          deviceInfo: getPlatformInfo(),
+          userName: store.getState().senderIdentity || cur.accountName || '',
+          notifyMessages: cur.notifyMessages,
+          notifySync: cur.notifySync
+        });
+        store.updateFirebaseConfig({
+          fcmEnabled: true,
+          fcmToken: res.token
+        });
+        fbFcmDevicesLoaded = false;
+        toast('Push notifications enabled for this device!');
+        await loadFcmDevices();
+      } catch (err) {
+        fbFcmError = err?.message || 'Could not enable push notifications.';
+        toast(fbFcmError);
+      } finally {
+        fbFcmBusy = false;
+        draw();
+      }
+    });
+
+    host.querySelector('#fb-fcm-disable-btn')?.addEventListener('click', async () => {
+      if (!firebaseClient?.disablePushNotifications) return;
+      fbFcmBusy = true;
+      fbFcmError = '';
+      draw();
+      try {
+        await firebaseClient.disablePushNotifications({ deviceInfo: getPlatformInfo() });
+        store.updateFirebaseConfig({ fcmEnabled: false, fcmToken: '' });
+        fbFcmDevicesLoaded = false;
+        toast('Push notifications disabled on this device');
+        await loadFcmDevices();
+      } catch (err) {
+        fbFcmError = err?.message || 'Could not disable push notifications.';
+        toast(fbFcmError);
+      } finally {
+        fbFcmBusy = false;
+        draw();
+      }
+    });
+
+    host.querySelector('#fb-fcm-copy-token-btn')?.addEventListener('click', async () => {
+      const token = firebaseClient?.getStatus?.().fcmToken || store.getFirebaseConfig().fcmToken || '';
+      if (!token) return;
+      try {
+        await navigator.clipboard.writeText(token);
+        toast('Copied FCM device token');
+      } catch {
+        toast('Clipboard unavailable');
+      }
+    });
+
+    host.querySelector('#fb-fcm-test-btn')?.addEventListener('click', async () => {
+      if (typeof Notification === 'undefined') {
+        toast('Notifications are not supported in this browser');
+        return;
+      }
+      let perm = Notification.permission;
+      if (perm === 'default') {
+        perm = await Notification.requestPermission();
+      }
+      if (perm !== 'granted') {
+        fbFcmError = 'Notification permission was denied. Allow notifications in browser settings.';
+        toast(fbFcmError);
+        draw();
+        return;
+      }
+      const title = 'JSI FieldOps — Test Alert';
+      const opts = {
+        body: 'FCM & local notifications are working on this device.',
+        icon: './assets/jsi-logo.jpg',
+        badge: './assets/jsi-logo.jpg',
+        tag: 'jsi-fieldops-test'
+      };
+      try {
+        const reg = await navigator.serviceWorker?.getRegistration?.('./sw.js');
+        if (reg?.showNotification) {
+          await reg.showNotification(title, opts);
+        } else {
+          new Notification(title, opts);
+        }
+        toast('Test alert sent!');
+      } catch (err) {
+        fbFcmError = err?.message || 'Could not show test alert.';
+        toast(fbFcmError);
       }
       draw();
     });

@@ -2,8 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  DEFAULT_FIREBASE_VAPID_KEY,
   buildFirebaseStoragePath,
   createFirebaseClient,
+  isFcmConfigReady,
   isFirebaseConfigValid,
   normalizeFirebaseConfig,
   normalizeWorkspaceId,
@@ -38,8 +40,11 @@ function createMockFirebaseSdk() {
   const colListeners = new Map(); // colPath -> Set<cb>
   const storageObjects = new Map(); // fullPath -> { bytes: Uint8Array, contentType, updated }
   const authListeners = new Set();
+  const messageListeners = new Set();
   let authUser = null;
   let setDocCalls = 0;
+  let lastGetTokenOpts = null;
+  let deleteTokenCalls = 0;
 
   function makeDocSnap(path) {
     const exists = docs.has(path);
@@ -149,6 +154,10 @@ function createMockFirebaseSdk() {
         docs.set(ref.path, next);
         notifyDocAndCollection(ref.path);
       },
+      deleteDoc: async (ref) => {
+        docs.delete(ref.path);
+        notifyDocAndCollection(ref.path);
+      },
       onSnapshot: (ref, cb) => {
         if (ref._type === 'doc') {
           if (!docListeners.has(ref.path)) docListeners.set(ref.path, new Set());
@@ -214,6 +223,22 @@ function createMockFirebaseSdk() {
       deleteObject: async (itemRef) => {
         storageObjects.delete(itemRef.fullPath);
       }
+    },
+    messaging: {
+      isSupported: async () => true,
+      getMessaging: (app) => ({ app }),
+      getToken: async (_msg, opts) => {
+        lastGetTokenOpts = opts;
+        return 'fcm_tok_test_abc123';
+      },
+      deleteToken: async () => {
+        deleteTokenCalls += 1;
+        return true;
+      },
+      onMessage: (_msg, cb) => {
+        messageListeners.add(cb);
+        return () => messageListeners.delete(cb);
+      }
     }
   };
 
@@ -224,6 +249,11 @@ function createMockFirebaseSdk() {
     getSetDocCalls: () => setDocCalls,
     resetSetDocCalls: () => {
       setDocCalls = 0;
+    },
+    getLastGetTokenOpts: () => lastGetTokenOpts,
+    getDeleteTokenCalls: () => deleteTokenCalls,
+    emitForegroundMessage(payload) {
+      for (const cb of messageListeners) cb(payload);
     },
     injectRemoteDoc(path, data) {
       docs.set(path, structuredClone(data));
@@ -475,5 +505,181 @@ test('autoSync + firebase: bidirectional Firestore sync, real-time live updates 
     syncA?.destroy();
     syncB?.destroy();
     syncC?.destroy();
+  }
+});
+
+test('firebase FCM: default VAPID key, token registration, foreground push, device list & disable flow', async () => {
+  const keyBytes = Buffer.from(DEFAULT_FIREBASE_VAPID_KEY, 'base64url');
+  assert.equal(keyBytes.length, 65);
+  assert.equal(keyBytes[0], 0x04);
+
+  const normDefault = normalizeFirebaseConfig(SAMPLE_CONFIG);
+  assert.equal(normDefault.vapidKey, DEFAULT_FIREBASE_VAPID_KEY);
+  assert.equal(isFcmConfigReady(normDefault), true);
+  assert.equal(isFcmConfigReady({ apiKey: 'k', projectId: 'p' }), false);
+
+  // Parsed vapidKey is preserved & never leaks in exports
+  const parsed = parseFirebaseConfigInput(
+    JSON.stringify({ ...SAMPLE_CONFIG, vapidKey: 'BTEST_VAPID' })
+  );
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.config.vapidKey, 'BTEST_VAPID');
+
+  const store = createStore(makeMemoryStorage());
+  const proj = store.addProject({ name: 'Push Test Job', jobNumber: '#2026-99', setActive: true });
+  store.updateFirebaseConfig({ ...SAMPLE_CONFIG, fcmToken: 'secret_fcm_device_token' });
+  assert.equal(JSON.stringify(store.exportProjectBundle(proj.id)).includes('secret_fcm_device_token'), false);
+  assert.equal(JSON.stringify(store.exportSyncEnvelope()).includes('secret_fcm_device_token'), false);
+
+  const mock = createMockFirebaseSdk();
+  let permissionState = 'default';
+  const mockNotif = {
+    get permission() {
+      return permissionState;
+    },
+    requestPermission: async () => {
+      permissionState = 'granted';
+      return permissionState;
+    }
+  };
+  const mockSwReg = { scope: '/' };
+  const mockSw = {
+    getRegistration: async () => mockSwReg,
+    register: async () => mockSwReg,
+    ready: Promise.resolve(mockSwReg)
+  };
+
+  const client = createFirebaseClient({
+    sdkLoader: async () => mock.sdk,
+    notificationApi: mockNotif,
+    serviceWorkerContainer: mockSw
+  });
+
+  await client.connect(SAMPLE_CONFIG);
+  assert.equal(client.getStatus().fcmSupported, true);
+  assert.equal(client.getStatus().vapidConfigured, true);
+
+  const received = [];
+  const unsubFg = client.onForegroundMessage((payload) => received.push(payload));
+
+  const regRes = await client.enablePushNotifications({
+    deviceInfo: { deviceId: 'dev_iphone_1', deviceLabel: 'Field iPhone', platform: 'ios' },
+    userName: 'Alex'
+  });
+  assert.equal(regRes.token, 'fcm_tok_test_abc123');
+  assert.equal(regRes.permission, 'granted');
+  assert.equal(regRes.fullPath, 'workspaces/jsi-test-fleet/fcmTokens/dev_iphone_1');
+  assert.equal(mock.getLastGetTokenOpts().vapidKey, DEFAULT_FIREBASE_VAPID_KEY);
+  assert.equal(mock.getLastGetTokenOpts().serviceWorkerRegistration, mockSwReg);
+  assert.equal(client.getStatus().fcmActive, true);
+
+  const devices = await client.listFcmTokens();
+  assert.equal(devices.length, 1);
+  assert.equal(devices[0].deviceLabel, 'Field iPhone');
+  assert.equal(devices[0].notifyMessages, true);
+
+  mock.emitForegroundMessage({ notification: { title: 'Dispatch', body: 'Stake lot 4' } });
+  assert.equal(received.length, 1);
+  assert.equal(received[0].notification.title, 'Dispatch');
+
+  await client.disablePushNotifications({ deviceInfo: { deviceId: 'dev_iphone_1' } });
+  assert.equal(mock.getDeleteTokenCalls(), 1);
+  assert.equal(client.getStatus().fcmActive, false);
+  assert.equal((await client.listFcmTokens()).length, 0);
+  unsubFg();
+
+  // Denied permission surfaces clear error
+  const deniedNotif = { permission: 'denied', requestPermission: async () => 'denied' };
+  const clientDenied = createFirebaseClient({
+    sdkLoader: async () => mock.sdk,
+    notificationApi: deniedNotif,
+    serviceWorkerContainer: mockSw
+  });
+  await clientDenied.connect(SAMPLE_CONFIG);
+  await assert.rejects(
+    () => clientDenied.enablePushNotifications(),
+    /blocked in browser settings/i
+  );
+
+  // Missing messagingSenderId surfaces clear error
+  const clientNoSender = createFirebaseClient({
+    sdkLoader: async () => mock.sdk,
+    notificationApi: mockNotif,
+    serviceWorkerContainer: mockSw
+  });
+  await clientNoSender.connect({ apiKey: 'AIzaTest', projectId: 'no-sender-proj' });
+  await assert.rejects(
+    () => clientNoSender.enablePushNotifications(),
+    /Messaging Sender ID/i
+  );
+});
+
+test('autoSync + firebase: emits onNotification for remote messages & project updates after initial pull', async () => {
+  const mock = createMockFirebaseSdk();
+  const client = createFirebaseClient({ sdkLoader: async () => mock.sdk });
+  const store = createStore(makeMemoryStorage());
+  store.updateFirebaseConfig(SAMPLE_CONFIG);
+
+  const ch = store.addChannel({ name: 'survey-alerts', topic: 'Field updates' });
+  const proj = store.addProject({ name: 'Riverbend', jobNumber: '#2026-50', setActive: true });
+  const notifications = [];
+
+  const sync = createAutoSyncController({
+    store,
+    firebaseClient: client,
+    pushDebounceMs: 25,
+    onNotification: (n) => notifications.push(n),
+    getDeviceInfoFn: () => ({
+      deviceId: 'dev_office_1',
+      deviceLabel: 'Office PC',
+      platform: 'desktop',
+      appId: 'com.johnstonssurveying.fieldops.desktop',
+      version: '1.0.0'
+    })
+  });
+
+  try {
+    await sync.syncNow({ reason: 'manual', force: true });
+    assert.equal(notifications.length, 0, 'Initial sync must not spam notifications');
+
+    // Remote message from another device triggers alert
+    mock.injectRemoteDoc('workspaces/jsi-test-fleet/messages/msg_remote_99', {
+      id: 'msg_remote_99',
+      channelId: ch.id,
+      sender: 'Field Crew B',
+      senderDeviceId: 'dev_field_2',
+      text: 'Found concrete monument at NW corner',
+      createdAt: Date.now()
+    });
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(notifications.length, 1);
+    assert.equal(notifications[0].kind, 'message');
+    assert.match(notifications[0].body, /concrete monument/i);
+
+    // Remote project update triggers sync alert
+    mock.injectRemoteDoc(`workspaces/jsi-test-fleet/projects/${proj.id}`, {
+      ...store.getState().projects[0],
+      name: 'Riverbend (Topo Complete)',
+      updatedAt: Date.now() + 20_000
+    });
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(notifications.length, 2);
+    assert.equal(notifications[1].kind, 'sync');
+    assert.match(notifications[1].body, /Riverbend \(Topo Complete\)/);
+
+    // Respects notifyMessages: false
+    store.updateFirebaseConfig({ notifyMessages: false });
+    mock.injectRemoteDoc('workspaces/jsi-test-fleet/messages/msg_remote_100', {
+      id: 'msg_remote_100',
+      channelId: ch.id,
+      sender: 'Field Crew B',
+      senderDeviceId: 'dev_field_2',
+      text: 'Muted message',
+      createdAt: Date.now() + 100
+    });
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(notifications.length, 2);
+  } finally {
+    sync.destroy();
   }
 });
