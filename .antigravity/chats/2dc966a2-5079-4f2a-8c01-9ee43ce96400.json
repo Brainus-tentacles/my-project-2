@@ -1552,6 +1552,18 @@
       "created_at": "2026-12-22T15:30:52.867Z",
       "sender": "ios",
       "is_cancelled": false
+    },
+    {
+      "id": "5a9dd91c-2778-421a-b50f-65688b0911fb",
+      "role": "agent",
+      "content": "Done — I wired your Supabase **publishable key** and project URL into [supabaseStorage.js](https://github.com/Brainus-tentacles/my-project-2/blob/main/src/dashboard/supabaseStorage.js) as the defaults so every build connects automatically out of the box (no manual setup needed).\n\n### Important fix included\n- Because Supabase's newer `sb_publishable_...` keys are **not JWTs**, I updated `buildSupabaseHeaders()` to send them **only in the `apikey` header** (instead of `Authorization: Bearer ...`), avoiding `401 Invalid JWT` errors. Legacy `eyJ...` anon keys still send both headers.\n- Clearing config in the UI still clears both fields properly.\n\n### Verification\n- Updated [supabaseStorage.test.mjs](https://github.com/Brainus-tentacles/my-project-2/blob/main/tests/supabaseStorage.test.mjs) to cover the default config, clear behavior, and `sb_publishable_*` vs JWT header rules.\n- All **90/90 tests pass**, syntax checks pass, and all 4 platform builds (`web`, `desktop`, `android`, `ios`) succeeded.\n\n### Next step\nIf you haven't already run the SQL snippet from my previous message in your Supabase **SQL Editor**, run that once to create the `fieldops` bucket and its RLS policies — then open **Import / Export → ⚡ Supabase** and click **Test Bucket**.\n\n### Preview\nhttps://antigravity.luch.dev/site/f7661516-3350-4c18-a296-739209d96769/d43034b2c447ab84ac26f9ab/",
+      "status": "completed",
+      "model": "gemini-helium-high",
+      "client_type": "gemini-bridge",
+      "parent_message_id": "11178d36-58ff-4a44-a0f1-a9bfa26c130c",
+      "created_at": "2026-12-22T15:32:06.775Z",
+      "sender": "macOS",
+      "is_cancelled": false
     }
   ]
 }
