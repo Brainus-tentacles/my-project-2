@@ -1655,8 +1655,13 @@ function detectCrossFeatureInsights(proposals = [], existingPairs = []) {
       if (!Number.isFinite(medDist) || medDist < 0.4 || medDist > 80) continue;
       if (maxSpread > Math.max(6, medDist * 0.55)) continue;
 
-      // Same base code (e.g. EOP1 + EOP2 or SW1 + SW2)
-      if (a.baseCode === b.baseCode && (a.categoryId === 'road' || a.categoryId === 'sidewalk' || a.categoryId === 'drainage')) {
+      // Same base code (e.g. EOP1 + EOP2 or SW1 + SW2) — skip centerlines (separate streets)
+      if (
+        a.baseCode === b.baseCode &&
+        a.civilRole !== 'road-centerline' &&
+        b.civilRole !== 'road-centerline' &&
+        (a.categoryId === 'road' || a.categoryId === 'sidewalk' || a.categoryId === 'crosswalk' || a.categoryId === 'drainage')
+      ) {
         const cat = FEATURE_CATEGORIES[a.categoryId];
         const centerPts = synthesizeCenterlinePoints(a.points, b.points);
         seenPairs.add(pairKey);
