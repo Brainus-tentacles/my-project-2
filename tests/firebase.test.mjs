@@ -391,7 +391,7 @@ test('autoSync + firebase: bidirectional Firestore sync, real-time live updates 
   storeA.addPoint({ number: 100, northing: 5000, easting: 5000, elevation: 410.5, code: 'CP1', layer: 'Control' });
   const ch = storeA.addChannel({ name: 'field-dispatch', topic: 'Live Firebase sync' });
   storeA.setSenderIdentity('Crew A');
-  storeA.sendMessage('Set hub & tack at CP1', ch.id);
+  storeA.sendMessage({ channelId: ch.id, text: 'Set hub & tack at CP1' });
 
   let syncA = null;
   let syncB = null;
