@@ -1492,6 +1492,18 @@
       "created_at": "2026-12-22T15:06:57.927Z",
       "sender": "macOS",
       "is_cancelled": false
+    },
+    {
+      "id": "090ad0ac-aa79-4522-8c0f-a7486272c3bc",
+      "role": "user",
+      "content": "supabase storage. remove the firebase storage tab. use it just for syncing and messaging",
+      "status": "pending",
+      "model": "gemini-helium-high",
+      "client_type": "gemini-bridge",
+      "parent_message_id": null,
+      "created_at": "2026-12-22T15:09:16.551Z",
+      "sender": "ios",
+      "is_cancelled": false
     }
   ]
 }
