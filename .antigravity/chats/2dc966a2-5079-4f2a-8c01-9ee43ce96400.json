@@ -1564,6 +1564,18 @@
       "created_at": "2026-12-22T15:32:06.775Z",
       "sender": "macOS",
       "is_cancelled": false
+    },
+    {
+      "id": "d9a1a58f-345b-44b8-8604-b360b5b0f33d",
+      "role": "user",
+      "content": "Now allow for the points to be separated into layers you can turn on and off and in the viewer put the zoom function in the right hand corner. Even in the preview window.",
+      "status": "pending",
+      "model": "gemini-helium-high",
+      "client_type": "gemini-bridge",
+      "parent_message_id": null,
+      "created_at": "2026-12-22T16:35:32.551Z",
+      "sender": "ios",
+      "is_cancelled": false
     }
   ]
 }
