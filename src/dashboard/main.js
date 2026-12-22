@@ -20,7 +20,7 @@ const NAV_ITEMS = [
   { id: 'messenger', labelHtml: 'Messenger', title: 'Messenger', subtitle: 'Field & office CAD coordination channels' },
   { id: 'import-export', labelHtml: 'Import / Export', title: 'Import / Export', subtitle: 'OneDrive Auto Sync, MAGNET Field, Civil 3D, DWG/DXF & LandXML' },
   { id: 'viewer', labelHtml: 'CAD Viewer', title: 'CAD Viewer', subtitle: 'Interactive 2D plot & CAD layer inspection' },
-  { id: 'linework-points', labelHtml: 'Linework & Points', title: 'Linework & Points', subtitle: 'Coordinates, polylines, closure & parcel area' }
+  { id: 'linework-points', labelHtml: 'Linework & Points', title: 'Linework & Points', subtitle: 'Separate points by code, isolate & connect linework, closure & parcel area' }
 ];
 
 const CHEVRON_SVG = `
@@ -167,7 +167,8 @@ function navigate(viewId, options = {}) {
   const ctx = {
     store,
     navigate,
-    openViewer: (ptNum = null) => navigate('viewer', { focusPointNumber: ptNum }),
+    openViewer: (ptNum = null, viewerOpts = {}) =>
+      navigate('viewer', { focusPointNumber: ptNum, ...(viewerOpts || {}) }),
     toast
   };
 
@@ -217,7 +218,10 @@ function navigate(viewId, options = {}) {
     case 'viewer':
       currentCleanup = renderViewer(wsBody, {
         ...ctx,
-        focusPointNumber: options.focusPointNumber ?? null
+        focusPointNumber: options.focusPointNumber ?? null,
+        initialIsolatedCodes: options.isolateCodes ?? null,
+        initialCodeMode: options.codeMode ?? 'string',
+        initialConnectMode: Boolean(options.connectMode)
       }) || null;
       break;
     case 'linework-points':

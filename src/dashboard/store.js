@@ -925,6 +925,29 @@ export function createStore(storageAdapter = null) {
     return lw;
   }
 
+  function addLineworkBatch(items = [], projectId = state.activeProjectId) {
+    const project = state.projects.find((p) => p.id === projectId);
+    if (!project || !Array.isArray(items) || items.length === 0) return [];
+    const created = [];
+    for (const data of items) {
+      const pts = (data?.pointNumbers || []).map((n) => Number(n)).filter(Number.isFinite);
+      if (pts.length < 2) continue;
+      created.push({
+        id: makeId('lw'),
+        name: String(data.name || 'New Linework').trim(),
+        layer: String(data.layer || 'Boundary').trim(),
+        closed: Boolean(data.closed) && pts.length >= 3,
+        pointNumbers: pts
+      });
+    }
+    if (created.length === 0) return [];
+    project.linework = [...(project.linework || []), ...created];
+    touchProject(projectId);
+    save();
+    notify();
+    return created;
+  }
+
   function updateLinework(lwId, patch, projectId = state.activeProjectId) {
     const project = state.projects.find((p) => p.id === projectId);
     if (!project) return null;
@@ -1492,6 +1515,7 @@ export function createStore(storageAdapter = null) {
     clearAllCadData,
     getCadSummary,
     addLinework,
+    addLineworkBatch,
     updateLinework,
     deleteLinework,
     setActiveChannel,
