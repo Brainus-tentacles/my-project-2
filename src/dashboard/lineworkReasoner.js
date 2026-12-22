@@ -172,13 +172,42 @@ const GAP_SENSITIVITY_FACTOR = {
   loose: 5.5
 };
 
+export function normalizeLearnedCodeKey(rawCode = '') {
+  const cleaned = String(rawCode ?? '').trim().toUpperCase();
+  if (!cleaned) return '';
+  const stringKey = extractPointCodeKey(cleaned, 'string');
+  const baseRaw = stringKey.replace(/[-_](L|R|LT|RT|LEFT|RIGHT|N|S|E|W)$/i, '');
+  return baseRaw.replace(/\d+$/, '') || baseRaw;
+}
+
+function buildLearnedCodeMap(learnedCodes) {
+  const map = new Map();
+  if (!learnedCodes) return map;
+  const entries = learnedCodes instanceof Map
+    ? Array.from(learnedCodes.values())
+    : Array.isArray(learnedCodes)
+      ? learnedCodes
+      : typeof learnedCodes === 'object'
+        ? Object.values(learnedCodes)
+        : [];
+  for (const entry of entries) {
+    if (!entry || !entry.code || !entry.categoryId) continue;
+    if (!FEATURE_CATEGORIES[entry.categoryId]) continue;
+    const key = String(entry.code).trim().toUpperCase();
+    if (!key) continue;
+    map.set(key, entry);
+  }
+  return map;
+}
+
 /**
  * Classify a survey code string into a semantic feature category.
+ * Checks user-learned codes first so taught codes persist and override defaults.
  */
-export function classifyPointCode(rawCode = '', layerHint = '') {
+export function classifyPointCode(rawCode = '', layerHint = '', learnedCodes = null) {
   const cleaned = String(rawCode ?? '').trim().toUpperCase();
   if (!cleaned) {
-    return { category: FEATURE_CATEGORIES['point-only'], baseCode: 'UNCODED', stringKey: 'UNCODED', side: null, hasExplicitString: false, confidence: 0.9, reason: 'Uncoded point' };
+    return { category: FEATURE_CATEGORIES['point-only'], baseCode: 'UNCODED', stringKey: 'UNCODED', side: null, hasExplicitString: false, confidence: 0.9, isLearned: false, isUnknown: false, learnedEntry: null, reason: 'Uncoded point' };
   }
 
   const stringKey = extractPointCodeKey(cleaned, 'string');
@@ -202,6 +231,30 @@ export function classifyPointCode(rawCode = '', layerHint = '') {
     }
   }
 
+  // Check user-learned codes first (exact string key, then base code, then raw stripped token)
+  const learnedMap = buildLearnedCodeMap(learnedCodes);
+  if (learnedMap.size > 0) {
+    const learned = learnedMap.get(stringKey) || learnedMap.get(baseCode) || learnedMap.get(baseRaw);
+    if (learned && FEATURE_CATEGORIES[learned.categoryId]) {
+      const cat = FEATURE_CATEGORIES[learned.categoryId];
+      const meaning = String(learned.label || '').trim();
+      return {
+        category: cat,
+        baseCode,
+        stringKey,
+        side,
+        hasExplicitString: hasExplicitDigits || Boolean(side),
+        confidence: 0.96,
+        isLearned: true,
+        isUnknown: false,
+        learnedEntry: learned,
+        reason: meaning
+          ? `Learned "${learned.code}" (${meaning}) as ${cat.label}`
+          : `Learned "${learned.code}" as ${cat.label}`
+      };
+    }
+  }
+
   // Exact/pattern match on baseCode
   const order = ['point-only', 'road', 'sidewalk', 'building', 'boundary', 'fence', 'utility', 'drainage'];
   for (const catId of order) {
@@ -214,6 +267,9 @@ export function classifyPointCode(rawCode = '', layerHint = '') {
         side,
         hasExplicitString: hasExplicitDigits || Boolean(side),
         confidence: 0.92,
+        isLearned: false,
+        isUnknown: false,
+        learnedEntry: null,
         reason: `Recognized "${baseCode}" as ${cat.label}`
       };
     }
@@ -234,25 +290,28 @@ export function classifyPointCode(rawCode = '', layerHint = '') {
           side,
           hasExplicitString: hasExplicitDigits || Boolean(side),
           confidence: 0.78,
+          isLearned: false,
+          isUnknown: false,
+          learnedEntry: null,
           reason: `Matched keyword "${tokBase}" inside "${cleaned}" as ${cat.label}`
         };
       }
     }
   }
 
-  // Fallback to layer hint when code is unknown
+  // Fallback to layer hint when code is unknown (still flagged isUnknown for review)
   const lyr = String(layerHint || '').trim().toLowerCase();
   if (lyr === 'control') {
-    return { category: FEATURE_CATEGORIES['point-only'], baseCode, stringKey, side, hasExplicitString: hasExplicitDigits || Boolean(side), confidence: 0.7, reason: 'Control layer points are kept unconnected' };
+    return { category: FEATURE_CATEGORIES['point-only'], baseCode, stringKey, side, hasExplicitString: hasExplicitDigits || Boolean(side), confidence: 0.7, isLearned: false, isUnknown: true, layerSuggested: true, learnedEntry: null, reason: `Unfamiliar code "${baseCode}" on Control layer — assumed point-only` };
   }
   if (lyr === 'road') {
-    return { category: FEATURE_CATEGORIES.road, baseCode, stringKey, side, hasExplicitString: hasExplicitDigits || Boolean(side), confidence: 0.65, reason: `Layer "Road" suggests road/corridor feature` };
+    return { category: FEATURE_CATEGORIES.road, baseCode, stringKey, side, hasExplicitString: hasExplicitDigits || Boolean(side), confidence: 0.65, isLearned: false, isUnknown: true, layerSuggested: true, learnedEntry: null, reason: `Unfamiliar code "${baseCode}" — Layer "Road" suggests road/corridor feature` };
   }
   if (lyr === 'utility') {
-    return { category: FEATURE_CATEGORIES.utility, baseCode, stringKey, side, hasExplicitString: hasExplicitDigits || Boolean(side), confidence: 0.65, reason: `Layer "Utility" suggests utility run` };
+    return { category: FEATURE_CATEGORIES.utility, baseCode, stringKey, side, hasExplicitString: hasExplicitDigits || Boolean(side), confidence: 0.65, isLearned: false, isUnknown: true, layerSuggested: true, learnedEntry: null, reason: `Unfamiliar code "${baseCode}" — Layer "Utility" suggests utility run` };
   }
   if (lyr === 'boundary') {
-    return { category: FEATURE_CATEGORIES.boundary, baseCode, stringKey, side, hasExplicitString: hasExplicitDigits || Boolean(side), confidence: 0.62, reason: `Layer "Boundary" suggests parcel/boundary line` };
+    return { category: FEATURE_CATEGORIES.boundary, baseCode, stringKey, side, hasExplicitString: hasExplicitDigits || Boolean(side), confidence: 0.62, isLearned: false, isUnknown: true, layerSuggested: true, learnedEntry: null, reason: `Unfamiliar code "${baseCode}" — Layer "Boundary" suggests parcel/boundary line` };
   }
 
   return {
@@ -262,7 +321,108 @@ export function classifyPointCode(rawCode = '', layerHint = '') {
     side,
     hasExplicitString: hasExplicitDigits || Boolean(side),
     confidence: 0.5,
+    isLearned: false,
+    isUnknown: true,
+    layerSuggested: false,
+    learnedEntry: null,
     reason: `Unrecognized code "${baseCode}" — reasoned purely from geometry`
+  };
+}
+
+/**
+ * Inspect point geometry & layer hint to propose a helpful starting category
+ * for an unfamiliar survey code during the review process.
+ */
+export function guessUnknownCodeCategory(points = [], baseCode = '', layerHint = '') {
+  const pts = (points || []).filter((p) => p && Number.isFinite(Number(p.number)));
+  const lyr = String(layerHint || '').trim().toLowerCase();
+
+  if (lyr === 'control') {
+    return {
+      categoryId: 'point-only',
+      reason: `Layer "Control" typically contains single benchmarks or monuments rather than connected lines.`
+    };
+  }
+
+  if (pts.length <= 1) {
+    return {
+      categoryId: 'point-only',
+      reason: `Only 1 shot with "${baseCode}" in this project — looks like a standalone point feature.`
+    };
+  }
+
+  // Check for parallel corridor strips first
+  if (pts.length >= 4) {
+    const parallel = detectParallelCorridor(pts, FEATURE_CATEGORIES.generic);
+    if (parallel) {
+      if (parallel.widthFt >= 2.5 && parallel.widthFt <= 12) {
+        return {
+          categoryId: lyr === 'utility' ? 'drainage' : 'sidewalk',
+          reason: `Shots form 2 parallel edges ~${parallel.widthFt.toFixed(1)} ft apart — resembles a narrow corridor like a sidewalk, path, or curb strip.`
+        };
+      }
+      if (parallel.widthFt > 12 && parallel.widthFt <= 65) {
+        return {
+          categoryId: lyr === 'topo' ? 'drainage' : 'road',
+          reason: `Shots form 2 parallel edges ~${parallel.widthFt.toFixed(1)} ft apart — resembles a road, driveway, or channel.`
+        };
+      }
+    }
+  }
+
+  const axis = computePrincipalAxis(pts);
+
+  // Compact shape with 3–14 points could be a building/slab or boundary polygon
+  if (pts.length >= 3 && pts.length <= 14 && axis.linearity < 2.2) {
+    const poly = orderClosedPolygon(pts).points;
+    const perim = computePolylineLength(poly, true);
+    if (lyr === 'boundary' && perim > 220) {
+      return {
+        categoryId: 'boundary',
+        reason: `${pts.length} shots on Boundary layer span ~${Math.round(perim)} ft perimeter — looks like a parcel or property boundary.`
+      };
+    }
+    if (perim >= 24 && perim <= 380 && countSelfIntersections(poly, true) === 0) {
+      return {
+        categoryId: lyr === 'boundary' ? 'building' : 'building',
+        reason: `${pts.length} shots form a compact ~${Math.round(perim)} ft loop — looks like a building, slab, patio, or structure footprint.`
+      };
+    }
+  }
+
+  // Layer hint overrides when geometry is ambiguous linear
+  if (lyr === 'road') {
+    return { categoryId: 'road', reason: `Layer "Road" suggests these ${pts.length} shots belong to a roadway or curb feature.` };
+  }
+  if (lyr === 'utility') {
+    return { categoryId: 'utility', reason: `Layer "Utility" suggests these ${pts.length} shots trace a utility run.` };
+  }
+  if (lyr === 'boundary') {
+    return { categoryId: 'fence', reason: `Linear run of ${pts.length} shots on Boundary layer — could be a fence, wall, or parcel line.` };
+  }
+
+  // Check for sharp vertical drop suggesting utility invert or drainage
+  const zs = pts.map((p) => Number(p.elevation || 0));
+  if (pts.length >= 3 && !zs.every((z) => z === 0)) {
+    const zSpan = Math.max(...zs) - Math.min(...zs);
+    if (zSpan >= 6) {
+      return {
+        categoryId: 'drainage',
+        reason: `${pts.length} shots show a ${zSpan.toFixed(1)} ft elevation change — possibly a drainage swale, slope breakline, or utility line.`
+      };
+    }
+  }
+
+  if (axis.linearity >= 2.5) {
+    return {
+      categoryId: 'generic',
+      reason: `${pts.length} shots form a linear path (not yet paired with a category) — pick the matching feature type.`
+    };
+  }
+
+  return {
+    categoryId: pts.length <= 2 ? 'point-only' : 'generic',
+    reason: `${pts.length} scattered shots don't strongly match a built-in pattern — confirm whether to connect or keep as points.`
   };
 }
 
@@ -1075,6 +1235,8 @@ function detectCrossFeatureInsights(proposals = [], existingPairs = []) {
 function buildProposalConfidence(category, stats, meta = {}) {
   let score = 55;
   if (category.id !== 'generic') score += 22;
+  if (meta.isLearned) score += 8;
+  if (meta.isUnknown && !meta.isLearned) score -= 8;
   if (meta.parallelSplit) score += 8;
   if (meta.reordered) score -= 2;
   if (meta.gapSplit) score -= 2;
@@ -1104,7 +1266,8 @@ export function reasonAutoLinework(points = [], options = {}) {
     uncrossPolygons = true,
     forceCodes = [],
     excludeCodes = [],
-    isolateCodes = null
+    isolateCodes = null,
+    learnedCodes = null
   } = options;
 
   const intent = parseReasoningIntent(prompt);
@@ -1117,11 +1280,12 @@ export function reasonAutoLinework(points = [], options = {}) {
     ? new Set((isolateCodes instanceof Set ? Array.from(isolateCodes) : isolateCodes).map((c) => String(c).toUpperCase()))
     : null;
 
-  // Step 1: Group points by code + string/side key
+  // Step 1: Group points by code + string/side key, and track unfamiliar base codes for review
   const grouped = new Map();
+  const unfamiliarMap = new Map();
   for (const p of points || []) {
     if (!p || !Number.isFinite(Number(p.number))) continue;
-    const cls = classifyPointCode(p.code, p.layer);
+    const cls = classifyPointCode(p.code, p.layer, learnedCodes);
     const key = cls.stringKey;
     if (isoSet && !isoSet.has(key) && !isoSet.has(cls.baseCode)) continue;
     if (!grouped.has(key)) {
@@ -1133,6 +1297,30 @@ export function reasonAutoLinework(points = [], options = {}) {
       });
     }
     grouped.get(key).points.push(p);
+
+    if (cls.isUnknown && cls.baseCode && cls.baseCode !== 'UNCODED') {
+      let unk = unfamiliarMap.get(cls.baseCode);
+      if (!unk) {
+        unk = {
+          baseCode: cls.baseCode,
+          stringKeys: new Set(),
+          sampleDescriptions: [],
+          layerCounts: new Map(),
+          points: [],
+          layerSuggested: Boolean(cls.layerSuggested),
+          suggestedCategoryId: cls.category.id
+        };
+        unfamiliarMap.set(cls.baseCode, unk);
+      }
+      unk.stringKeys.add(key);
+      const rawDesc = String(p.code || '').trim();
+      if (rawDesc && !unk.sampleDescriptions.includes(rawDesc) && unk.sampleDescriptions.length < 4) {
+        unk.sampleDescriptions.push(rawDesc);
+      }
+      const lyr = String(p.layer || '').trim();
+      if (lyr) unk.layerCounts.set(lyr, (unk.layerCounts.get(lyr) || 0) + 1);
+      unk.points.push(p);
+    }
   }
 
   const proposals = [];
@@ -1146,15 +1334,19 @@ export function reasonAutoLinework(points = [], options = {}) {
 
   for (const group of sortedGroups) {
     const cat = group.cls.category;
+    const learnedEntry = group.cls.learnedEntry || null;
     const isForced = forcedSet.has(group.key) || forcedSet.has(group.baseCode);
     const isExcluded = excludedSet.has(group.key) || excludedSet.has(group.baseCode);
 
     if (isExcluded) {
       skipped.push({
         codeKey: group.key,
+        baseCode: group.baseCode,
         count: group.points.length,
         categoryId: cat.id,
         categoryLabel: cat.label,
+        isLearned: Boolean(group.cls.isLearned),
+        isUnknown: Boolean(group.cls.isUnknown),
         reason: 'Excluded by user',
         canForce: true
       });
@@ -1165,9 +1357,12 @@ export function reasonAutoLinework(points = [], options = {}) {
     if (!isForced && intent.excludedCategories.has(cat.id)) {
       skipped.push({
         codeKey: group.key,
+        baseCode: group.baseCode,
         count: group.points.length,
         categoryId: cat.id,
         categoryLabel: cat.label,
+        isLearned: Boolean(group.cls.isLearned),
+        isUnknown: Boolean(group.cls.isUnknown),
         reason: `Excluded by reasoning prompt ("${intent.raw}")`,
         canForce: group.points.length >= 2
       });
@@ -1177,9 +1372,12 @@ export function reasonAutoLinework(points = [], options = {}) {
     if (!isForced && intent.allowedCategories && !intent.allowedCategories.has(cat.id)) {
       skipped.push({
         codeKey: group.key,
+        baseCode: group.baseCode,
         count: group.points.length,
         categoryId: cat.id,
         categoryLabel: cat.label,
+        isLearned: Boolean(group.cls.isLearned),
+        isUnknown: Boolean(group.cls.isUnknown),
         reason: `Outside selected focus (${Array.from(intent.allowedCategories).map((id) => FEATURE_CATEGORIES[id].shortLabel).join(', ')})`,
         canForce: group.points.length >= 2
       });
@@ -1190,9 +1388,12 @@ export function reasonAutoLinework(points = [], options = {}) {
     if (!isForced && cat.id === 'point-only') {
       skipped.push({
         codeKey: group.key,
+        baseCode: group.baseCode,
         count: group.points.length,
         categoryId: cat.id,
         categoryLabel: cat.label,
+        isLearned: Boolean(group.cls.isLearned),
+        isUnknown: Boolean(group.cls.isUnknown),
         reason: `${group.cls.reason} — kept as individual point${group.points.length === 1 ? '' : 's'}`,
         canForce: group.points.length >= 2
       });
@@ -1202,9 +1403,12 @@ export function reasonAutoLinework(points = [], options = {}) {
     if (group.points.length < 2) {
       skipped.push({
         codeKey: group.key,
+        baseCode: group.baseCode,
         count: group.points.length,
         categoryId: cat.id,
         categoryLabel: cat.label,
+        isLearned: Boolean(group.cls.isLearned),
+        isUnknown: Boolean(group.cls.isUnknown),
         reason: 'Only 1 shot — need at least 2 points to form a line',
         canForce: false
       });
@@ -1212,10 +1416,17 @@ export function reasonAutoLinework(points = [], options = {}) {
     }
 
     // Step 2: Check if unnumbered linear code should be split into parallel corridor edges
+    const groupSplitParallel =
+      intent.splitParallel !== null
+        ? intent.splitParallel
+        : typeof learnedEntry?.splitParallel === 'boolean'
+          ? learnedEntry.splitParallel
+          : effectiveSplitParallel;
+
     let strands = [{ label: '', points: group.points, parallelNote: null }];
     let parallelDetected = null;
     if (
-      effectiveSplitParallel &&
+      groupSplitParallel &&
       !group.cls.hasExplicitString &&
       group.points.length >= 4 &&
       cat.parallelSplit?.enabled
@@ -1239,7 +1450,9 @@ export function reasonAutoLinework(points = [], options = {}) {
           ? false
           : intent.forceCloseCategories.has(cat.id)
             ? true
-            : Boolean(autoClose && cat.defaultClosed);
+            : typeof learnedEntry?.closed === 'boolean'
+              ? learnedEntry.closed
+              : Boolean(autoClose && cat.defaultClosed);
 
       // Step 3: Decide ordering & gap splitting
       let runs = [];
@@ -1283,8 +1496,16 @@ export function reasonAutoLinework(points = [], options = {}) {
         ) {
           isClosed = true;
         } else if (
+          typeof learnedEntry?.closed === 'boolean' &&
+          learnedEntry.closed &&
+          runs.length === 1 &&
+          runs[0].length >= 3
+        ) {
+          isClosed = true;
+        } else if (
           autoClose &&
           cat.defaultClosed &&
+          learnedEntry?.closed !== false &&
           runs.length === 1 &&
           runs[0].length >= 3
         ) {
@@ -1295,9 +1516,12 @@ export function reasonAutoLinework(points = [], options = {}) {
       if (orphans.length > 0) {
         skipped.push({
           codeKey: `${group.key} (outlier)`,
+          baseCode: group.baseCode,
           count: orphans.length,
           categoryId: cat.id,
           categoryLabel: cat.label,
+          isLearned: Boolean(group.cls.isLearned),
+          isUnknown: Boolean(group.cls.isUnknown),
           reason: `Isolated Pt ${orphans.map((p) => p.number).join(', ')} exceeded ${Math.round(gapThresholdUsed || 0)} ft gap threshold`,
           canForce: false
         });
@@ -1322,6 +1546,8 @@ export function reasonAutoLinework(points = [], options = {}) {
         if (elevWarning) reasons.push(elevWarning);
 
         const conf = buildProposalConfidence(cat, stats, {
+          isLearned: Boolean(group.cls.isLearned),
+          isUnknown: Boolean(group.cls.isUnknown),
           parallelSplit: Boolean(strand.parallelNote),
           reordered: Boolean(reorderNote),
           gapSplit: runs.length > 1,
@@ -1345,7 +1571,7 @@ export function reasonAutoLinework(points = [], options = {}) {
           codeKey: group.key,
           baseCode: group.baseCode,
           name: defaultName,
-          layer: cat.layer || group.points[0]?.layer || 'Topo',
+          layer: learnedEntry?.layer || cat.layer || group.points[0]?.layer || 'Topo',
           categoryId: cat.id,
           categoryLabel: cat.label,
           categoryIcon: cat.icon,
@@ -1360,7 +1586,10 @@ export function reasonAutoLinework(points = [], options = {}) {
           confidenceLevel: conf.level,
           reasons,
           hasWarning: Boolean(elevWarning),
-          widthFt: parallelDetected ? parallelDetected.widthFt : null
+          widthFt: parallelDetected ? parallelDetected.widthFt : null,
+          isLearned: Boolean(group.cls.isLearned),
+          isUnknown: Boolean(group.cls.isUnknown),
+          learnedLabel: String(learnedEntry?.label || '').trim()
         });
       });
     }
@@ -1381,7 +1610,7 @@ export function reasonAutoLinework(points = [], options = {}) {
           sourceIds: [sideA.id, sideB.id],
           centerlinePoints: synthesizeCenterlinePoints(sideA.points, sideB.points),
           suggestedCode: cat.id === 'road' ? 'CL' : cat.id === 'sidewalk' ? 'SW_CL' : 'FL_CL',
-          layer: cat.layer
+          layer: learnedEntry?.layer || cat.layer
         });
       }
     }
@@ -1390,22 +1619,56 @@ export function reasonAutoLinework(points = [], options = {}) {
   // Step 4: Cross-feature corridor & context reasoning
   const allInsights = detectCrossFeatureInsights(proposals, corridorInsights);
 
+  // Build unfamiliar code review queue with geometric guesses
+  const unfamiliarCodes = Array.from(unfamiliarMap.values())
+    .map((unk) => {
+      let topLayer = '';
+      let topCount = -1;
+      for (const [lyr, cnt] of unk.layerCounts.entries()) {
+        if (cnt > topCount) {
+          topCount = cnt;
+          topLayer = lyr;
+        }
+      }
+      const guess = guessUnknownCodeCategory(unk.points, unk.baseCode, topLayer);
+      return {
+        baseCode: unk.baseCode,
+        stringKeys: Array.from(unk.stringKeys).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })),
+        sampleDescriptions: unk.sampleDescriptions,
+        count: unk.points.length,
+        pointNumbers: unk.points.map((p) => Number(p.number)).sort((a, b) => a - b),
+        layerHint: topLayer,
+        layerSuggested: unk.layerSuggested,
+        guessedCategoryId: guess.categoryId,
+        guessReason: guess.reason
+      };
+    })
+    .sort((a, b) => b.count - a.count || a.baseCode.localeCompare(b.baseCode, undefined, { numeric: true }));
+
   // Summary breakdown by category
   const byCategory = {};
   for (const p of proposals) {
     byCategory[p.categoryId] = (byCategory[p.categoryId] || 0) + 1;
   }
 
+  const learnedAppliedCount = new Set([
+    ...proposals.filter((p) => p.isLearned).map((p) => p.baseCode),
+    ...skipped.filter((s) => s.isLearned).map((s) => s.baseCode)
+  ]).size;
+
   return {
     proposals,
     skipped,
     insights: allInsights,
+    unfamiliarCodes,
     intent,
     summary: {
       totalProposals: proposals.length,
       totalPointsConnected: new Set(proposals.flatMap((p) => p.pointNumbers)).size,
       totalSkippedGroups: skipped.length,
       corridorsDetected: allInsights.filter((i) => i.type === 'corridor').length,
+      unfamiliarCount: unfamiliarCodes.length,
+      learnedAppliedCount,
       byCategory
     }
   };
