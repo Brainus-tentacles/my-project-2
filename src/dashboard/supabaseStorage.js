@@ -11,9 +11,15 @@
  */
 
 export const DEFAULT_SUPABASE_URL = 'https://listqozneoqycpuicnux.supabase.co';
+export const DEFAULT_SUPABASE_ANON_KEY = 'sb_publishable_ipmtWJTLyM0NbnyvPiuoqw_R1svmnoO';
 export const DEFAULT_SUPABASE_BUCKET = 'fieldops';
 export const DEFAULT_SUPABASE_PREFIX = 'jsi-fieldops-sync-v1';
 export const SUPABASE_SUBFOLDERS = ['Backups', 'CAD', 'FieldNotes', 'Messenger'];
+
+function isSupabaseJwtKey(key = '') {
+  const k = String(key || '').trim();
+  return k.startsWith('eyJ') && k.split('.').length === 3;
+}
 
 export function normalizeSupabaseUrl(raw = '') {
   const cleaned = String(raw || '').trim().replace(/\/+$/, '');
@@ -87,7 +93,10 @@ export function normalizeSupabaseConfig(raw = {}) {
     src.projectUrl === undefined
       ? DEFAULT_SUPABASE_URL
       : normalizeSupabaseUrl(src.projectUrl || '');
-  const anonKey = String(src.anonKey || '').trim();
+  const anonKey =
+    src.anonKey === undefined
+      ? DEFAULT_SUPABASE_ANON_KEY
+      : String(src.anonKey || '').trim();
   const bucket = normalizeSupabaseBucket(src.bucket || DEFAULT_SUPABASE_BUCKET);
   const prefix =
     src.prefix === undefined
@@ -115,7 +124,9 @@ export function buildSupabaseHeaders(anonKey, extra = {}) {
   const headers = { ...extra };
   if (key) {
     headers.apikey = key;
-    if (!headers.Authorization && !headers.authorization) {
+    // Only legacy JWT anon keys go in Authorization: Bearer.
+    // Newer sb_publishable_* keys are opaque strings and must only be sent in apikey.
+    if (isSupabaseJwtKey(key) && !headers.Authorization && !headers.authorization) {
       headers.Authorization = `Bearer ${key}`;
     }
   }

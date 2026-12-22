@@ -2,7 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  DEFAULT_SUPABASE_ANON_KEY,
   DEFAULT_SUPABASE_BUCKET,
+  DEFAULT_SUPABASE_URL,
+  buildSupabaseHeaders,
   buildSupabaseObjectPath,
   buildSupabasePolicySql,
   createSupabaseShareUrl,
@@ -179,6 +182,26 @@ test('supabaseStorage: URL, bucket, path normalization & SQL policy builder', ()
   const norm = normalizeSupabaseConfig({ projectUrl: SAMPLE_SB.projectUrl, anonKey: 'k' });
   assert.equal(norm.bucket, DEFAULT_SUPABASE_BUCKET);
 
+  const defCfg = normalizeSupabaseConfig({});
+  assert.equal(defCfg.projectUrl, DEFAULT_SUPABASE_URL);
+  assert.equal(defCfg.anonKey, DEFAULT_SUPABASE_ANON_KEY);
+  assert.equal(isSupabaseConfigValid(defCfg), true);
+
+  // Clearing keys stays cleared
+  const cleared = normalizeSupabaseConfig({ projectUrl: '', anonKey: '' });
+  assert.equal(cleared.projectUrl, '');
+  assert.equal(cleared.anonKey, '');
+
+  // Header rules: sb_publishable_* only in apikey, legacy JWT in both apikey & Authorization
+  const pubHeaders = buildSupabaseHeaders('sb_publishable_demo_key_123');
+  assert.equal(pubHeaders.apikey, 'sb_publishable_demo_key_123');
+  assert.equal(pubHeaders.Authorization, undefined);
+
+  const jwtKey = 'eyJhbGciOiJIUzI1NiJ9.eyJyb2xlIjoiYW5vbiJ9.sig';
+  const jwtHeaders = buildSupabaseHeaders(jwtKey);
+  assert.equal(jwtHeaders.apikey, jwtKey);
+  assert.equal(jwtHeaders.Authorization, `Bearer ${jwtKey}`);
+
   const sql = buildSupabasePolicySql('fieldops');
   assert.match(sql, /storage\.buckets/);
   assert.match(sql, /fieldops/);
@@ -198,7 +221,7 @@ test('supabaseStorage: upload, list folders/files, download, signed/public URL, 
   });
   assert.equal(uploaded.fullPath, 'jsi-fleet/Backups/site-101.csv');
   assert.equal(mock.calls[0].headers.apikey, SAMPLE_SB.anonKey);
-  assert.equal(mock.calls[0].headers.Authorization, `Bearer ${SAMPLE_SB.anonKey}`);
+  assert.equal(mock.calls[0].headers.Authorization, undefined);
   assert.equal(mock.calls[0].headers['x-upsert'], 'true');
 
   const root = await listSupabaseFiles({ ...SAMPLE_SB, subfolder: '', fetchImpl: mock.fetchImpl });
