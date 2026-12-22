@@ -856,6 +856,18 @@
       "created_at": "2026-12-22T00:37:40.237Z",
       "sender": "macOS",
       "is_cancelled": false
+    },
+    {
+      "id": "3df2bd2e-20a8-482c-a116-671ac83732ba",
+      "role": "user",
+      "content": "with smart connect allow for a review process where you can help it figure out codes its unfamiliar with. Once you've helped it familiarize the code. Itll store it and learn.",
+      "status": "pending",
+      "model": "gemini-helium-high",
+      "client_type": "gemini-bridge",
+      "parent_message_id": null,
+      "created_at": "2026-12-22T01:47:18.903Z",
+      "sender": "ios",
+      "is_cancelled": false
     }
   ]
 }
