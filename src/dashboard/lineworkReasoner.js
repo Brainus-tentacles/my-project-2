@@ -68,7 +68,7 @@ export const FEATURE_CATEGORIES = {
     minGapSplitFt: 120,
     parallelSplit: { enabled: false },
     patterns: [
-      /^(BNDRY|BND|BOUNDARY|PROP|PL|LOT|PARCEL|ROW|RWLINE|ESMT|EASE|EASEMENT|SETBACK|SB|COR|CORNER|IPF|IPS|IRF|IRS|IP|PIN|MON|MONUMENT|REBAR|PLINE)$/
+      /^(BNDRY|BND|BOUNDARY|PROP|PL|LOT|PARCEL|ROW|RWLINE|ESMT|EASE|EASEMENT|SETBACK|SB|COR|CORNER|IPF|FIP|IPS|SIP|IRF|FIR|IRS|SIR|IR|IP|RBF|FRB|RBS|SRB|PIN|MON|MONF|FMON|MONS|SMON|MONUMENT|CM|FCM|CMF|CMS|SCM|CONCMON|PRM|PRMF|FPRM|PCP|PCPF|FPCP|REBAR|PLINE)$/
     ]
   },
   fence: {
@@ -124,7 +124,7 @@ export const FEATURE_CATEGORIES = {
     minGapSplitFt: Infinity,
     parallelSplit: { enabled: false },
     patterns: [
-      /^(BM|CP|TBM|GPS|CTRL|CONTROL|HUB|TACK|STA|NAIL|PK|TREE|TR|OAK|PINE|PALM|MAPLE|BIRCH|STUMP|SHRUB|BUSH|GS|SPOT|SHOT|NG|FG|TOPO|ELEV|MH|SMH|SDMH|SSMH|CB|DI|INLET|GRATE|FH|HYD|HYDRANT|WV|GV|WVLV|GVLV|VALVE|VLV|UP|LP|POLE|LIGHT|LGT|GUY|ANCH|SIGN|SGN|MB|MAIL|MAILBOX|BOX|JBOX|PED|PEDESTAL|METER|MTR|WMET|GMET|EMET|GMTR|CO|CLEANOUT|BOLLARD|BOL|BENCH|POST|WELL|SEPTIC|TANK|ACUNIT|HVAC|XFMR|TFMR|TRANS|UNCODED|FOMK|FMK|FOB|FOCB|FOJB|FOHH|FOPED|ECB|UGECB|EJB|EHH|EPED|EBOX|ECAB|ELMK|EMK|GLM|GMK|GJB|GRSR|WMK|WTMK|WBOX|TMK|TELMK|TJB|THH|TPED|TBOX|TVB|CATVB|CPED|CBOX|SBOX|UGEMK|UGFMK|UGGMK|UGTMK|UGWMK|UGB|UTMK|UTILMK|UTILBOX|PMK|SMK|SDMK|SSMK|HH|PULLBOX|PB|SWBOX|XBOX|PBOX|RSR|RISER)$/
+      /^(BM|CP|TBM|GPS|CTRL|CONTROL|HUB|TACK|STA|NAIL|PK|TREE|TR|OAK|PINE|PALM|MAPLE|BIRCH|STUMP|SHRUB|BUSH|GS|SPOT|SHOT|NG|FG|TOPO|ELEV|MH|SMH|SDMH|SSMH|CB|DI|INLET|GRATE|FH|HYD|HYDRANT|WV|GV|WVLV|GVLV|VALVE|VLV|UP|LP|POLE|LIGHT|LGT|GUY|ANCH|SIGN|SGN|MB|MAIL|MAILBOX|BOX|JBOX|PED|PEDESTAL|METER|MTR|WMET|GMET|EMET|GMTR|CO|CLEANOUT|BOLLARD|BOL|BENCH|POST|WELL|SEPTIC|TANK|ACUNIT|HVAC|XFMR|TFMR|TRANS|UNCODED|SRCH|SEARCH|SRCHTIE|SRCH_TIE|SCH|STIE|STIES|FOMK|FMK|FOB|FOCB|FOJB|FOHH|FOPED|ECB|UGECB|EJB|EHH|EPED|EBOX|ECAB|ELMK|EMK|GLM|GMK|GJB|GRSR|WMK|WTMK|WBOX|TMK|TELMK|TJB|THH|TPED|TBOX|TVB|CATVB|CPED|CBOX|SBOX|UGEMK|UGFMK|UGGMK|UGTMK|UGWMK|UGB|UTMK|UTILMK|UTILBOX|PMK|SMK|SDMK|SSMK|HH|PULLBOX|PB|SWBOX|XBOX|PBOX|RSR|RISER)$/
     ]
   },
   generic: {
@@ -174,9 +174,57 @@ const GAP_SENSITIVITY_FACTOR = {
 
 const PIPE_CODES_REGEX = /^(RCP|CMP|MP|PP|POLY|HDPE|PVC|DIP|VCP|CIP|CSP|CPP|PE|ABS|SLPP|ARCH|BOXC|CULV|CULVERT|PIPE)$/;
 
+const SEARCH_TIE_REGEX = /^(SRCH|SEARCH|SRCHTIE|SRCH_TIE|SRCH-TIE|SCH|STIE|S_TIE|S-TIE|STIES)$/;
+
+const BOUNDARY_MONUMENT_REGEX = /^(IPF|FIP|IPS|SIP|IRF|FIR|IRS|SIR|IR|IP|RBF|FRB|RBS|SRB|PIN|MON|MONF|FMON|MONS|SMON|MONUMENT|CM|FCM|CMF|CMS|SCM|CONCMON|PRM|PRMF|FPRM|PCP|PCPF|FPCP|REBAR)$/;
+
+const IRON_MONUMENT_REGEX = /^(IPF|FIP|IPS|SIP|IRF|FIR|IRS|SIR|IR|IP|RBF|FRB|RBS|SRB|PIN|REBAR)$/;
+
 const UTILITY_POINT_ONLY_REGEX = /^(FOMK|FMK|FOB|FOCB|FOJB|FOHH|FOPED|ECB|UGECB|EJB|EHH|EPED|EBOX|ECAB|ELMK|EMK|GLM|GMK|GJB|GMTR|GVLV|GRSR|WMK|WTMK|WBOX|WMET|GMET|EMET|TMK|TELMK|TJB|THH|TPED|TBOX|TVB|CATVB|CPED|CBOX|SBOX|UGEMK|UGFMK|UGGMK|UGTMK|UGWMK|UGB|UTMK|UTILMK|UTILBOX|PMK|SMK|SDMK|SSMK|HH|PULLBOX|PB|SWBOX|XBOX|PBOX|VLV|WV|GV|WVLV|VALVE|MTR|METER|RSR|RISER|MH|SMH|SDMH|SSMH|CB|DI|INLET|GRATE|FH|HYD|HYDRANT|CO|CLEANOUT|JBOX|BOX|PED|PEDESTAL|XFMR|TFMR|TRANS)$/;
 
 const KNOWN_CODE_MEANINGS = {
+  // Search Ties & Check Shots (point-only)
+  SRCH: 'Search Tie',
+  SEARCH: 'Search Tie',
+  SRCHTIE: 'Search Tie',
+  SRCH_TIE: 'Search Tie',
+  SCH: 'Search Tie',
+  STIE: 'Search Tie',
+  STIES: 'Search Tie',
+  // Boundary Monuments & Irons
+  IRF: 'Iron Rod Found',
+  FIR: 'Found Iron Rod',
+  IRS: 'Iron Rod Set',
+  SIR: 'Set Iron Rod',
+  IR: 'Iron Rod',
+  IPF: 'Iron Pipe Found',
+  FIP: 'Found Iron Pipe',
+  IPS: 'Iron Pipe Set',
+  SIP: 'Set Iron Pipe',
+  IP: 'Iron Pipe / Pin',
+  RBF: 'Rebar Found',
+  FRB: 'Found Rebar',
+  RBS: 'Rebar Set',
+  SRB: 'Set Rebar',
+  REBAR: 'Rebar',
+  PIN: 'Iron Pin',
+  FCM: 'Found Concrete Monument',
+  CMF: 'Concrete Monument Found',
+  CM: 'Concrete Monument',
+  CMS: 'Concrete Monument Set',
+  SCM: 'Set Concrete Monument',
+  CONCMON: 'Concrete Monument',
+  MON: 'Monument',
+  MONF: 'Monument Found',
+  FMON: 'Found Monument',
+  MONS: 'Monument Set',
+  SMON: 'Set Monument',
+  PRM: 'Permanent Reference Monument',
+  PRMF: 'Permanent Reference Monument Found',
+  FPRM: 'Found Permanent Reference Monument',
+  PCP: 'Permanent Control Point',
+  PCPF: 'Permanent Control Point Found',
+  FPCP: 'Found Permanent Control Point',
   // Roads, Pavement & Concrete
   EA: 'Edge of Asphalt',
   EOA: 'Edge of Asphalt',
@@ -306,10 +354,20 @@ function stripPipeSizePrefix(token = '') {
   return { size: null, code: String(token || '').trim().toUpperCase() };
 }
 
+function extractLbNumber(text = '') {
+  const m = String(text || '').trim().toUpperCase().match(/(?:^|[\s\-_/+])LB[\s#\-_]*(\d{1,6})(?=$|[\s\-_/+A-Z])/);
+  return m ? m[1] : null;
+}
+
+function normalizeLbToken(token = '') {
+  const m = String(token || '').trim().toUpperCase().match(/^LB[#\-_]*(\d{1,6})$/);
+  return m ? `LB${m[1]}` : null;
+}
+
 /**
  * Split a survey code string into individual component codes when it uses
  * `+` combo notation (e.g., "EA+EC" -> ["EA", "EC"], "B EA1+EC2 ST" -> ["EA1", "EC2"],
- * "18\" RCP+CB" -> ["18RCP", "CB"]). Non-combo strings return a single element.
+ * "18\" RCP+CB" -> ["18RCP", "CB"], "LB 6845" -> ["LB6845"]). Non-combo strings return a single element.
  */
 export function parseCodeCombo(rawCode = '') {
   const cleaned = String(rawCode ?? '').trim().toUpperCase().replace(/\s+/g, ' ');
@@ -317,19 +375,26 @@ export function parseCodeCombo(rawCode = '') {
 
   if (!cleaned.includes('+')) {
     const tokens = cleaned.split(' ');
-    // Handle size + pipe form like `18" RCP` or `24 CMP`
+    // Handle size + pipe form like `18" RCP` or `24 CMP`, and `LB 6845` / `LB# 6845`
     if (tokens.length >= 2) {
       let startIdx = F2F_CONTROL_TOKENS.has(tokens[0]) ? 1 : 0;
       if (startIdx + 1 < tokens.length) {
-        const sizeTok = tokens[startIdx].replace(/["']/g, '');
+        const firstTok = tokens[startIdx];
         const nextTok = tokens[startIdx + 1];
+        // LB #### capped iron rod
+        if (/^LB#?$/.test(firstTok) && /^\d{1,6}$/.test(nextTok)) {
+          return [`LB${nextTok}`];
+        }
+        const sizeTok = firstTok.replace(/["']/g, '');
         const nextBase = nextTok.replace(/[-_](L|R|LT|RT|LEFT|RIGHT|N|S|E|W)$/i, '').replace(/\d+$/, '');
         if (/^\d+(?:\.\d+)?(?:IN|INCH)?$/.test(sizeTok) && PIPE_CODES_REGEX.test(nextBase)) {
           return [`${sizeTok.replace(/(?:IN|INCH)$/, '')}${nextTok}`];
         }
       }
     }
-    return [extractPointCodeKey(cleaned, 'string')];
+    const singleKey = extractPointCodeKey(cleaned, 'string');
+    const lbNorm = normalizeLbToken(singleKey);
+    return [lbNorm || singleKey];
   }
 
   // Split on `+` and clean each component
@@ -343,17 +408,23 @@ export function parseCodeCombo(rawCode = '') {
     let idx = 0;
     while (idx < tokens.length - 1 && F2F_CONTROL_TOKENS.has(tokens[idx])) idx++;
     let primary = tokens[idx];
-    // Combine pipe size token + pipe code inside a combo (e.g. `18" RCP+CB`)
+    // Combine pipe size token + pipe code, or `LB` + license number inside a combo
     if (idx + 1 < tokens.length) {
-      const sizeTok = primary.replace(/["']/g, '');
       const nextTok = tokens[idx + 1];
-      const nextBase = nextTok.replace(/[-_](L|R|LT|RT|LEFT|RIGHT|N|S|E|W)$/i, '').replace(/\d+$/, '');
-      if (/^\d+(?:\.\d+)?(?:IN|INCH)?$/.test(sizeTok) && PIPE_CODES_REGEX.test(nextBase)) {
-        primary = `${sizeTok.replace(/(?:IN|INCH)$/, '')}${nextTok}`;
+      if (/^LB#?$/.test(primary) && /^\d{1,6}$/.test(nextTok)) {
+        primary = `LB${nextTok}`;
+      } else {
+        const sizeTok = primary.replace(/["']/g, '');
+        const nextBase = nextTok.replace(/[-_](L|R|LT|RT|LEFT|RIGHT|N|S|E|W)$/i, '').replace(/\d+$/, '');
+        if (/^\d+(?:\.\d+)?(?:IN|INCH)?$/.test(sizeTok) && PIPE_CODES_REGEX.test(nextBase)) {
+          primary = `${sizeTok.replace(/(?:IN|INCH)$/, '')}${nextTok}`;
+        }
       }
     }
     // Strip trailing F2F punctuation
     primary = primary.replace(/[,;]+$/, '').trim();
+    const lbNorm = normalizeLbToken(primary);
+    if (lbNorm) primary = lbNorm;
     if (!primary || F2F_CONTROL_TOKENS.has(primary)) continue;
     if (!seen.has(primary)) {
       seen.add(primary);
@@ -511,18 +582,26 @@ export function classifyPointCode(rawCode = '', layerHint = '', learnedCodes = n
   }
 
   // Exact/pattern match on baseCode
+  const lbNumber = extractLbNumber(cleaned);
   const order = ['point-only', 'road', 'sidewalk', 'building', 'boundary', 'fence', 'utility', 'drainage'];
   for (const catId of order) {
     const cat = FEATURE_CATEGORIES[catId];
     if (cat.patterns.some((rx) => rx.test(baseCode))) {
       const isPipe = catId === 'utility' && PIPE_CODES_REGEX.test(baseCode);
       const isUtilityPoint = catId === 'point-only' && UTILITY_POINT_ONLY_REGEX.test(baseCode);
+      const isSearchTie = catId === 'point-only' && SEARCH_TIE_REGEX.test(baseCode);
+      const isBoundaryMonument = catId === 'boundary' && BOUNDARY_MONUMENT_REGEX.test(baseCode);
+      const isIron = catId === 'boundary' && IRON_MONUMENT_REGEX.test(baseCode);
       const sizeNote = pipeSize ? ` (${pipeSize}" dia)` : '';
+      const lbNote = isBoundaryMonument && lbNumber ? ` (LB ${lbNumber})` : '';
+      const fullMeaning = meaningDefault ? `${meaningDefault}${lbNote}` : '';
       const reason = isPipe
         ? `Recognized "${baseCode}"${sizeNote} as ${meaningDefault || 'Pipe'} (Pipe / Utility Line)`
-        : isUtilityPoint
-          ? `Recognized "${baseCode}"${meaningDefault ? ` (${meaningDefault})` : ''} as Utility Point / Marker — typically no linework`
-          : `Recognized "${baseCode}"${meaningDefault ? ` (${meaningDefault})` : ''} as ${cat.label}`;
+        : isSearchTie
+          ? `Recognized "${baseCode}" (Search Tie) as temporary check shot — no linework`
+          : isUtilityPoint
+            ? `Recognized "${baseCode}"${meaningDefault ? ` (${meaningDefault})` : ''} as Utility Point / Marker — typically no linework`
+            : `Recognized "${baseCode}"${fullMeaning ? ` (${fullMeaning})` : ''} as ${cat.label}`;
       return {
         category: cat,
         baseCode,
@@ -536,12 +615,42 @@ export function classifyPointCode(rawCode = '', layerHint = '', learnedCodes = n
         comboCodes: [],
         isPipe,
         isUtilityPoint,
+        isSearchTie,
+        isBoundaryMonument,
+        isIron,
+        lbNumber: isBoundaryMonument ? lbNumber : null,
         pipeSize,
-        codeMeaning: meaningDefault,
+        codeMeaning: fullMeaning,
         learnedEntry: null,
         reason
       };
     }
+  }
+
+  // Recognize Licensed Business (LB + number) capped iron rods (e.g. "LB6845", "LB 6845", "LB#6845", "CAP LB 1234")
+  if (lbNumber) {
+    const lbMeaning = `Iron Rod w/ Cap (LB ${lbNumber})`;
+    return {
+      category: FEATURE_CATEGORIES.boundary,
+      baseCode: baseCode === 'LB' ? 'LB' : baseCode,
+      stringKey,
+      side,
+      hasExplicitString: true,
+      confidence: 0.9,
+      isLearned: false,
+      isUnknown: false,
+      isCombo: false,
+      comboCodes: [],
+      isPipe: false,
+      isUtilityPoint: false,
+      isSearchTie: false,
+      isBoundaryMonument: true,
+      isIron: true,
+      lbNumber,
+      codeMeaning: lbMeaning,
+      learnedEntry: null,
+      reason: `Recognized "${stringKey}" (${lbMeaning}) as Boundary / Parcel`
+    };
   }
 
   // Secondary check against description tokens (e.g., "MISC SIDEWALK", "CONC WALK", or "18\" RCP CULV")
@@ -555,6 +664,9 @@ export function classifyPointCode(rawCode = '', layerHint = '', learnedCodes = n
       if (cat.patterns.some((rx) => rx.test(tokBase))) {
         const isPipe = catId === 'utility' && PIPE_CODES_REGEX.test(tokBase);
         const isUtilityPoint = catId === 'point-only' && UTILITY_POINT_ONLY_REGEX.test(tokBase);
+        const isSearchTie = catId === 'point-only' && SEARCH_TIE_REGEX.test(tokBase);
+        const isBoundaryMonument = catId === 'boundary' && BOUNDARY_MONUMENT_REGEX.test(tokBase);
+        const isIron = catId === 'boundary' && IRON_MONUMENT_REGEX.test(tokBase);
         const tokMeaning = getCodeMeaning(tokBase);
         return {
           category: cat,
@@ -569,13 +681,19 @@ export function classifyPointCode(rawCode = '', layerHint = '', learnedCodes = n
           comboCodes: [],
           isPipe,
           isUtilityPoint,
+          isSearchTie,
+          isBoundaryMonument,
+          isIron,
+          lbNumber: isBoundaryMonument ? lbNumber : null,
           codeMeaning: tokMeaning,
           learnedEntry: null,
           reason: isPipe
             ? `Matched pipe keyword "${tokBase}"${tokMeaning ? ` (${tokMeaning})` : ''} inside "${cleaned}"`
-            : isUtilityPoint
-              ? `Matched utility point "${tokBase}"${tokMeaning ? ` (${tokMeaning})` : ''} inside "${cleaned}" — typically no linework`
-              : `Matched keyword "${tokBase}" inside "${cleaned}" as ${cat.label}`
+            : isSearchTie
+              ? `Matched search tie "${tokBase}" inside "${cleaned}" — no linework`
+              : isUtilityPoint
+                ? `Matched utility point "${tokBase}"${tokMeaning ? ` (${tokMeaning})` : ''} inside "${cleaned}" — typically no linework`
+                : `Matched keyword "${tokBase}" inside "${cleaned}" as ${cat.label}`
         };
       }
     }
@@ -1735,11 +1853,16 @@ export function reasonAutoLinework(points = [], options = {}) {
         baseCode: group.baseCode,
         count: group.points.length,
         categoryId: cat.id,
-        categoryLabel: group.cls.isUtilityPoint ? 'Utility Point (No Line)' : cat.label,
+        categoryLabel: group.cls.isSearchTie
+          ? 'Search Tie (No Line)'
+          : group.cls.isUtilityPoint
+            ? 'Utility Point (No Line)'
+            : cat.label,
         isLearned: Boolean(group.cls.isLearned),
         isUnknown: Boolean(group.cls.isUnknown),
         isPipe: Boolean(group.cls.isPipe),
         isUtilityPoint: Boolean(group.cls.isUtilityPoint),
+        isSearchTie: Boolean(group.cls.isSearchTie),
         codeMeaning: group.cls.codeMeaning || '',
         reason: `${group.cls.reason} — kept as individual point${group.points.length === 1 ? '' : 's'}`,
         canForce: group.points.length >= 2
@@ -1959,6 +2082,10 @@ export function reasonAutoLinework(points = [], options = {}) {
           isUnknown: Boolean(group.cls.isUnknown),
           isPipe: Boolean(group.cls.isPipe),
           isUtilityPoint: Boolean(group.cls.isUtilityPoint),
+          isSearchTie: Boolean(group.cls.isSearchTie),
+          isBoundaryMonument: Boolean(group.cls.isBoundaryMonument),
+          isIron: Boolean(group.cls.isIron),
+          lbNumber: group.cls.lbNumber || null,
           codeMeaning: group.cls.codeMeaning || '',
           junctionPoints,
           learnedLabel: String(learnedEntry?.label || '').trim()

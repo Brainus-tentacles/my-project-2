@@ -1364,6 +1364,7 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
                         <div>
                           <strong>${escapeHtml(sk.codeKey)}</strong>
                           <span class="chip">${sk.count} pt${sk.count === 1 ? '' : 's'}</span>
+                          ${sk.isSearchTie ? `<span class="smart-badge-srch" title="Search tie / check shot — kept without linework">Search Tie</span>` : ''}
                           ${sk.isUtilityPoint ? `<span class="smart-badge-utilpt" title="Utility point / marker — typically kept without linework">Utility Point</span>` : ''}
                           ${sk.isLearned ? `<span class="smart-badge-learned">Learned</span>` : ''}
                           ${sk.isUnknown ? `<span class="smart-badge-unfamiliar">Unfamiliar</span>` : ''}

@@ -53,6 +53,57 @@ test('lineworkReasoner: classifies real-world survey codes accurately', () => {
     assert.equal(cls.isUtilityPoint, true, `${utilPt} should set isUtilityPoint=true`);
     assert.equal(cls.isUnknown, false, `${utilPt} should be recognized`);
   }
+
+  // Search ties (point-only, no linework)
+  for (const srchCode of ['SRCH', 'srch', 'SEARCH', 'SRCHTIE', 'STIE', 'SRCH IRF']) {
+    const cls = classifyPointCode(srchCode);
+    assert.equal(cls.category.id, 'point-only', `${srchCode} should be point-only`);
+    assert.equal(cls.isSearchTie, true, `${srchCode} should set isSearchTie=true`);
+    assert.equal(cls.isUnknown, false, `${srchCode} should be recognized`);
+    assert.match(cls.reason, /search tie/i);
+  }
+
+  // Found iron rods (IRF/FIR), LB-numbered capped irons, and concrete monuments (FCM/CMF)
+  const irf = classifyPointCode('IRF');
+  assert.equal(irf.category.id, 'boundary');
+  assert.equal(irf.isBoundaryMonument, true);
+  assert.equal(irf.isIron, true);
+  assert.equal(irf.isUnknown, false);
+  assert.match(irf.codeMeaning, /Iron Rod Found/i);
+
+  const fir = classifyPointCode('fir');
+  assert.equal(fir.category.id, 'boundary');
+  assert.equal(fir.isBoundaryMonument, true);
+  assert.equal(fir.isIron, true);
+  assert.equal(fir.isUnknown, false);
+  assert.match(fir.codeMeaning, /Found Iron Rod/i);
+
+  for (const lbCode of ['LB6845', 'LB 6845', 'LB#6845', 'LB-6845', 'IRF LB 6845', 'FIR LB6845', 'CAP LB 6845']) {
+    const cls = classifyPointCode(lbCode);
+    assert.equal(cls.category.id, 'boundary', `${lbCode} should be boundary`);
+    assert.equal(cls.isBoundaryMonument, true, `${lbCode} should be boundary monument`);
+    assert.equal(cls.isIron, true, `${lbCode} should be iron`);
+    assert.equal(cls.lbNumber, '6845', `${lbCode} should extract LB number`);
+    assert.equal(cls.isUnknown, false, `${lbCode} should be recognized`);
+  }
+
+  const fcm = classifyPointCode('FCm');
+  assert.equal(fcm.category.id, 'boundary');
+  assert.equal(fcm.isBoundaryMonument, true);
+  assert.equal(fcm.isUnknown, false);
+  assert.match(fcm.codeMeaning, /Found Concrete Monument/i);
+
+  const cmf = classifyPointCode('CMF');
+  assert.equal(cmf.category.id, 'boundary');
+  assert.equal(cmf.isBoundaryMonument, true);
+  assert.equal(cmf.isUnknown, false);
+  assert.match(cmf.codeMeaning, /Concrete Monument Found/i);
+
+  const fcmLb = classifyPointCode('FCM LB 4512');
+  assert.equal(fcmLb.category.id, 'boundary');
+  assert.equal(fcmLb.isBoundaryMonument, true);
+  assert.equal(fcmLb.lbNumber, '4512');
+  assert.match(fcmLb.codeMeaning, /Found Concrete Monument \(LB 4512\)/i);
 });
 
 test('lineworkReasoner: splits unnumbered zig-zag road EOP shots into two parallel edges', () => {

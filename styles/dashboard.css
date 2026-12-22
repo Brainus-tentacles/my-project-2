@@ -6366,3 +6366,16 @@ body {
   color: #1D4ED8;
   border: 1px solid #BFDBFE;
 }
+
+.smart-badge-srch {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  background: #F1F5F9;
+  color: #334155;
+  border: 1px solid #CBD5E1;
+}
