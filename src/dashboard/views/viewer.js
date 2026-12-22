@@ -2,6 +2,8 @@ import {
   computeAzimuthDeg,
   computeDistance2D,
   computeDistance3D,
+  computePolygonArea,
+  computePolylineLength,
   escapeHtml,
   formatBearing,
   formatNumber,
@@ -14,6 +16,15 @@ import {
   parseCadOrSurveyFile
 } from '../cadFormats.js';
 import { parseDwgFile } from '../dwgBridge.js';
+import { POINT_LAYERS } from '../store.js';
+import {
+  CODE_GROUP_MODES,
+  buildLineworkSpecsFromCodes,
+  extractPointCodeKey,
+  filterPointsByCodes,
+  getCodeColor,
+  groupPointsByCode
+} from '../codeLinework.js';
 
 const LAYER_COLORS = {
   Control: '#DC2626',
