@@ -1192,6 +1192,18 @@
       "created_at": "2026-12-22T12:23:22.179Z",
       "sender": "ios",
       "is_cancelled": false
+    },
+    {
+      "id": "d13490b9-4c53-4d27-97dd-f1eac931d977",
+      "role": "agent",
+      "content": "I saved your `jsi-chat` config and `.firebaserc` — everything is saved automatically.\n\n### What I Updated\n- [firebaseConfig.js](https://github.com/Brainus-tentacles/my-project-2/blob/main/src/dashboard/firebaseConfig.js): Pre-filled `authDomain`, `projectId`, `storageBucket`, `messagingSenderId`, and `appId` for **`jsi-chat`** (alongside your VAPID public key).\n- [.firebaserc](https://github.com/Brainus-tentacles/my-project-2/blob/main/.firebaserc): Set `\"default\": \"jsi-chat\"` for Firebase CLI rule/hosting deploys.\n- [firebase.js](https://github.com/Brainus-tentacles/my-project-2/blob/main/src/dashboard/firebase.js): Updated `normalizeFirebaseConfig` so switching to another project or clearing config won't bleed `jsi-chat` defaults into it.\n\n### Verification\n- `npm test`: **87/87 passing**.\n\n### One Field Left: `apiKey`\nYour snippet didn't include the `apiKey` line (the one starting with `AIza...`). You can either:\n1. Paste just the `apiKey` here and I'll add it to [firebaseConfig.js](https://github.com/Brainus-tentacles/my-project-2/blob/main/src/dashboard/firebaseConfig.js), **or**\n2. Paste it directly into **Import / Export → 🔥 Firebase → Web API Key** in the live app (if the chat hides keys):\n\nhttps://antigravity.luch.dev/site/f7661516-3350-4c18-a296-739209d96769/d43034b2c447ab84ac26f9ab/\n\n*(Once you add the Web API Key, Cloud Sync and **Enable Push Notifications** will connect right away.)*",
+      "status": "completed",
+      "model": "gemini-helium-high",
+      "client_type": "gemini-bridge",
+      "parent_message_id": "38b877e1-3afd-4b49-8a58-32cb50c3e90a",
+      "created_at": "2026-12-22T12:24:04.562Z",
+      "sender": "macOS",
+      "is_cancelled": false
     }
   ]
 }
