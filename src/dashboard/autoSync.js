@@ -68,6 +68,7 @@ export function createAutoSyncController({
 } = {}) {
   let localDirHandle = null;
   let intervalId = null;
+  let intervalKey = '';
   let pushTimer = null;
   let syncing = false;
   let activeSyncPromise = null;
@@ -165,17 +166,29 @@ export function createAutoSyncController({
   }
 
   function resetIntervalTimer() {
+    if (destroyed) {
+      if (intervalId) {
+        clearInterval(intervalId);
+        intervalId = null;
+        intervalKey = '';
+      }
+      return;
+    }
+    const cfg = store.getOneDriveConfig();
+    const t = getActiveTargets();
+    const active = Boolean(cfg.autoSyncEnabled && hasAnyTarget(t));
+    const sec = Math.max(15, Number(cfg.autoSyncIntervalSec) || 60);
+    const nextKey = active ? `${sec}|${t.cloud ? 1 : 0}${t.local ? 1 : 0}${t.relay ? 1 : 0}${t.firebase ? 1 : 0}` : 'off';
+    if (nextKey === intervalKey && (active ? Boolean(intervalId) : !intervalId)) {
+      return;
+    }
     if (intervalId) {
       clearInterval(intervalId);
       intervalId = null;
     }
-    if (destroyed) return;
-    const cfg = store.getOneDriveConfig();
-    if (!cfg.autoSyncEnabled) return;
-    const t = getActiveTargets();
-    if (!hasAnyTarget(t)) return;
+    intervalKey = nextKey;
+    if (!active) return;
 
-    const sec = Math.max(15, Number(cfg.autoSyncIntervalSec) || 60);
     intervalId = setInterval(() => {
       syncNow({ reason: 'interval' });
     }, sec * 1000);
@@ -617,7 +630,12 @@ export function createAutoSyncController({
 
         if (errors.length > 0) {
           const msg = errors.join(' | ');
-          store.updateOneDriveConfig({ lastSyncStatus: `Error: ${msg}` });
+          applyingRemote = true;
+          try {
+            store.updateOneDriveConfig({ lastSyncStatus: `Error: ${msg}` });
+          } finally {
+            applyingRemote = false;
+          }
           emitStatus('error', msg);
           return { ok: false, error: msg, pushed: totalPushed, pulled: totalPulled };
         }
@@ -641,11 +659,16 @@ export function createAutoSyncController({
         lastSeenSignature = sig;
         lastPushedSignature = sig;
 
-        store.updateOneDriveConfig({
-          lastSyncAt: now,
-          lastSyncStatus: summary,
-          lastSyncDirection: direction
-        });
+        applyingRemote = true;
+        try {
+          store.updateOneDriveConfig({
+            lastSyncAt: now,
+            lastSyncStatus: summary,
+            lastSyncDirection: direction
+          });
+        } finally {
+          applyingRemote = false;
+        }
         lastSyncFinishedAt = now;
         emitStatus('synced', summary);
         return { ok: true, pushed: totalPushed, pulled: totalPulled, summary };
@@ -774,7 +797,7 @@ export function createAutoSyncController({
       startupSyncTimer = setTimeout(() => {
         startupSyncTimer = null;
         if (!destroyed) syncNow({ reason: 'startup' }).catch(() => {});
-      }, 150);
+      }, 900);
     } else {
       syncNow({ reason: 'startup' }).catch(() => {});
     }

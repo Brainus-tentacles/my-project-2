@@ -538,7 +538,9 @@ export function createStore(storageAdapter = null) {
   }
 
   let pendingSaveTimer = null;
+  let pendingIdleId = null;
   let saveDirty = false;
+  let lastQuotaErrorAt = 0;
   let batchDepth = 0;
   let batchNeedsNotify = false;
   let batchNeedsSave = false;
@@ -547,17 +549,26 @@ export function createStore(storageAdapter = null) {
     typeof window.addEventListener === 'function' &&
     storage === window.localStorage;
 
-  function flushSave() {
+  function cancelScheduledSave() {
     if (pendingSaveTimer) {
       clearTimeout(pendingSaveTimer);
       pendingSaveTimer = null;
     }
+    if (pendingIdleId !== null && typeof cancelIdleCallback === 'function') {
+      cancelIdleCallback(pendingIdleId);
+      pendingIdleId = null;
+    }
+  }
+
+  function flushSave() {
+    cancelScheduledSave();
     if (!saveDirty) return;
     saveDirty = false;
     try {
       storage.setItem(STORAGE_KEY, JSON.stringify(state));
+      lastQuotaErrorAt = 0;
     } catch {
-      // Ignore quota errors
+      lastQuotaErrorAt = Date.now();
     }
   }
 
@@ -567,13 +578,12 @@ export function createStore(storageAdapter = null) {
       return;
     }
     if (isBrowserLocalStorage) {
-      scheduleSave(180);
+      // Back off slightly after a quota error to avoid hammering JSON.stringify on huge datasets
+      const delay = lastQuotaErrorAt && Date.now() - lastQuotaErrorAt < 10_000 ? 3000 : 320;
+      scheduleSave(delay);
       return;
     }
-    if (pendingSaveTimer) {
-      clearTimeout(pendingSaveTimer);
-      pendingSaveTimer = null;
-    }
+    cancelScheduledSave();
     saveDirty = false;
     try {
       storage.setItem(STORAGE_KEY, JSON.stringify(state));
@@ -582,16 +592,26 @@ export function createStore(storageAdapter = null) {
     }
   }
 
-  function scheduleSave(delayMs = 250) {
+  function scheduleSave(delayMs = 320) {
     if (!isBrowserLocalStorage) {
       save();
       return;
     }
     saveDirty = true;
-    if (pendingSaveTimer) return;
+    if (pendingSaveTimer || pendingIdleId !== null) return;
     pendingSaveTimer = setTimeout(() => {
       pendingSaveTimer = null;
-      flushSave();
+      if (typeof requestIdleCallback === 'function') {
+        pendingIdleId = requestIdleCallback(
+          () => {
+            pendingIdleId = null;
+            flushSave();
+          },
+          { timeout: 1000 }
+        );
+      } else {
+        flushSave();
+      }
     }, delayMs);
   }
 
@@ -1208,19 +1228,21 @@ export function createStore(storageAdapter = null) {
     project.pointLayers = normalizePointLayersList(project.pointLayers, project.points);
 
     let addedLinework = 0;
+    const baseLinework = Array.isArray(project.linework) ? project.linework : [];
+    const appendedLinework = [];
     for (const lw of linework) {
       if (!Array.isArray(lw.pointNumbers) || lw.pointNumbers.length < 2) continue;
-      project.linework = [
-        ...(project.linework || []),
-        {
-          id: lw.id || makeId('lw'),
-          name: String(lw.name || `Imported Line ${project.linework.length + 1}`).trim(),
-          layer: String(lw.layer || 'Boundary').trim(),
-          closed: Boolean(lw.closed),
-          pointNumbers: lw.pointNumbers.map((n) => Number(n))
-        }
-      ];
+      appendedLinework.push({
+        id: lw.id || makeId('lw'),
+        name: String(lw.name || `Imported Line ${baseLinework.length + appendedLinework.length + 1}`).trim(),
+        layer: String(lw.layer || 'Boundary').trim(),
+        closed: Boolean(lw.closed),
+        pointNumbers: lw.pointNumbers.map((n) => Number(n))
+      });
       addedLinework++;
+    }
+    if (appendedLinework.length > 0) {
+      project.linework = [...baseLinework, ...appendedLinework];
     }
 
     // Merge CAD layers (deduplicated by name)

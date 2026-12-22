@@ -220,22 +220,30 @@ function configFingerprint(cfg) {
 }
 
 /**
- * Dynamically load Firebase v11 modular Web SDK from Google's CDN.
+ * Dynamically load Firebase v11 modular Web SDK from Google's CDN (with timeout guard).
  */
-export async function loadFirebaseSdk() {
+export async function loadFirebaseSdk(timeoutMs = 15000) {
   if (!cachedSdkPromise) {
-    cachedSdkPromise = Promise.all([
+    let timer = null;
+    const timeoutPromise = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('Firebase SDK load timed out')), timeoutMs);
+    });
+    const loadPromise = Promise.all([
       import(`${FIREBASE_CDN_BASE}/firebase-app.js`),
       import(`${FIREBASE_CDN_BASE}/firebase-auth.js`),
       import(`${FIREBASE_CDN_BASE}/firebase-firestore.js`),
       import(`${FIREBASE_CDN_BASE}/firebase-messaging.js`).catch(() => null)
-    ])
-      .then(([app, auth, firestore, messaging]) => ({
-        app,
-        auth,
-        firestore,
-        messaging
-      }))
+    ]).then(([app, auth, firestore, messaging]) => ({
+      app,
+      auth,
+      firestore,
+      messaging
+    }));
+
+    cachedSdkPromise = Promise.race([loadPromise, timeoutPromise])
+      .finally(() => {
+        if (timer) clearTimeout(timer);
+      })
       .catch((err) => {
         cachedSdkPromise = null;
         throw new Error(`Could not load Firebase Web SDK: ${err?.message || 'network error'}`);
@@ -641,6 +649,7 @@ export function createFirebaseClient({
       rootDoc,
       (docSnap) => {
         if (!docSnap || !docSnap.exists || !docSnap.exists()) return;
+        if (docSnap.metadata?.hasPendingWrites) return;
         const meta = docSnap.data() || {};
         onRemoteEnvelope({
           format: 'fieldops-sync-envelope',
@@ -660,6 +669,7 @@ export function createFirebaseClient({
     const unsubProjects = fs.onSnapshot(
       projectsCol,
       (querySnap) => {
+        if (querySnap?.metadata?.hasPendingWrites) return;
         const projects = [];
         if (querySnap && typeof querySnap.docChanges === 'function') {
           const changes = querySnap.docChanges();
@@ -691,6 +701,7 @@ export function createFirebaseClient({
     const unsubMessages = fs.onSnapshot(
       messagesCol,
       (querySnap) => {
+        if (querySnap?.metadata?.hasPendingWrites) return;
         const messages = [];
         if (querySnap && typeof querySnap.docChanges === 'function') {
           const changes = querySnap.docChanges();
