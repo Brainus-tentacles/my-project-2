@@ -1228,6 +1228,18 @@
       "created_at": "2026-12-22T12:28:46.266Z",
       "sender": "ios",
       "is_cancelled": false
+    },
+    {
+      "id": "fbc01328-aab8-415c-99be-c3da65860e53",
+      "role": "agent",
+      "content": "Firebase Storage is now configured for **`jsi-chat.firebasestorage.app`** — everything is saved automatically.\n\n### What I Updated\n- [storage.rules](https://github.com/Brainus-tentacles/my-project-2/blob/main/storage.rules): Split `write` into explicit `create, update` (< 50 MB) and `delete` rules under `fieldops/{workspaceId}/...` (so deletes aren't blocked by `request.resource` checks), and documented the standard subfolders (`Backups/`, `CAD/`, `FieldNotes/`, `Messenger/`).\n- [storage.cors.json](https://github.com/Brainus-tentacles/my-project-2/blob/main/storage.cors.json): Added a ready-to-apply CORS policy so browser downloads/imports from Storage work across Web, PWA, and Desktop.\n- [firebase.js](https://github.com/Brainus-tentacles/my-project-2/blob/main/src/dashboard/firebase.js): Added `testStorageConnection()` with clear diagnostics for `storage/unauthorized` and `storage/bucket-not-found`.\n- [importExport.js](https://github.com/Brainus-tentacles/my-project-2/blob/main/src/dashboard/views/importExport.js): Added **Test Bucket** button and quick folder shortcuts (`Root`, `Backups`, `CAD`, `FieldNotes`, `Messenger`) in the **Firebase Storage Browser**.\n- [BUILD.md](https://github.com/Brainus-tentacles/my-project-2/blob/main/BUILD.md): Updated deploy and CORS commands for `jsi-chat`.\n- [firebase.test.mjs](https://github.com/Brainus-tentacles/my-project-2/blob/main/tests/firebase.test.mjs): Added tests for `testStorageConnection()` success and unauthorized-rule errors.\n\n### Verification\n- `npm test`: **87/87 passing**.\n- `node --check` and JSON validation passed for `firebase.js`, `importExport.js`, `storage.cors.json`, `firebase.json`, and `.firebaserc`.\n\n### Quick Finish in Firebase Console\n1. **Enable Storage:** *Firebase Console → Build → Storage → Get started* (confirms bucket `jsi-chat.firebasestorage.app`).\n2. **Publish rules:** Paste [storage.rules](https://github.com/Brainus-tentacles/my-project-2/blob/main/storage.rules) into the **Rules** tab and click **Publish** *(or run `npx firebase-tools deploy --only firestore:rules,storage` locally)*.\n3. **Allow browser downloads (CORS):** Run in Cloud Shell (Google Cloud Console):\n   ```bash\n   gcloud storage buckets update gs://jsi-chat.firebasestorage.app --cors-file=storage.cors.json\n   ```\n4. **Connect the app:** Add your **`apiKey`** (`AIza...`) in **Import / Export → 🔥 Firebase → Web API Key** (or paste it here), then sign in and click **Test Bucket**.\n\n### Live Site\nhttps://antigravity.luch.dev/site/f7661516-3350-4c18-a296-739209d96769/d43034b2c447ab84ac26f9ab/",
+      "status": "completed",
+      "model": "gemini-helium-high",
+      "client_type": "gemini-bridge",
+      "parent_message_id": "1124abc2-e37d-40ef-8716-448bdb077ea9",
+      "created_at": "2026-12-22T12:29:48.181Z",
+      "sender": "macOS",
+      "is_cancelled": false
     }
   ]
 }
