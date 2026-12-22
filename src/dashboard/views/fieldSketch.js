@@ -33,7 +33,12 @@ export function renderFieldSketch(container, { store, toast, onBackToSheet }) {
   let history = []; // Undo stack of serialized { vertices, walls, markers }
   let redoStack = [];
 
+  let dragDraftSketch = null;
+  let svgRafId = null;
+  let pendingSummaryUpdate = false;
+
   const getSketch = () => {
+    if (dragDraftSketch) return dragDraftSketch;
     const fb = store.getFieldBook();
     return fb?.sketch || {
       unit: 'ft',
@@ -287,6 +292,18 @@ export function renderFieldSketch(container, { store, toast, onBackToSheet }) {
     const svg = container.querySelector('#sk-svg');
     if (!svg) return;
     svg.innerHTML = buildSvgInner(getSketch());
+  }
+
+  function scheduleSvgUpdate(includeSummary = false) {
+    if (includeSummary) pendingSummaryUpdate = true;
+    if (svgRafId !== null) return;
+    svgRafId = requestAnimationFrame(() => {
+      svgRafId = null;
+      const doSummary = pendingSummaryUpdate;
+      pendingSummaryUpdate = false;
+      updateSvgOnly();
+      if (doSummary) updateSummaryOnly();
+    });
   }
 
   function updateSummaryOnly() {
@@ -765,15 +782,14 @@ export function renderFieldSketch(container, { store, toast, onBackToSheet }) {
           const vertices = (sk.vertices || []).map((v) =>
             v.id === dragState.id ? { ...v, x: snap.x, y: snap.y } : v
           );
-          store.updateFieldBookSketch({ vertices });
-          updateSvgOnly();
-          updateSummaryOnly();
+          dragDraftSketch = { ...sk, vertices };
+          scheduleSvgUpdate(true);
         } else if (dragState.type === 'marker') {
           const markers = (sk.markers || []).map((m) =>
             m.id === dragState.id ? { ...m, x: snap.x, y: snap.y } : m
           );
-          store.updateFieldBookSketch({ markers });
-          updateSvgOnly();
+          dragDraftSketch = { ...sk, markers };
+          scheduleSvgUpdate(false);
         }
         return;
       }
@@ -790,7 +806,7 @@ export function renderFieldSketch(container, { store, toast, onBackToSheet }) {
           orthoMode: activeTool === 'draw' && (sk.orthoMode || shiftHeld),
           preferredVertexId: chainStartId
         });
-        updateSvgOnly();
+        scheduleSvgUpdate(false);
       }
     });
 
@@ -960,7 +976,15 @@ export function renderFieldSketch(container, { store, toast, onBackToSheet }) {
 
     svg.addEventListener('pointerup', () => {
       if (dragState) {
-        if (!dragState.moved) history.pop();
+        const draft = dragDraftSketch;
+        dragDraftSketch = null;
+        if (!dragState.moved) {
+          history.pop();
+        } else if (draft) {
+          store.updateFieldBookSketch({
+            ...(dragState.type === 'vertex' ? { vertices: draft.vertices } : { markers: draft.markers })
+          });
+        }
         dragState = null;
         draw();
       }
@@ -1019,6 +1043,11 @@ export function renderFieldSketch(container, { store, toast, onBackToSheet }) {
   draw();
 
   return () => {
+    if (svgRafId !== null) {
+      cancelAnimationFrame(svgRafId);
+      svgRafId = null;
+    }
+    dragDraftSketch = null;
     window.removeEventListener('keydown', handleKeyDown);
     window.removeEventListener('keyup', handleKeyUp);
   };

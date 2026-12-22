@@ -77,6 +77,7 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
   const cbPreviewCam = { zoom: 1, panE: 0, panN: 0 };
   const smPreviewCam = { zoom: 1, panE: 0, panN: 0 };
   const TABLE_ROW_CAP = 120;
+  const GROUP_ROW_CAP = 80;
   let tableRowLimit = TABLE_ROW_CAP;
   let searchDebounceTimer = null;
   let lastSmartCacheSig = '';
@@ -340,10 +341,12 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
         const rect = cachedRect || canvas.getBoundingClientRect();
         onPointTap(e.clientX - rect.left, e.clientY - rect.top);
       }
+      cachedRect = null;
     });
 
     canvas.addEventListener('pointercancel', () => {
       dragging = false;
+      cachedRect = null;
     });
   }
 
@@ -353,8 +356,12 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
     const width = Math.max(260, Math.round(rect.width || 380));
     const height = Math.max(220, Math.round(rect.height || 260));
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = Math.round(width * dpr);
-    canvas.height = Math.round(height * dpr);
+    const targetW = Math.round(width * dpr);
+    const targetH = Math.round(height * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
     const ctx = canvas.getContext('2d');
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
@@ -537,8 +544,12 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
     const width = Math.max(260, Math.round(rect.width || 420));
     const height = Math.max(280, Math.round(rect.height || 340));
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = Math.round(width * dpr);
-    canvas.height = Math.round(height * dpr);
+    const targetW = Math.round(width * dpr);
+    const targetH = Math.round(height * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
     const ctx = canvas.getContext('2d');
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
@@ -837,6 +848,18 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
     const lws = project.linework || [];
     const pointLayers = store.getPointLayers();
     const availLayers = store.getAvailablePointLayerNames();
+    const layerOptionsCache = new Map();
+    const getLayerOptionsHtml = (selectedLayer) => {
+      const key = selectedLayer || 'Topo';
+      let html = layerOptionsCache.get(key);
+      if (html === undefined) {
+        html = availLayers
+          .map((l) => `<option value="${escapeHtml(l)}" ${key === l ? 'selected' : ''}>${escapeHtml(l)}</option>`)
+          .join('');
+        layerOptionsCache.set(key, html);
+      }
+      return html;
+    };
     const layerVisMap = new Map();
     for (let i = 0; i < pointLayers.length; i++) {
       layerVisMap.set(pointLayers[i].name, pointLayers[i].visible);
@@ -1240,6 +1263,7 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
                               </thead>
                               <tbody>
                                 ${lg.points
+                                  .slice(0, GROUP_ROW_CAP)
                                   .map(
                                     (p) => `
                                   <tr>
@@ -1250,7 +1274,7 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
                                     <td>${escapeHtml(p.code)}</td>
                                     <td>
                                       <select class="input input-sm pt-layer-inline-select" data-pt-layer-move="${escapeHtml(p.number)}" aria-label="Layer for Pt ${escapeHtml(p.number)}">
-                                        ${availLayers.map((l) => `<option value="${escapeHtml(l)}" ${(p.layer || 'Topo') === l ? 'selected' : ''}>${escapeHtml(l)}</option>`).join('')}
+                                        ${getLayerOptionsHtml(p.layer)}
                                       </select>
                                     </td>
                                     <td>
@@ -1266,6 +1290,7 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
                                   .join('')}
                               </tbody>
                             </table>
+                            ${lg.points.length > GROUP_ROW_CAP ? `<div class="muted-small" style="padding:8px 12px;">Showing first ${GROUP_ROW_CAP} of ${lg.points.length} points on this layer. Filter above or switch to All Points to see more.</div>` : ''}
                           </div>
                         `}
                       ` : ''}
@@ -1322,6 +1347,7 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
                             </thead>
                             <tbody>
                               ${g.points
+                                .slice(0, GROUP_ROW_CAP)
                                 .map(
                                   (p) => `
                                 <tr>
@@ -1332,7 +1358,7 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
                                   <td>${escapeHtml(p.code)}</td>
                                   <td>
                                     <select class="input input-sm pt-layer-inline-select" data-pt-layer-move="${escapeHtml(p.number)}" aria-label="Layer for Pt ${escapeHtml(p.number)}">
-                                      ${availLayers.map((l) => `<option value="${escapeHtml(l)}" ${(p.layer || 'Topo') === l ? 'selected' : ''}>${escapeHtml(l)}</option>`).join('')}
+                                      ${getLayerOptionsHtml(p.layer)}
                                     </select>
                                   </td>
                                   <td>
@@ -1348,6 +1374,7 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
                                 .join('')}
                             </tbody>
                           </table>
+                          ${g.points.length > GROUP_ROW_CAP ? `<div class="muted-small" style="padding:8px 12px;">Showing first ${GROUP_ROW_CAP} of ${g.points.length} points in ${escapeHtml(g.key)}. Filter above or switch to All Points to see more.</div>` : ''}
                         </div>
                       ` : ''}
                     </section>
@@ -1385,7 +1412,7 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
                       <td>${escapeHtml(p.code)}</td>
                       <td>
                         <select class="input input-sm pt-layer-inline-select" data-pt-layer-move="${escapeHtml(p.number)}" aria-label="Layer for Pt ${escapeHtml(p.number)}">
-                          ${availLayers.map((l) => `<option value="${escapeHtml(l)}" ${(p.layer || 'Topo') === l ? 'selected' : ''}>${escapeHtml(l)}</option>`).join('')}
+                          ${getLayerOptionsHtml(p.layer)}
                         </select>
                       </td>
                       <td>
@@ -2280,6 +2307,7 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
               ` : ''}
               <div class="pt-chips">
                 ${lwPickerPts
+                  .slice(0, 200)
                   .map((p) => {
                     const idx = lwDraftPoints.indexOf(Number(p.number));
                     return `<button type="button" class="pt-chip ${idx >= 0 ? 'selected' : ''}" data-pick-pt="${escapeHtml(p.number)}">
@@ -2288,6 +2316,7 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
                   })
                   .join('')}
               </div>
+              ${lwPickerPts.length > 200 ? `<div class="muted-small" style="margin-top:6px;">Showing first 200 of ${lwPickerPts.length} points — select a code chip above to narrow the list.</div>` : ''}
               <div class="seq-preview">
                 <strong>Sequence:</strong> ${lwDraftPoints.length > 0 ? lwDraftPoints.map((n) => `Pt ${n}`).join(' → ') : '<em>Select at least 2 points</em>'}
               </div>

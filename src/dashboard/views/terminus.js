@@ -407,8 +407,15 @@ export function mountTerminus(container, { store, toast }) {
   const streamEl = container.querySelector('#terminus-stream');
   const inputEl = container.querySelector('#terminus-input');
 
-  function syncProjectBadges() {
+  let lastBadgeSig = '';
+  let lastPtsSig = '';
+  let lastMsgSig = '';
+
+  function syncProjectBadges(force = false) {
     const project = store.getActiveProject();
+    const sig = project ? `${project.id}|${project.jobNumber}|${project.points.length}` : 'none';
+    if (!force && sig === lastBadgeSig) return;
+    lastBadgeSig = sig;
     if (projTag) {
       projTag.textContent = project
         ? `${project.jobNumber} • ${project.points.length} pts`
@@ -416,9 +423,12 @@ export function mountTerminus(container, { store, toast }) {
     }
   }
 
-  function syncPointSelects() {
+  function syncPointSelects(force = false) {
     const project = store.getActiveProject();
     const pts = project?.points || [];
+    const sig = `${project?.id || ''}|${pts.length}|${pts[0]?.number ?? ''}|${pts[pts.length - 1]?.number ?? ''}`;
+    if (!force && sig === lastPtsSig) return;
+    lastPtsSig = sig;
     if (pts.length === 0) {
       invFromSelect.innerHTML = `<option value="">No pts</option>`;
       invToSelect.innerHTML = `<option value="">No pts</option>`;
@@ -426,17 +436,18 @@ export function mountTerminus(container, { store, toast }) {
     }
     const prevFrom = invFromSelect.value;
     const prevTo = invToSelect.value;
-    const optsHtml = pts
+    const capped = pts.slice(0, 500);
+    const optsHtml = capped
       .map((p) => `<option value="${escapeHtml(p.number)}">Pt ${escapeHtml(p.number)}</option>`)
       .join('');
     invFromSelect.innerHTML = optsHtml;
     invToSelect.innerHTML = optsHtml;
-    invFromSelect.value = pts.some((p) => String(p.number) === prevFrom)
+    invFromSelect.value = capped.some((p) => String(p.number) === prevFrom)
       ? prevFrom
-      : String(pts[0].number);
-    invToSelect.value = pts.some((p) => String(p.number) === prevTo)
+      : String(capped[0].number);
+    invToSelect.value = capped.some((p) => String(p.number) === prevTo)
       ? prevTo
-      : String((pts[1] || pts[0]).number);
+      : String((capped[1] || capped[0]).number);
   }
 
   function renderMessageBody(msg) {
@@ -452,9 +463,12 @@ export function mountTerminus(container, { store, toast }) {
     return renderMarkdownSafe(msg.content);
   }
 
-  function renderMessages() {
+  function renderMessages(force = false) {
     const project = store.getActiveProject();
     const messages = store.getHelperMessages(project?.id);
+    const sig = `${project?.id || ''}|${messages.length}|${messages[messages.length - 1]?.id || ''}|${pendingStatus}`;
+    if (!force && sig === lastMsgSig) return;
+    lastMsgSig = sig;
 
     if (messages.length === 0 && !pendingStatus) {
       streamEl.innerHTML = `

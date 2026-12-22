@@ -62,7 +62,30 @@ export function renderMessenger(container, { store, openViewer, toast }) {
     draw();
   }
 
+  let lastDrawSig = '';
+
+  function computeMessengerSig() {
+    const state = store.getState();
+    const project = store.getActiveProject();
+    const channels = state.channels || [];
+    const activeChannel =
+      channels.find((c) => c.id === state.activeChannelId) || channels[0] || null;
+    const activeChId = activeChannel?.id || '';
+    const msgs = state.messages || [];
+    let chMsgCount = 0;
+    let lastMsgId = '';
+    for (let i = 0; i < msgs.length; i++) {
+      if (msgs[i].channelId === activeChId) {
+        chMsgCount++;
+        lastMsgId = msgs[i].id || '';
+      }
+    }
+    const chSig = channels.map((c) => `${c.id}:${c.unread || 0}`).join(',');
+    return `${activeChId}|${chSig}|${chMsgCount}:${lastMsgId}|${state.senderIdentity || ''}|${state.senderRole || ''}|${state.senderAvatar || ''}|${project?.id || ''}:${project?.points?.length || 0}`;
+  }
+
   function draw() {
+    lastDrawSig = computeMessengerSig();
     const state = store.getState();
     const project = store.getActiveProject();
     const channels = state.channels || [];
@@ -269,7 +292,7 @@ export function renderMessenger(container, { store, openViewer, toast }) {
             <form class="message-composer" id="msg-composer">
               <select class="input composer-pt" name="pointRef" title="Attach survey point reference" ${hasValidAvatar ? '' : 'disabled'}>
                 <option value="">No Pt#</option>
-                ${pts.map((p) => `<option value="${escapeHtml(p.number)}">Pt ${escapeHtml(p.number)}</option>`).join('')}
+                ${pts.slice(0, 500).map((p) => `<option value="${escapeHtml(p.number)}">Pt ${escapeHtml(p.number)}</option>`).join('')}
               </select>
               <input class="input composer-input" name="text" placeholder="Message ${escapeHtml(activeChannel.name)}…" required autocomplete="off" ${hasValidAvatar ? '' : 'disabled'} />
               <button type="submit" class="btn btn-primary" ${hasValidAvatar ? '' : 'disabled'}>Send</button>
@@ -412,6 +435,8 @@ export function renderMessenger(container, { store, openViewer, toast }) {
       unsubscribe();
       return;
     }
+    const sig = computeMessengerSig();
+    if (sig === lastDrawSig) return;
     const activeEl = document.activeElement;
     if (
       activeEl &&
