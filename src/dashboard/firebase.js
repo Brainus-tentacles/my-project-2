@@ -823,6 +823,15 @@ export function createFirebaseClient({
     }
   }
 
+  function wrapStorageError(err) {
+    if (err && err._storageFormatted) return err;
+    const wrapped = new Error(formatStorageError(err));
+    wrapped.code = err?.code || '';
+    if (err?.customData) wrapped.customData = err.customData;
+    wrapped._storageFormatted = true;
+    return wrapped;
+  }
+
   // --- Firebase Storage ---
   async function listStorageFiles(subfolder = '') {
     ensureStorage();
@@ -833,9 +842,7 @@ export function createFirebaseClient({
     try {
       res = await st.listAll(folderRef);
     } catch (err) {
-      const wrapped = new Error(formatStorageError(err));
-      wrapped.code = err?.code || '';
-      throw wrapped;
+      throw wrapStorageError(err);
     }
 
     const items = [];
@@ -907,9 +914,7 @@ export function createFirebaseClient({
         uploadRes = await st.uploadBytes(fileRef, content, metadata);
       }
     } catch (err) {
-      const wrapped = new Error(formatStorageError(err));
-      wrapped.code = err?.code || '';
-      throw wrapped;
+      throw wrapStorageError(err);
     }
 
     const downloadUrl = st.getDownloadURL ? await st.getDownloadURL(uploadRes?.ref || fileRef) : '';
@@ -1180,10 +1185,10 @@ export function createFirebaseClient({
         latencyMs: Date.now() - start
       };
     } catch (err) {
-      const msg = formatStorageError(err);
-      lastError = msg;
+      const wrapped = wrapStorageError(err);
+      lastError = wrapped.message;
       emitStatus();
-      return { ok: false, error: msg, code: String(err?.code || '') };
+      return { ok: false, error: wrapped.message, code: String(wrapped.code || '') };
     }
   }
 
@@ -1193,9 +1198,7 @@ export function createFirebaseClient({
     try {
       await sdk.storage.deleteObject(sdk.storage.ref(storage, fullPath));
     } catch (err) {
-      const wrapped = new Error(formatStorageError(err));
-      wrapped.code = err?.code || '';
-      throw wrapped;
+      throw wrapStorageError(err);
     }
     return { deleted: true, fullPath };
   }
