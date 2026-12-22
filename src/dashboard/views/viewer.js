@@ -25,6 +25,7 @@ import {
   getCodeColor,
   groupPointsByCode
 } from '../codeLinework.js';
+import { reasonAutoLinework } from '../lineworkReasoner.js';
 
 const LAYER_COLORS = {
   Control: '#DC2626',
@@ -511,6 +512,12 @@ export function renderViewer(
               <button type="button" class="btn btn-sm btn-secondary" id="vw-auto-connect-btn" ${autoPreview.specs.length === 0 ? 'disabled' : ''}>
                 ⚡ Auto-Connect ${isoList.length > 0 ? `Isolated (${autoPreview.specs.length})` : `All Codes (${autoPreview.specs.length})`}
               </button>
+              <button type="button" class="btn btn-sm btn-primary" id="vw-smart-reason-btn" title="Auto-reason roads, sidewalks, buildings, gaps & parallel edges">
+                ✨ Smart Auto-Connect
+              </button>
+              <button type="button" class="btn btn-sm btn-secondary" id="vw-open-smart-tab" title="Review reasoning explanations & preview before creating">
+                Review Reasoning
+              </button>
             </div>
           ` : ''}
         </div>
@@ -587,6 +594,34 @@ export function renderViewer(
         );
         toast(`Created ${created.length} linework string${created.length === 1 ? '' : 's'} from code${created.length === 1 ? '' : 's'}`);
         render();
+      });
+      inspector.querySelector('#vw-smart-reason-btn')?.addEventListener('click', () => {
+        const reasoned = reasonAutoLinework(pts, {
+          isolateCodes: isoList.length > 0 ? isoList : null
+        });
+        if (reasoned.proposals.length === 0) {
+          toast('No connectable features found (point-only codes like TREE/BM/MH were skipped)');
+          return;
+        }
+        const created = store.addLineworkBatch(
+          reasoned.proposals.map((p) => ({
+            name: p.name,
+            layer: p.layer,
+            closed: p.closed,
+            pointNumbers: p.pointNumbers
+          }))
+        );
+        const corNote = reasoned.summary.corridorsDetected > 0
+          ? ` (${reasoned.summary.corridorsDetected} parallel corridor${reasoned.summary.corridorsDetected === 1 ? '' : 's'} split)`
+          : '';
+        toast(`Smart Connect created ${created.length} string${created.length === 1 ? '' : 's'}${corNote}`);
+        render();
+      });
+      inspector.querySelector('#vw-open-smart-tab')?.addEventListener('click', () => {
+        navigate('linework-points', {
+          subTab: 'smart',
+          isolateCodes: isoList.length > 0 ? isoList : null
+        });
       });
       return;
     }

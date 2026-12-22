@@ -227,7 +227,8 @@ function navigate(viewId, options = {}) {
     case 'linework-points':
       renderLineworkPoints(wsBody, {
         ...ctx,
-        initialSubTab: options.subTab || 'points'
+        initialSubTab: options.subTab || 'points',
+        initialIsolateCodes: options.isolateCodes ?? null
       });
       break;
     default:

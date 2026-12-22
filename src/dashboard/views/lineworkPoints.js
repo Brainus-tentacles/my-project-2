@@ -628,205 +628,7 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
             ` : ''}
             <button type="button" class="btn btn-secondary btn-sm" id="sm-select-all">Select All</button>
             <button type="button" class="btn btn-secondary btn-sm" id="sm-clear-sel">Select None</button>
-          ` : subTab === 'smart' ? `
-        ${pts.length === 0 ? `
-          <div class="empty-state">Add or import survey points first. Smart Connect reasons over point codes and geometry to auto-build roads, sidewalks, buildings, fences, and utilities.</div>
-        ` : `
-          <div class="panel smart-goal-panel">
-            <div class="smart-goal-row">
-              <label class="field smart-prompt-field">
-                <span>Reasoning Goal (optional plain English)</span>
-                <input class="input" id="sm-prompt" type="text" value="${escapeHtml(smartPrompt)}" placeholder="e.g. connect roads and sidewalks, close buildings, skip fences, split gaps over 30 ft" />
-              </label>
-              <button type="button" class="btn btn-primary" id="sm-rerun">✨ Re-Analyze</button>
-            </div>
-            <div class="smart-preset-row">
-              ${REASONER_PRESETS.map((pr) => `
-                <button type="button" class="code-chip ${smartPrompt.trim().toLowerCase() === pr.prompt.toLowerCase() ? 'is-active' : ''}" data-sm-preset="${escapeHtml(pr.prompt)}">${escapeHtml(pr.label)}</button>
-              `).join('')}
-            </div>
-            ${smartResult.intent.notes.length > 0 ? `
-              <div class="smart-intent-notes">
-                <strong>Applied reasoning instructions:</strong> ${smartResult.intent.notes.map((n) => escapeHtml(n)).join(' • ')}
-              </div>
-            ` : ''}
-            <div class="smart-options-row">
-              <label class="toggle-chip">
-                <input type="checkbox" id="sm-split-parallel" ${smartSplitParallel ? 'checked' : ''} />
-                <span>Split parallel road/sidewalk edges</span>
-              </label>
-              <label class="toggle-chip">
-                <input type="checkbox" id="sm-split-gaps" ${smartSplitGaps ? 'checked' : ''} />
-                <span>Split large gaps</span>
-              </label>
-              <label class="inline-field">
-                <span>Gap sensitivity:</span>
-                <select class="input input-sm" id="sm-gap-sens" ${!smartSplitGaps ? 'disabled' : ''}>
-                  <option value="tight" ${smartGapSensitivity === 'tight' ? 'selected' : ''}>Tight (split more)</option>
-                  <option value="balanced" ${smartGapSensitivity === 'balanced' ? 'selected' : ''}>Balanced</option>
-                  <option value="loose" ${smartGapSensitivity === 'loose' ? 'selected' : ''}>Loose (bridge wider)</option>
-                </select>
-              </label>
-              <label class="toggle-chip">
-                <input type="checkbox" id="sm-auto-close" ${smartAutoClose ? 'checked' : ''} />
-                <span>Auto-close buildings & boundary</span>
-              </label>
-              <label class="toggle-chip">
-                <input type="checkbox" id="sm-uncross" ${smartUncrossPolygons ? 'checked' : ''} />
-                <span>Uncross bowties (2-opt)</span>
-              </label>
-              <label class="toggle-chip">
-                <input type="checkbox" id="sm-show-cl" ${smartShowCenterlines ? 'checked' : ''} />
-                <span>Show corridor centerlines</span>
-              </label>
-            </div>
-          </div>
-
-          <div class="cb-workspace">
-            <div class="panel smart-proposals-panel">
-              <div class="panel-header">
-                <div>
-                  <h3>1. Reasoned Linework Proposals</h3>
-                  <p class="panel-sub">
-                    ${smartActiveProposals.length} / ${smartResult.proposals.length} strings selected •
-                    ${smartResult.summary.totalPointsConnected} points connected •
-                    ${smartResult.summary.corridorsDetected} corridor${smartResult.summary.corridorsDetected === 1 ? '' : 's'} detected
-                  </p>
-                </div>
-                <span class="chip">${smartResult.proposals.length} proposed</span>
-              </div>
-
-              ${smartResult.insights.length > 0 ? `
-                <div class="smart-insights-box">
-                  ${smartResult.insights.map((ins) => `
-                    <div class="smart-insight-item">
-                      <span class="smart-insight-icon">${ins.type === 'corridor' ? '🛣️' : '↔️'}</span>
-                      <div>
-                        <strong>${escapeHtml(ins.title)}</strong>
-                        <span class="muted-small"> — ${escapeHtml(ins.detail)}</span>
-                      </div>
-                    </div>
-                  `).join('')}
-                </div>
-              ` : ''}
-
-              ${smartResult.proposals.length === 0 ? `
-                <div class="muted-text cb-empty-hint">
-                  No connectable linework found with the current goal. Try switching preset to <strong>All Features</strong> or forcing a skipped code below.
-                </div>
-              ` : `
-                <div class="smart-proposal-list">
-                  ${smartResult.proposals.map((prop) => {
-                    const checked = !smartDisabledProposalIds.has(prop.id);
-                    const propName = smartNameOverrides[prop.id] !== undefined ? smartNameOverrides[prop.id] : prop.name;
-                    const propLayer = smartLayerOverrides[prop.id] || prop.layer;
-                    const propClosed = smartClosedOverrides[prop.id] !== undefined ? Boolean(smartClosedOverrides[prop.id]) : prop.closed;
-                    const confClass = prop.confidenceLevel === 'high' ? 'conf-high' : prop.confidenceLevel === 'medium' ? 'conf-med' : 'conf-rev';
-
-                    return `
-                      <article class="smart-prop-card ${checked ? 'is-selected' : ''} ${prop.hasWarning ? 'has-warn' : ''}" data-sm-card="${escapeHtml(prop.id)}">
-                        <div class="smart-prop-top">
-                          <label class="smart-prop-check">
-                            <input type="checkbox" data-sm-toggle="${escapeHtml(prop.id)}" ${checked ? 'checked' : ''} />
-                            <i class="code-dot code-dot-lg" style="background:${escapeHtml(prop.color)}"></i>
-                            <span class="smart-prop-title">
-                              <strong>${escapeHtml(prop.categoryIcon)} ${escapeHtml(propName)}</strong>
-                              <span class="chip">${escapeHtml(prop.categoryLabel)}</span>
-                            </span>
-                          </label>
-                          <span class="smart-conf-badge ${confClass}" title="Reasoning confidence score">${prop.confidence}%</span>
-                        </div>
-
-                        <div class="smart-prop-edit">
-                          <input class="input input-sm" type="text" data-sm-name="${escapeHtml(prop.id)}" value="${escapeHtml(propName)}" aria-label="Name for ${escapeHtml(prop.name)}" />
-                          <select class="input input-sm" data-sm-layer="${escapeHtml(prop.id)}" aria-label="Layer for ${escapeHtml(prop.name)}">
-                            ${POINT_LAYERS.map((l) => `<option value="${escapeHtml(l)}" ${propLayer === l ? 'selected' : ''}>${escapeHtml(l)}</option>`).join('')}
-                          </select>
-                          <label class="toggle-chip">
-                            <input type="checkbox" data-sm-closed="${escapeHtml(prop.id)}" ${propClosed ? 'checked' : ''} ${prop.points.length < 3 ? 'disabled' : ''} />
-                            <span>Closed</span>
-                          </label>
-                        </div>
-
-                        <div class="smart-prop-meta mono">
-                          ${prop.pointNumbers.length} pts • ${formatNumber(prop.length, 1)} ft${prop.area && propClosed ? ` • ${formatNumber(prop.area.sqFt, 0)} sf` : ''}${prop.widthFt ? ` • ~${prop.widthFt.toFixed(1)} ft wide` : ''}
-                        </div>
-                        <div class="cb-spec-chain mono">${prop.pointNumbers.map((n) => `Pt ${n}`).join(' → ')}${propClosed ? ` → Pt ${prop.pointNumbers[0]}` : ''}</div>
-
-                        <ul class="smart-reason-list">
-                          ${prop.reasons.map((r) => `<li>${escapeHtml(r)}</li>`).join('')}
-                        </ul>
-                      </article>
-                    `;
-                  }).join('')}
-                </div>
-              `}
-
-              ${smartResult.skipped.length > 0 ? `
-                <div class="smart-skipped-panel">
-                  <div class="smart-skipped-head">
-                    <strong>Kept Unconnected (${smartResult.skipped.length})</strong>
-                    <span class="muted-small">Point-only, single-shot, or filtered codes</span>
-                  </div>
-                  <div class="smart-skipped-list">
-                    ${smartResult.skipped.map((sk) => `
-                      <div class="smart-skipped-row">
-                        <div>
-                          <strong>${escapeHtml(sk.codeKey)}</strong>
-                          <span class="chip">${sk.count} pt${sk.count === 1 ? '' : 's'}</span>
-                          <div class="muted-small">${escapeHtml(sk.reason)}</div>
-                        </div>
-                        ${sk.canForce ? `
-                          <button type="button" class="btn btn-sm btn-secondary" data-sm-force="${escapeHtml(sk.codeKey)}">Force Connect</button>
-                        ` : ''}
-                      </div>
-                    `).join('')}
-                  </div>
-                </div>
-              ` : ''}
-            </div>
-
-            <div class="cb-preview-col">
-              <div class="panel cb-preview-panel">
-                <div class="panel-header">
-                  <div>
-                    <h3>2. Spatial Reasoning Preview</h3>
-                    <p class="panel-sub">Hover any proposal card to highlight it on the plot. Dashed lines mark detected road/sidewalk centerlines.</p>
-                  </div>
-                  <button type="button" class="btn btn-sm btn-secondary" id="sm-open-cad">📐 CAD Viewer</button>
-                </div>
-
-                <div class="cb-canvas-wrap smart-canvas-wrap">
-                  <canvas id="sm-preview-canvas" class="cb-preview-canvas"></canvas>
-                </div>
-
-                <div class="smart-legend">
-                  <span><i class="code-dot" style="background:#EA580C"></i> Road / Curb</span>
-                  <span><i class="code-dot" style="background:#0D9488"></i> Sidewalk</span>
-                  <span><i class="code-dot" style="background:#181615"></i> Building</span>
-                  <span><i class="code-dot" style="background:#4E3BC9"></i> Boundary</span>
-                  <span><i class="code-dot" style="background:#7C3AED"></i> Fence</span>
-                  <span><i class="code-dot" style="background:#2563EB"></i> Utility</span>
-                  <span><i class="code-dot" style="background:#0284C7"></i> Breakline</span>
-                </div>
-
-                ${smartCorridors.length > 0 ? `
-                  <label class="toggle-chip smart-cl-opt">
-                    <input type="checkbox" id="sm-create-cl" ${smartCreateCenterlines ? 'checked' : ''} />
-                    <span>Also add synthesized centerline points & strings (${smartCorridors.length} corridor${smartCorridors.length === 1 ? '' : 's'})</span>
-                  </label>
-                ` : ''}
-
-                <div class="form-actions">
-                  <button type="button" class="btn btn-primary" id="sm-create-btn" ${smartActiveProposals.length === 0 ? 'disabled' : ''}>
-                    ✨ Create Selected Linework (${smartActiveProposals.length}${smartCreateCenterlines && smartCorridors.length ? ` + ${smartCorridors.length} CL` : ''})
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        `}
-      ` : subTab === 'by-code' ? `
+          ` : subTab === 'by-code' ? `
             <label class="inline-field">
               <span>Group by:</span>
               <select class="input input-sm" id="lp-code-mode">
@@ -1645,6 +1447,19 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
       openConnectForCodes(Array.from(isolatedCodes));
     });
 
+    container.querySelector('#lp-smart-isolated')?.addEventListener('click', () => {
+      smartOnlyIsolated = true;
+      resetSmartSelections();
+      subTab = 'smart';
+      draw();
+    });
+
+    container.querySelector('#lp-open-smart')?.addEventListener('click', () => {
+      smartOnlyIsolated = false;
+      subTab = 'smart';
+      draw();
+    });
+
     container.querySelector('#lp-open-builder')?.addEventListener('click', () => {
       subTab = 'by-code';
       draw();
@@ -2015,7 +1830,233 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
       });
     }
 
+    // --- Smart Auto-Connect Reasoner bindings ---
+    container.querySelector('#sm-only-iso')?.addEventListener('change', (e) => {
+      smartOnlyIsolated = e.target.checked;
+      resetSmartSelections();
+      draw();
+    });
+
+    container.querySelector('#sm-select-all')?.addEventListener('click', () => {
+      smartDisabledProposalIds = new Set();
+      draw();
+    });
+
+    container.querySelector('#sm-clear-sel')?.addEventListener('click', () => {
+      smartDisabledProposalIds = new Set(smartResult.proposals.map((p) => p.id));
+      draw();
+    });
+
+    const smPromptInput = container.querySelector('#sm-prompt');
+    smPromptInput?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        smartPrompt = e.target.value;
+        resetSmartSelections();
+        draw();
+      }
+    });
+    smPromptInput?.addEventListener('change', (e) => {
+      smartPrompt = e.target.value;
+    });
+
+    container.querySelector('#sm-rerun')?.addEventListener('click', () => {
+      if (smPromptInput) smartPrompt = smPromptInput.value;
+      resetSmartSelections();
+      draw();
+    });
+
+    container.querySelectorAll('[data-sm-preset]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        smartPrompt = btn.getAttribute('data-sm-preset') || '';
+        resetSmartSelections();
+        draw();
+      });
+    });
+
+    container.querySelector('#sm-split-parallel')?.addEventListener('change', (e) => {
+      smartSplitParallel = e.target.checked;
+      resetSmartSelections();
+      draw();
+    });
+
+    container.querySelector('#sm-split-gaps')?.addEventListener('change', (e) => {
+      smartSplitGaps = e.target.checked;
+      resetSmartSelections();
+      draw();
+    });
+
+    container.querySelector('#sm-gap-sens')?.addEventListener('change', (e) => {
+      smartGapSensitivity = e.target.value;
+      resetSmartSelections();
+      draw();
+    });
+
+    container.querySelector('#sm-auto-close')?.addEventListener('change', (e) => {
+      smartAutoClose = e.target.checked;
+      resetSmartSelections();
+      draw();
+    });
+
+    container.querySelector('#sm-uncross')?.addEventListener('change', (e) => {
+      smartUncrossPolygons = e.target.checked;
+      resetSmartSelections();
+      draw();
+    });
+
+    container.querySelector('#sm-show-cl')?.addEventListener('change', (e) => {
+      smartShowCenterlines = e.target.checked;
+      draw();
+    });
+
+    container.querySelector('#sm-create-cl')?.addEventListener('change', (e) => {
+      smartCreateCenterlines = e.target.checked;
+      draw();
+    });
+
+    container.querySelectorAll('[data-sm-toggle]').forEach((cb) => {
+      cb.addEventListener('change', (e) => {
+        const id = cb.getAttribute('data-sm-toggle');
+        if (e.target.checked) smartDisabledProposalIds.delete(id);
+        else smartDisabledProposalIds.add(id);
+        draw();
+      });
+    });
+
+    container.querySelectorAll('[data-sm-name]').forEach((inp) => {
+      inp.addEventListener('input', (e) => {
+        const id = inp.getAttribute('data-sm-name');
+        smartNameOverrides[id] = e.target.value;
+        const card = container.querySelector(`[data-sm-card="${id}"]`);
+        const strong = card?.querySelector('.smart-prop-title strong');
+        const prop = smartResult.proposals.find((p) => p.id === id);
+        if (strong && prop) {
+          strong.textContent = `${prop.categoryIcon} ${e.target.value.trim() || prop.name}`;
+        }
+      });
+    });
+
+    container.querySelectorAll('[data-sm-layer]').forEach((sel) => {
+      sel.addEventListener('change', (e) => {
+        smartLayerOverrides[sel.getAttribute('data-sm-layer')] = e.target.value;
+      });
+    });
+
+    container.querySelectorAll('[data-sm-closed]').forEach((cb) => {
+      cb.addEventListener('change', (e) => {
+        smartClosedOverrides[cb.getAttribute('data-sm-closed')] = e.target.checked;
+        draw();
+      });
+    });
+
+    container.querySelectorAll('[data-sm-force]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const key = btn.getAttribute('data-sm-force');
+        smartForceCodes.add(key);
+        smartExcludeCodes.delete(key);
+        resetSmartSelections();
+        draw();
+        toast(`Included "${key}" in Smart Connect`);
+      });
+    });
+
+    const smartCanvas = container.querySelector('#sm-preview-canvas');
+    if (smartCanvas) {
+      requestAnimationFrame(() => renderSmartPreviewCanvas(smartCanvas, project, smartResult));
+    }
+
+    container.querySelectorAll('[data-sm-card]').forEach((card) => {
+      const id = card.getAttribute('data-sm-card');
+      card.addEventListener('mouseenter', () => {
+        smartHoverProposalId = id;
+        if (smartCanvas) renderSmartPreviewCanvas(smartCanvas, project, smartResult);
+      });
+      card.addEventListener('mouseleave', () => {
+        if (smartHoverProposalId === id) {
+          smartHoverProposalId = null;
+          if (smartCanvas) renderSmartPreviewCanvas(smartCanvas, project, smartResult);
+        }
+      });
+    });
+
+    container.querySelector('#sm-open-cad')?.addEventListener('click', () => {
+      const iso = smartOnlyIsolated && isolatedCodes.size > 0 ? Array.from(isolatedCodes) : null;
+      openViewer(null, { isolateCodes: iso, codeMode: codeGroupMode, connectMode: true });
+    });
+
+    container.querySelector('#sm-create-btn')?.addEventListener('click', () => {
+      const chosen = smartResult.proposals.filter((p) => !smartDisabledProposalIds.has(p.id));
+      if (chosen.length === 0) return;
+
+      const items = chosen.map((prop) => {
+        const name = (smartNameOverrides[prop.id] !== undefined ? smartNameOverrides[prop.id] : prop.name).trim() || prop.name;
+        const layer = smartLayerOverrides[prop.id] || prop.layer;
+        const closed = smartClosedOverrides[prop.id] !== undefined ? Boolean(smartClosedOverrides[prop.id]) : prop.closed;
+        return {
+          name,
+          layer,
+          closed: closed && prop.pointNumbers.length >= 3,
+          pointNumbers: prop.pointNumbers
+        };
+      });
+
+      let clCreated = 0;
+      if (smartCreateCenterlines && smartCorridors.length > 0) {
+        let nextNum = store.getNextPointNumber();
+        const newPts = [];
+        const clLinework = [];
+
+        for (const cor of smartCorridors) {
+          const clNums = [];
+          for (const cp of cor.centerlinePoints) {
+            newPts.push({
+              number: nextNum,
+              northing: Number(cp.northing.toFixed(3)),
+              easting: Number(cp.easting.toFixed(3)),
+              elevation: Number((cp.elevation || 0).toFixed(3)),
+              code: cor.suggestedCode || 'CL',
+              layer: cor.layer || 'Road'
+            });
+            clNums.push(nextNum);
+            nextNum++;
+          }
+          if (clNums.length >= 2) {
+            clLinework.push({
+              name: `${cor.suggestedCode} (${cor.widthFt.toFixed(1)} ft)`,
+              layer: cor.layer || 'Road',
+              closed: false,
+              pointNumbers: clNums
+            });
+            clCreated++;
+          }
+        }
+
+        if (newPts.length > 0) {
+          store.bulkImportData({ points: newPts, linework: [...items, ...clLinework] });
+        } else {
+          store.addLineworkBatch(items);
+        }
+      } else {
+        store.addLineworkBatch(items);
+      }
+
+      toast(
+        clCreated > 0
+          ? `Created ${items.length} linework + ${clCreated} centerline${clCreated === 1 ? '' : 's'}`
+          : `Created ${items.length} reasoned linework string${items.length === 1 ? '' : 's'}`
+      );
+      resetSmartSelections();
+      smartCreateCenterlines = false;
+      subTab = 'linework';
+      draw();
+    });
+
     // --- Linework tab actions ---
+    container.querySelector('#lp-goto-smart')?.addEventListener('click', () => {
+      subTab = 'smart';
+      draw();
+    });
+
     container.querySelector('#lp-goto-by-code')?.addEventListener('click', () => {
       subTab = 'by-code';
       draw();
