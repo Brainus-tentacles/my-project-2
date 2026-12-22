@@ -13,6 +13,18 @@ import {
   computePolylineLength
 } from './geo.js';
 import { extractPointCodeKey, getCodeColor } from './codeLinework.js';
+import {
+  CIVIL_DESIGN_STANDARDS,
+  analyzeCivilDesignAssociations,
+  classifyCivilRole,
+  explainGapWithContext,
+  guessUnknownCodeFromContext,
+  isCurbRole,
+  isGateRole,
+  splitFenceAtGates
+} from './civilDesignRules.js';
+
+export { CIVIL_DESIGN_STANDARDS, classifyCivilRole };
 
 export const FEATURE_CATEGORIES = {
   road: {
@@ -26,7 +38,7 @@ export const FEATURE_CATEGORIES = {
     minGapSplitFt: 65,
     parallelSplit: { enabled: true, minWidth: 6, maxWidth: 80, labelA: 'Side A', labelB: 'Side B', pairLabel: 'Road Corridor' },
     patterns: [
-      /^(EOP|EP|EA|EOA|AC|ASPH|ASPHALT|PAV|PVMT|PAVED|PVD|EDGE|ROAD|RD|CL|CNTR|CENTER|CENT|CNTRLN|BOC|BC|TC|FC|CURB|CRB|CG|FL|GUT|GUTR|GUTTER|LIP|SHLD|SHLDR|SHOULDER|EOG|EG|DW|DWY|DRWY|DRIVE|DRIVEWAY|ALLEY|APRN|APRON|TRN|TURN|STRP|STRIPE|LANE|MED|MEDIAN|ISLAND|ISL)$/
+      /^(EOP|EP|EA|EOA|AC|ASPH|ASPHALT|PAV|PVMT|PAVED|PVD|EDGE|ROAD|RD|CL|CNTR|CENTER|CENT|CNTRLN|BOC|BC|BCURB|BKCURB|TC|TOC|TOPCURB|TCURB|VC|VCURB|BARR|BARRIERCRB|FC|FOC|FACECURB|CURBFACE|CURB|CRB|CG|CRBGUT|CURBGUT|HDRCURB|HEADER|FL|GUT|GUTR|GUTTER|INVGUT|LIP|LOG|LIPGUT|ELIP|RC|ROLLED|MOUNT|MNTCRB|VALLEY|VGUT|DROP|DCURB|DROPCURB|CURBCUT|CCUT|DEPR|DEPCRB|CR|CURBRET|RETURN|RETCRB|FILLET|RADIUS|SHLD|SHLDR|SHOULDER|EOG|EG|GRVL|GRAVEL|DW|DWY|DRWY|DRIVE|DRIVEWAY|ALLEY|APRN|APRON|FLR|FLARE|TRN|TURN|STRP|STRIPE|FOG|FOGLN|DY|DBL|YELLOW|WHITE|STOPBAR|STLN|STOPLINE|SBAR|LANE|MED|MEDIAN|ISLAND|ISL|GORE|SPLITTER)$/
     ]
   },
   sidewalk: {
@@ -40,7 +52,21 @@ export const FEATURE_CATEGORIES = {
     minGapSplitFt: 40,
     parallelSplit: { enabled: true, minWidth: 2.5, maxWidth: 16, labelA: 'Edge A', labelB: 'Edge B', pairLabel: 'Sidewalk Corridor' },
     patterns: [
-      /^(SW|SDWK|SWK|SIDEWALK|WALK|WLK|WALKWAY|EC|EOC|EOCONC|CONC|CONCRETE|CONCPAD|PATH|TRL|TRAIL|BIKE|ADA|RAMP|CROSSWALK|XWALK|STEP|STEPS|STAIR|STAIRS|BOARDWALK)$/
+      /^(SW|SDWK|SWK|SIDEWALK|WALK|WLK|WALKWAY|CONCWALK|MUP|SHAREDPATH|GREENWAY|EC|EOC|EOCONC|CONC|CONCRETE|CONCPAD|PATH|TRL|TRAIL|BIKE|BIKELN|BIKEPATH|ADA|RAMP|CRAMP|CURBRAMP|DWS|DOME|DTR|TRUNC|TACTILE|LANDING|LDG|STEP|STEPS|STAIR|STAIRS|BOARDWALK)$/
+    ]
+  },
+  crosswalk: {
+    id: 'crosswalk',
+    label: 'Crosswalk / Crossing',
+    shortLabel: 'Crosswalk',
+    icon: '🦓',
+    layer: 'Road',
+    color: '#D97706',
+    defaultClosed: false,
+    minGapSplitFt: 28,
+    parallelSplit: { enabled: true, minWidth: 5.5, maxWidth: 18, labelA: 'Stripe A', labelB: 'Stripe B', pairLabel: 'Crosswalk Corridor' },
+    patterns: [
+      /^(CROSSWALK|XWALK|XWLK|XW|CWK|CWLK|CWALK|ZEBRA|LADDER|CONTXWK|PEDXING|XING)$/
     ]
   },
   building: {
@@ -82,7 +108,7 @@ export const FEATURE_CATEGORIES = {
     minGapSplitFt: 48,
     parallelSplit: { enabled: false },
     patterns: [
-      /^(FNC|FENCE|CLF|WF|BF|PF|CF|VINYL|GATE|GT|WALL|RW|RET|RETWALL|BLK|BLOCK|BRICK|STONE|HEDGE|BARRIER|GUARD|GR|RAIL|RAILING|HANDRAIL)$/
+      /^(FNC|FENCE|FNCLN|FENCELN|CLF|CF|CHAINLINK|CHAIN|CHLK|WF|BF|PF|WOODFNC|BOARD|PRIVACY|PICKET|SPLITRAIL|SRF|POSTRAIL|PR|WI|WIF|IRON|IRONFNC|ALUM|STEEL|ORNAMENTAL|BARBED|BWF|BARB|WIRE|FIELD|FF|SF|SILT|SILTFNC|VF|VINYL|PVCFNC|GATE|GT|DGT|DGATE|PGATE|PEDGATE|SWGATE|SGATE|SLGATE|DRIVEGATE|WALL|RW|RET|RETWALL|RETAIN|BLK|BLOCK|CMU|BRICK|STONE|SEA|SEAWALL|BW|WINGWALL|WW|HEADWALL|HW|HEDGE|HDG|BARRIER|GUARD|GUARDRAIL|GR|GRD|GBAR|KRAIL|JERSEY|MBBR|CABLEBAR|RAIL|RAILING|HANDRAIL|HR|HRAIL|PARAPET)$/
     ]
   },
   utility: {
@@ -143,9 +169,10 @@ export const FEATURE_CATEGORIES = {
 
 export const REASONER_PRESETS = [
   { id: 'all', label: 'All Features', prompt: '' },
-  { id: 'roads-sidewalks', label: 'Roads & Sidewalks', prompt: 'roads and sidewalks only' },
-  { id: 'roads', label: 'Roads & Curbs', prompt: 'roads only, include centerlines' },
-  { id: 'sidewalks', label: 'Sidewalks', prompt: 'sidewalks only' },
+  { id: 'roads-sidewalks', label: 'Roads & Sidewalks', prompt: 'roads, crosswalks, and sidewalks only' },
+  { id: 'roads', label: 'Roads & Curbs', prompt: 'roads and curbs only, include centerlines' },
+  { id: 'sidewalks', label: 'Sidewalks & Crosswalks', prompt: 'sidewalks and crosswalks only' },
+  { id: 'fences', label: 'Fences & Boundary', prompt: 'fences and boundary only' },
   { id: 'structures', label: 'Buildings & Boundary', prompt: 'buildings and boundary, close polygons' },
   { id: 'utilities', label: 'Utilities', prompt: 'utilities only' }
 ];
@@ -239,14 +266,47 @@ const KNOWN_CODE_MEANINGS = {
   BOC: 'Back of Curb',
   BC: 'Back of Curb',
   TC: 'Top of Curb',
+  TOC: 'Top of Curb',
   FC: 'Face of Curb',
+  FOC: 'Face of Curb',
   CG: 'Curb & Gutter',
+  CRB: 'Curb',
+  LIP: 'Lip of Gutter',
+  RC: 'Rolled Curb',
+  VC: 'Vertical Curb',
+  DROP: 'Dropped Curb / Cut',
+  CURBCUT: 'Curb Cut',
+  CR: 'Curb Return / Radius',
   FL: 'Flowline',
+  GUT: 'Gutter',
   CL: 'Centerline',
+  SHLD: 'Shoulder',
+  SHLDR: 'Shoulder',
+  MED: 'Median / Island',
+  STOPBAR: 'Stop Bar',
   SW: 'Sidewalk',
   SDWK: 'Sidewalk',
+  SWK: 'Sidewalk',
+  RAMP: 'ADA Curb Ramp',
+  ADA: 'ADA Curb Ramp',
+  DWS: 'Detectable Warning Surface',
+  XWALK: 'Crosswalk',
+  CROSSWALK: 'Crosswalk',
+  CWK: 'Crosswalk',
+  ZEBRA: 'Continental Crosswalk',
   DWY: 'Driveway',
   APRN: 'Apron',
+  // Fences & Walls
+  FNC: 'Fence',
+  CLF: 'Chain-Link Fence',
+  WF: 'Wood Fence',
+  BF: 'Board Fence',
+  PF: 'Privacy Fence',
+  VF: 'Vinyl Fence',
+  GATE: 'Gate',
+  GT: 'Gate',
+  RW: 'Retaining Wall',
+  GR: 'Guardrail',
   // Pipes
   RCP: 'Reinforced Concrete Pipe',
   CMP: 'Corrugated Metal Pipe',
@@ -583,10 +643,11 @@ export function classifyPointCode(rawCode = '', layerHint = '', learnedCodes = n
 
   // Exact/pattern match on baseCode
   const lbNumber = extractLbNumber(cleaned);
-  const order = ['point-only', 'road', 'sidewalk', 'building', 'boundary', 'fence', 'utility', 'drainage'];
+  const order = ['point-only', 'road', 'crosswalk', 'sidewalk', 'building', 'boundary', 'fence', 'utility', 'drainage'];
   for (const catId of order) {
     const cat = FEATURE_CATEGORIES[catId];
     if (cat.patterns.some((rx) => rx.test(baseCode))) {
+      const civil = classifyCivilRole(baseCode);
       const isPipe = catId === 'utility' && PIPE_CODES_REGEX.test(baseCode);
       const isUtilityPoint = catId === 'point-only' && UTILITY_POINT_ONLY_REGEX.test(baseCode);
       const isSearchTie = catId === 'point-only' && SEARCH_TIE_REGEX.test(baseCode);
@@ -594,7 +655,8 @@ export function classifyPointCode(rawCode = '', layerHint = '', learnedCodes = n
       const isIron = catId === 'boundary' && IRON_MONUMENT_REGEX.test(baseCode);
       const sizeNote = pipeSize ? ` (${pipeSize}" dia)` : '';
       const lbNote = isBoundaryMonument && lbNumber ? ` (LB ${lbNumber})` : '';
-      const fullMeaning = meaningDefault ? `${meaningDefault}${lbNote}` : '';
+      const baseMeaning = meaningDefault || civil?.label || '';
+      const fullMeaning = baseMeaning ? `${baseMeaning}${lbNote}` : '';
       const reason = isPipe
         ? `Recognized "${baseCode}"${sizeNote} as ${meaningDefault || 'Pipe'} (Pipe / Utility Line)`
         : isSearchTie
@@ -621,6 +683,9 @@ export function classifyPointCode(rawCode = '', layerHint = '', learnedCodes = n
         lbNumber: isBoundaryMonument ? lbNumber : null,
         pipeSize,
         codeMeaning: fullMeaning,
+        civilDomain: civil?.domain || null,
+        civilRole: civil?.role || null,
+        civilRoleLabel: civil?.label || null,
         learnedEntry: null,
         reason
       };
@@ -851,11 +916,12 @@ export function parseReasoningIntent(rawPrompt = '') {
   if (!text) return intent;
 
   const categoryKeywords = {
-    road: /\b(roads?|streets?|pavements?|asphalt|curbs?|eop|boc|flowlines?|driveways?|centerlines?)\b/,
-    sidewalk: /\b(sidewalks?|sdwk|walks?|walkways?|paths?|trails?|concrete|conc)\b/,
+    road: /\b(roads?|streets?|pavements?|asphalt|curbs?|eop|boc|flowlines?|driveways?|centerlines?|curbing|gutters?|shoulders?|medians?)\b/,
+    sidewalk: /\b(sidewalks?|sdwk|walks?|walkways?|paths?|trails?|concrete|conc|ramps?|ada)\b/,
+    crosswalk: /\b(crosswalks?|xwalks?|zebras?|pedxing|crossings?)\b/,
     building: /\b(buildings?|bldg|houses?|garages?|sheds?|patios?|decks?|slabs?|footprints?|structures?)\b/,
     boundary: /\b(boundary|boundaries|bndry|parcels?|lots?|property|prop|monuments?|pins?|row)\b/,
-    fence: /\b(fences?|fnc|walls?|retaining|gates?)\b/,
+    fence: /\b(fences?|fencing|fnc|walls?|retaining|gates?|guardrails?|clf)\b/,
     utility: /\b(utilit(y|ies)|sewer|storm|water|gas|pipes?|fiber|electric|drain)\b/,
     drainage: /\b(ditch(es)?|swales?|creeks?|streams?|breaklines?|banks?|slopes?)\b/
   };
@@ -1794,6 +1860,34 @@ export function reasonAutoLinework(points = [], options = {}) {
     a.key.localeCompare(b.key, undefined, { numeric: true, sensitivity: 'base' })
   );
 
+  // Build civil-engineering context index (gates, driveways, ramps, crosswalks, known features)
+  // so gap decisions, fence gate breaks, and unfamiliar code guesses understand site design.
+  const contextFeatures = {
+    gates: [],
+    ramps: [],
+    driveways: [],
+    crosswalks: [],
+    knownFeatures: []
+  };
+  for (const grp of sortedGroups) {
+    const role = grp.cls.civilRole;
+    if (isGateRole(role)) {
+      contextFeatures.gates.push(...grp.points);
+    }
+    if (role === 'curb-ramp') {
+      contextFeatures.ramps.push(...grp.points);
+    }
+    if (role === 'driveway' && grp.points.length >= 2) {
+      contextFeatures.driveways.push({ key: grp.key, points: grp.points });
+    }
+    if ((grp.cls.category.id === 'crosswalk' || role === 'crosswalk') && grp.points.length >= 2) {
+      contextFeatures.crosswalks.push({ key: grp.key, points: grp.points });
+    }
+    if (!grp.cls.isUnknown && grp.cls.category.id !== 'point-only' && grp.points.length >= 2) {
+      contextFeatures.knownFeatures.push({ key: grp.key, categoryId: grp.cls.category.id, civilRole: role, points: grp.points });
+    }
+  }
+
   for (const group of sortedGroups) {
     const cat = group.cls.category;
     const learnedEntry = group.cls.learnedEntry || null;
@@ -1846,25 +1940,31 @@ export function reasonAutoLinework(points = [], options = {}) {
       continue;
     }
 
-    // Skip point-only features unless explicitly forced
-    if (!isForced && cat.id === 'point-only') {
+    // Skip point-only features (and standalone single-shot gate markers) unless explicitly forced
+    if (!isForced && (cat.id === 'point-only' || (isGateRole(group.cls.civilRole) && group.points.length <= 2))) {
+      const isGateMarker = isGateRole(group.cls.civilRole);
       skipped.push({
         codeKey: group.key,
         baseCode: group.baseCode,
         count: group.points.length,
         categoryId: cat.id,
-        categoryLabel: group.cls.isSearchTie
-          ? 'Search Tie (No Line)'
-          : group.cls.isUtilityPoint
-            ? 'Utility Point (No Line)'
-            : cat.label,
+        categoryLabel: isGateMarker
+          ? 'Fence Gate Marker'
+          : group.cls.isSearchTie
+            ? 'Search Tie (No Line)'
+            : group.cls.isUtilityPoint
+              ? 'Utility Point (No Line)'
+              : cat.label,
         isLearned: Boolean(group.cls.isLearned),
         isUnknown: Boolean(group.cls.isUnknown),
         isPipe: Boolean(group.cls.isPipe),
         isUtilityPoint: Boolean(group.cls.isUtilityPoint),
         isSearchTie: Boolean(group.cls.isSearchTie),
+        isGateMarker,
         codeMeaning: group.cls.codeMeaning || '',
-        reason: `${group.cls.reason} — kept as individual point${group.points.length === 1 ? '' : 's'}`,
+        reason: isGateMarker
+          ? `Gate opening marker (${group.key}) — used to break fence linework cleanly instead of bridging`
+          : `${group.cls.reason} — kept as individual point${group.points.length === 1 ? '' : 's'}`,
         canForce: group.points.length >= 2
       });
       continue;
@@ -1901,7 +2001,18 @@ export function reasonAutoLinework(points = [], options = {}) {
       group.points.length >= 4 &&
       cat.parallelSplit?.enabled
     ) {
-      const split = detectParallelCorridor(group.points, cat);
+      // Prevent curb/gutter offsets (e.g. BOC/FL/TC/CG) from splitting as narrow corridors (<10 ft)
+      const effectiveCategory = isCurbRole(group.cls.civilRole)
+        ? {
+            ...cat,
+            parallelSplit: {
+              ...cat.parallelSplit,
+              minWidth: Math.max(cat.parallelSplit.minWidth || 6, 10),
+              pairLabel: 'Opposing Curb Corridor'
+            }
+          }
+        : cat;
+      const split = detectParallelCorridor(group.points, effectiveCategory);
       if (split) {
         parallelDetected = split;
         strands = split.sides.map((s) => ({
@@ -1932,6 +2043,7 @@ export function reasonAutoLinework(points = [], options = {}) {
       let uncrossedCount = 0;
       let gapThresholdUsed = null;
       let isClosed = false;
+      let gateSplitEvents = [];
 
       if (wantClosed && strand.points.length >= 3 && !parallelDetected) {
         const polyRes = uncrossPolygons
@@ -1944,18 +2056,38 @@ export function reasonAutoLinework(points = [], options = {}) {
       } else {
         const ordRes = orderLinearFeature(strand.points);
         reorderNote = ordRes.note;
-        if (splitGaps && ordRes.points.length >= 3) {
-          const gapRes = splitChainByGaps(ordRes.points, cat, {
-            gapSensitivity,
-            maxGapFt: effectiveMaxGapFt
-          });
-          runs = gapRes.runs;
-          orphans = gapRes.orphans;
-          if (runs.length > 1 || orphans.length > 0) {
-            gapThresholdUsed = gapRes.threshold;
+        let workingRuns = [ordRes.points];
+
+        // Civil design rule: break fence lines cleanly at explicit GATE shots sitting inside a segment
+        if (cat.id === 'fence' && !isGateRole(group.cls.civilRole) && contextFeatures.gates.length > 0 && ordRes.points.length >= 2) {
+          const gateRes = splitFenceAtGates(ordRes.points, contextFeatures.gates);
+          if (gateRes.gateSplits.length > 0) {
+            gateSplitEvents = gateRes.gateSplits;
+            workingRuns = gateRes.runs;
+            if (gateRes.orphans.length > 0) orphans = [...orphans, ...gateRes.orphans];
           }
+        }
+
+        if (splitGaps) {
+          const gapCombined = [];
+          for (const wr of workingRuns) {
+            if (wr.length >= 3) {
+              const gapRes = splitChainByGaps(wr, cat, {
+                gapSensitivity,
+                maxGapFt: effectiveMaxGapFt
+              });
+              gapCombined.push(...gapRes.runs);
+              orphans.push(...gapRes.orphans);
+              if (gapRes.runs.length > 1 || gapRes.orphans.length > 0) {
+                gapThresholdUsed = gapRes.threshold;
+              }
+            } else {
+              gapCombined.push(wr);
+            }
+          }
+          runs = gapCombined;
         } else {
-          runs = [ordRes.points];
+          runs = workingRuns;
         }
 
         // Check if an open linear string naturally forms a closed loop (except roads/sidewalks/utilities unless forced)
@@ -2006,8 +2138,30 @@ export function reasonAutoLinework(points = [], options = {}) {
 
         if (strand.parallelNote) reasons.push(strand.parallelNote);
         if (reorderNote) reasons.push(reorderNote);
-        if (runs.length > 1) {
+        if (gateSplitEvents.length > 0) {
+          for (const gs of gateSplitEvents) {
+            if (
+              Number(runPts[runPts.length - 1].number) === Number(gs.ptA.number) ||
+              Number(runPts[0].number) === Number(gs.ptB.number)
+            ) {
+              reasons.push(`Split fence at Gate ${gs.gate.code || 'GATE'} (Pt ${gs.gate.number}) — kept opening clear instead of bridging`);
+            }
+          }
+        }
+        let hasVerifiedGap = gateSplitEvents.length > 0;
+        if (runs.length > 1 && gapThresholdUsed !== null) {
           reasons.push(`Split into ${runs.length} segments at gap > ${Math.round(gapThresholdUsed || 0)} ft (Run ${runIdx + 1})`);
+          // Check adjacent run boundaries for contextual causes (driveways, crosswalks, ramps, gates)
+          const neighbors = [];
+          if (runIdx > 0) neighbors.push([runs[runIdx - 1][runs[runIdx - 1].length - 1], runPts[0]]);
+          if (runIdx < runs.length - 1) neighbors.push([runPts[runPts.length - 1], runs[runIdx + 1][0]]);
+          for (const [endA, startB] of neighbors) {
+            const ctx = explainGapWithContext(endA, startB, cat, group.cls.civilRole, contextFeatures);
+            if (ctx) {
+              hasVerifiedGap = true;
+              reasons.push(ctx.reason);
+            }
+          }
         }
         if (closedFinal) {
           reasons.push(`Auto-closed ${cat.shortLabel.toLowerCase()} loop (${runPts.length} vertices)`);
@@ -2041,7 +2195,7 @@ export function reasonAutoLinework(points = [], options = {}) {
           isUnknown: Boolean(group.cls.isUnknown),
           parallelSplit: Boolean(strand.parallelNote),
           reordered: Boolean(reorderNote),
-          gapSplit: runs.length > 1,
+          gapSplit: runs.length > 1 && !hasVerifiedGap,
           closed: closedFinal,
           uncrossed: uncrossedCount,
           elevationWarning: Boolean(elevWarning)
@@ -2087,6 +2241,12 @@ export function reasonAutoLinework(points = [], options = {}) {
           isIron: Boolean(group.cls.isIron),
           lbNumber: group.cls.lbNumber || null,
           codeMeaning: group.cls.codeMeaning || '',
+          civilDomain: group.cls.civilDomain || null,
+          civilRole: group.cls.civilRole || null,
+          civilRoleLabel: group.cls.civilRoleLabel || null,
+          designProfile: null,
+          engineeringNotes: [],
+          engineeringWarnings: [],
           junctionPoints,
           learnedLabel: String(learnedEntry?.label || '').trim()
         });
@@ -2150,9 +2310,23 @@ export function reasonAutoLinework(points = [], options = {}) {
   }));
 
   // Step 4: Cross-feature corridor & context reasoning
-  const allInsights = detectCrossFeatureInsights(proposals, [...corridorInsights, ...junctionInsights]);
+  const baseInsights = detectCrossFeatureInsights(proposals, [...corridorInsights, ...junctionInsights]);
 
-  // Build unfamiliar code review queue with geometric guesses
+  // Step 5: Civil engineering & design association reasoning (road cross-sections,
+  // curb & gutter assemblies, attached vs detached sidewalks, crosswalk crossings,
+  // intersections, driveway cuts, fence-boundary/building/gate relationships)
+  const designAssociations = analyzeCivilDesignAssociations(proposals, baseInsights, contextFeatures);
+  const allInsights = [...baseInsights, ...designAssociations];
+
+  // Gently adjust confidence if civil engineering checks flagged a warning
+  for (const prop of proposals) {
+    if (prop.engineeringWarnings?.length > 0) {
+      prop.confidence = Math.max(30, prop.confidence - Math.min(12, prop.engineeringWarnings.length * 6));
+      prop.confidenceLevel = prop.confidence >= 80 ? 'high' : prop.confidence >= 58 ? 'medium' : 'review';
+    }
+  }
+
+  // Build unfamiliar code review queue with geometric + contextual engineering guesses
   const unfamiliarCodes = Array.from(unfamiliarMap.values())
     .map((unk) => {
       let topLayer = '';
@@ -2163,7 +2337,8 @@ export function reasonAutoLinework(points = [], options = {}) {
           topLayer = lyr;
         }
       }
-      const guess = guessUnknownCodeCategory(unk.points, unk.baseCode, topLayer);
+      const ctxGuess = guessUnknownCodeFromContext(unk.points, unk.baseCode, contextFeatures.knownFeatures);
+      const guess = ctxGuess || guessUnknownCodeCategory(unk.points, unk.baseCode, topLayer);
       return {
         baseCode: unk.baseCode,
         stringKeys: Array.from(unk.stringKeys).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })),
@@ -2190,11 +2365,13 @@ export function reasonAutoLinework(points = [], options = {}) {
   ]).size;
 
   const comboJunctionsCount = new Set(comboJunctionRecords.map((j) => j.pointNumber)).size;
+  const engineeringWarningsCount = proposals.filter((p) => p.engineeringWarnings?.length > 0).length;
 
   return {
     proposals,
     skipped,
     insights: allInsights,
+    designAssociations,
     unfamiliarCodes,
     intent,
     summary: {
@@ -2203,6 +2380,8 @@ export function reasonAutoLinework(points = [], options = {}) {
       totalSkippedGroups: skipped.length,
       corridorsDetected: allInsights.filter((i) => i.type === 'corridor').length,
       comboJunctionsCount,
+      designAssociationsCount: designAssociations.length,
+      engineeringWarningsCount,
       unfamiliarCount: unfamiliarCodes.length,
       learnedAppliedCount,
       byCategory
