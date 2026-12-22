@@ -264,6 +264,73 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
     draw();
   }
 
+  function bindPreviewCanvasNavigation(canvas, cam, redrawFn, onPointTap = null) {
+    if (!canvas) return;
+    let dragging = false;
+    let startX = 0;
+    let startY = 0;
+    let startPanE = 0;
+    let startPanN = 0;
+    let moved = 0;
+
+    canvas.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const metrics = canvas._viewMetrics;
+      const factor = e.deltaY < 0 ? 1.2 : 1 / 1.2;
+      const nextZoom = Math.min(Math.max(cam.zoom * factor, 0.25), 25);
+      if (metrics && metrics.scale > 0) {
+        const rect = canvas.getBoundingClientRect();
+        const sx = e.clientX - rect.left;
+        const sy = e.clientY - rect.top;
+        const worldE = metrics.midE + (sx - metrics.width / 2) / metrics.scale;
+        const worldN = metrics.midN - (sy - metrics.height / 2) / metrics.scale;
+        const nextScale = metrics.baseScale * nextZoom;
+        cam.zoom = nextZoom;
+        cam.panE = worldE - (sx - metrics.width / 2) / nextScale - metrics.baseMidE;
+        cam.panN = worldN + (sy - metrics.height / 2) / nextScale - metrics.baseMidN;
+      } else {
+        cam.zoom = nextZoom;
+      }
+      redrawFn();
+    }, { passive: false });
+
+    canvas.addEventListener('pointerdown', (e) => {
+      canvas.setPointerCapture?.(e.pointerId);
+      dragging = true;
+      startX = e.clientX;
+      startY = e.clientY;
+      startPanE = cam.panE;
+      startPanN = cam.panN;
+      moved = 0;
+    });
+
+    canvas.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      const dx = e.clientX - startX;
+      const dy = e.clientY - startY;
+      moved = Math.max(moved, Math.hypot(dx, dy));
+      const metrics = canvas._viewMetrics;
+      if (metrics && metrics.scale > 0 && moved >= 3) {
+        cam.panE = startPanE - dx / metrics.scale;
+        cam.panN = startPanN + dy / metrics.scale;
+        redrawFn();
+      }
+    });
+
+    canvas.addEventListener('pointerup', (e) => {
+      if (!dragging) return;
+      dragging = false;
+      if (moved < 6 && typeof onPointTap === 'function') {
+        const rect = canvas.getBoundingClientRect();
+        onPointTap(e.clientX - rect.left, e.clientY - rect.top);
+      }
+    });
+
+    canvas.addEventListener('pointercancel', () => {
+      dragging = false;
+    });
+  }
+
   function renderPreviewCanvas(canvas, project, groups, specs) {
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
@@ -278,7 +345,7 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
     ctx.fillStyle = '#FAF9FE';
     ctx.fillRect(0, 0, width, height);
 
-    const allPts = project?.points || [];
+    const allPts = (project?.points || []).filter((p) => isPointLayerVisible(project, p.layer));
     const selectedGroups = groups.filter((g) => builderSelectedCodes.has(g.key));
     const selectedPts = selectedGroups.flatMap((g) => g.points);
     const boundsPts = selectedPts.length > 0 ? selectedPts : allPts;
@@ -288,8 +355,13 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
       ctx.font = '600 12px system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('No survey points to preview', width / 2, height / 2);
+      ctx.fillText(
+        (project?.points || []).length > 0 ? 'All point layers are hidden' : 'No survey points to preview',
+        width / 2,
+        height / 2
+      );
       canvas._hitPoints = [];
+      canvas._viewMetrics = null;
       return;
     }
 
@@ -307,9 +379,13 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
     const spanE = Math.max(maxE - minE, 10);
     const spanN = Math.max(maxN - minN, 10);
     const pad = 34;
-    const scale = Math.min((width - pad * 2) / spanE, (height - pad * 2) / spanN);
-    const midE = (minE + maxE) / 2;
-    const midN = (minN + maxN) / 2;
+    const baseScale = Math.min((width - pad * 2) / spanE, (height - pad * 2) / spanN);
+    const scale = baseScale * cbPreviewCam.zoom;
+    const baseMidE = (minE + maxE) / 2;
+    const baseMidN = (minN + maxN) / 2;
+    const midE = baseMidE + cbPreviewCam.panE;
+    const midN = baseMidN + cbPreviewCam.panN;
+    canvas._viewMetrics = { width, height, scale, baseScale, midE, midN, baseMidE, baseMidN };
 
     const toScreen = (e, n) => ({
       x: width / 2 + (Number(e) - midE) * scale,
@@ -444,7 +520,7 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
     ctx.fillStyle = '#FAF9FE';
     ctx.fillRect(0, 0, width, height);
 
-    const allPts = project?.points || [];
+    const allPts = (project?.points || []).filter((p) => isPointLayerVisible(project, p.layer));
     const activeProposals = reasoning.proposals.filter((p) => !smartDisabledProposalIds.has(p.id));
     const highlightTargetCode = smartHighlightCode || (smartReviewOpen && smartReviewDraft?.code ? smartReviewDraft.code : null);
     const highlightPts = highlightTargetCode
@@ -462,7 +538,12 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
       ctx.font = '600 12px system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('No survey points to analyze', width / 2, height / 2);
+      ctx.fillText(
+        (project?.points || []).length > 0 ? 'All point layers are hidden' : 'No survey points to analyze',
+        width / 2,
+        height / 2
+      );
+      canvas._viewMetrics = null;
       return;
     }
 
@@ -480,9 +561,13 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
     const spanE = Math.max(maxE - minE, 10);
     const spanN = Math.max(maxN - minN, 10);
     const pad = 38;
-    const scale = Math.min((width - pad * 2) / spanE, (height - pad * 2) / spanN);
-    const midE = (minE + maxE) / 2;
-    const midN = (minN + maxN) / 2;
+    const baseScale = Math.min((width - pad * 2) / spanE, (height - pad * 2) / spanN);
+    const scale = baseScale * smPreviewCam.zoom;
+    const baseMidE = (minE + maxE) / 2;
+    const baseMidN = (minN + maxN) / 2;
+    const midE = baseMidE + smPreviewCam.panE;
+    const midN = baseMidN + smPreviewCam.panN;
+    canvas._viewMetrics = { width, height, scale, baseScale, midE, midN, baseMidE, baseMidN };
 
     const toScreen = (e, n) => ({
       x: width / 2 + (Number(e) - midE) * scale,
@@ -716,14 +801,19 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
 
     const pts = project.points || [];
     const lws = project.linework || [];
+    const pointLayers = store.getPointLayers();
+    const availLayers = store.getAvailablePointLayerNames();
+    const visiblePts = pts.filter((p) => isPointLayerVisible(project, p.layer));
+    const hiddenLayerCount = pointLayers.filter((l) => !l.visible).length;
+    const visibleLayerCount = pointLayers.length - hiddenLayerCount;
     const byNum = new Map(pts.map((p) => [Number(p.number), p]));
-    const codeGroups = groupPointsByCode(pts, codeGroupMode);
+    const codeGroups = groupPointsByCode(visiblePts, codeGroupMode);
     pruneStaleCodeSelections(codeGroups);
 
-    // Points tab filtering: search + isolated codes
+    // Points tab filtering: visible point layers + search + isolated codes
     const q = search.trim().toLowerCase();
     const isolatedList = Array.from(isolatedCodes);
-    const codeFilteredPts = filterPointsByCodes(pts, isolatedList, codeGroupMode);
+    const codeFilteredPts = filterPointsByCodes(visiblePts, isolatedList, codeGroupMode);
     const filteredPts = codeFilteredPts.filter((p) => {
       if (!q) return true;
       return (
@@ -748,9 +838,32 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
       })
       .filter((g) => g.points.length > 0);
 
-    // Builder specs calculation
+    // Layer-grouped cards (includes all layers so user can inspect or turn off/on any layer)
+    const layerGroups = pointLayers
+      .map((l) => {
+        const layerPts = pts.filter((p) => (String(p.layer || 'Topo').trim() || 'Topo') === l.name);
+        const matchingPts = !q
+          ? layerPts
+          : layerPts.filter(
+              (p) =>
+                String(p.number).includes(q) ||
+                (p.code || '').toLowerCase().includes(q) ||
+                l.name.toLowerCase().includes(q)
+            );
+        const nums = matchingPts.map((p) => Number(p.number)).filter(Number.isFinite);
+        return {
+          ...l,
+          points: matchingPts,
+          totalCount: layerPts.length,
+          minPt: nums.length ? Math.min(...nums) : null,
+          maxPt: nums.length ? Math.max(...nums) : null
+        };
+      })
+      .filter((lg) => !q || lg.points.length > 0 || lg.name.toLowerCase().includes(q));
+
+    // Builder specs calculation (operates on visible point layers)
     const builderSelectedArray = Array.from(builderSelectedCodes);
-    const builderResult = buildLineworkSpecsFromCodes(pts, builderSelectedArray, {
+    const builderResult = buildLineworkSpecsFromCodes(visiblePts, builderSelectedArray, {
       mode: codeGroupMode,
       connectMode: builderConnectMode,
       orderMode: builderOrderMode,
@@ -765,9 +878,9 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
       customCombinedSequence: builderManualCombinedSeq
     });
 
-    // Smart Auto-Connect Reasoner calculation (with persistent learned codes)
+    // Smart Auto-Connect Reasoner calculation (operates on visible point layers with persistent learned codes)
     const learnedCodes = store.getLearnedCodes();
-    const smartResult = reasonAutoLinework(pts, {
+    const smartResult = reasonAutoLinework(visiblePts, {
       prompt: smartPrompt,
       splitParallel: smartSplitParallel,
       splitGaps: smartSplitGaps,
@@ -823,6 +936,7 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
           ${subTab === 'points' ? `
             <input class="input search-input" id="lp-search" type="search" placeholder="Filter Pt#, code, layer…" value="${escapeHtml(search)}" />
             <div class="lp-segmented" role="group" aria-label="Points display mode">
+              <button type="button" class="lp-seg-btn ${ptViewMode === 'by-layer' ? 'active' : ''}" data-pt-view="by-layer">By Layer</button>
               <button type="button" class="lp-seg-btn ${ptViewMode === 'by-code' ? 'active' : ''}" data-pt-view="by-code">By Code</button>
               <button type="button" class="lp-seg-btn ${ptViewMode === 'table' ? 'active' : ''}" data-pt-view="table">All Points</button>
             </div>
@@ -886,7 +1000,7 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
               <label class="field">
                 <span>Layer</span>
                 <select class="input" name="layer">
-                  ${POINT_LAYERS.map((l) => `<option value="${escapeHtml(l)}" ${editPt?.layer === l ? 'selected' : ''}>${escapeHtml(l)}</option>`).join('')}
+                  ${availLayers.map((l) => `<option value="${escapeHtml(l)}" ${(editPt?.layer || 'Topo') === l ? 'selected' : ''}>${escapeHtml(l)}</option>`).join('')}
                 </select>
               </label>
             </div>
