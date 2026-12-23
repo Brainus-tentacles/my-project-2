@@ -590,39 +590,51 @@ export function createFirebaseClient({
     });
     await fs.setDoc(rootDoc, metaPayload, { merge: true });
 
-    // 2. Write changed projects individually
+    // 2. Write changed projects individually (parallelized in chunks for responsiveness)
     const projects = Array.isArray(envelope.projects) ? envelope.projects : [];
+    const projWriteTasks = [];
     for (const proj of projects) {
       if (!proj?.id) continue;
       const ver = Number(proj.updatedAt) || 0;
       if (lastPushedProjectVersions && lastPushedProjectVersions.get(proj.id) === ver) {
         continue;
       }
-      const projRef = fs.doc(db, 'workspaces', wsId, 'projects', String(proj.id));
-      const payload = sanitizeForFirestore({
-        ...proj,
-        _syncedAt: now,
-        _syncedBy: syncedBy
+      projWriteTasks.push(async () => {
+        const projRef = fs.doc(db, 'workspaces', wsId, 'projects', String(proj.id));
+        const payload = sanitizeForFirestore({
+          ...proj,
+          _syncedAt: now,
+          _syncedBy: syncedBy
+        });
+        await fs.setDoc(projRef, payload, { merge: true });
+        if (lastPushedProjectVersions) lastPushedProjectVersions.set(proj.id, ver);
+        pushedProjects += 1;
       });
-      await fs.setDoc(projRef, payload, { merge: true });
-      if (lastPushedProjectVersions) lastPushedProjectVersions.set(proj.id, ver);
-      pushedProjects += 1;
+    }
+    for (let i = 0; i < projWriteTasks.length; i += 6) {
+      await Promise.all(projWriteTasks.slice(i, i + 6).map((fn) => fn()));
     }
 
-    // 3. Write new Messenger messages individually
+    // 3. Write new Messenger messages individually (parallelized in chunks)
     const messages = Array.isArray(envelope.messages) ? envelope.messages : [];
+    const msgWriteTasks = [];
     for (const msg of messages) {
       if (!msg?.id) continue;
       if (pushedMessageIds && pushedMessageIds.has(msg.id)) continue;
-      const msgRef = fs.doc(db, 'workspaces', wsId, 'messages', String(msg.id));
-      const payload = sanitizeForFirestore({
-        ...msg,
-        _syncedAt: now,
-        _syncedBy: syncedBy
+      msgWriteTasks.push(async () => {
+        const msgRef = fs.doc(db, 'workspaces', wsId, 'messages', String(msg.id));
+        const payload = sanitizeForFirestore({
+          ...msg,
+          _syncedAt: now,
+          _syncedBy: syncedBy
+        });
+        await fs.setDoc(msgRef, payload, { merge: true });
+        if (pushedMessageIds) pushedMessageIds.add(msg.id);
+        pushedMessages += 1;
       });
-      await fs.setDoc(msgRef, payload, { merge: true });
-      if (pushedMessageIds) pushedMessageIds.add(msg.id);
-      pushedMessages += 1;
+    }
+    for (let i = 0; i < msgWriteTasks.length; i += 10) {
+      await Promise.all(msgWriteTasks.slice(i, i + 10).map((fn) => fn()));
     }
 
     lastError = '';

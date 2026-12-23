@@ -541,9 +541,12 @@ export function createStore(storageAdapter = null) {
   let pendingIdleId = null;
   let saveDirty = false;
   let lastQuotaErrorAt = 0;
+  let lastSavedSize = 0;
   let batchDepth = 0;
   let batchNeedsNotify = false;
   let batchNeedsSave = false;
+  let cachedPointLayers = { project: null, updatedAt: -1, pointsRef: null, layersRef: null, result: null };
+  let cachedLearnedCodes = { ref: null, result: null };
   const isBrowserLocalStorage =
     typeof window !== 'undefined' &&
     typeof window.addEventListener === 'function' &&
@@ -565,7 +568,9 @@ export function createStore(storageAdapter = null) {
     if (!saveDirty) return;
     saveDirty = false;
     try {
-      storage.setItem(STORAGE_KEY, JSON.stringify(state));
+      const json = JSON.stringify(state);
+      lastSavedSize = json.length;
+      storage.setItem(STORAGE_KEY, json);
       lastQuotaErrorAt = 0;
     } catch {
       lastQuotaErrorAt = Date.now();
@@ -578,21 +583,27 @@ export function createStore(storageAdapter = null) {
       return;
     }
     if (isBrowserLocalStorage) {
-      // Back off slightly after a quota error to avoid hammering JSON.stringify on huge datasets
-      const delay = lastQuotaErrorAt && Date.now() - lastQuotaErrorAt < 10_000 ? 3000 : 320;
+      // Back off longer after a quota error or on large CAD projects to avoid blocking main thread
+      const delay = lastQuotaErrorAt && Date.now() - lastQuotaErrorAt < 10_000
+        ? 3000
+        : lastSavedSize > 250_000
+          ? 1000
+          : 400;
       scheduleSave(delay);
       return;
     }
     cancelScheduledSave();
     saveDirty = false;
     try {
-      storage.setItem(STORAGE_KEY, JSON.stringify(state));
+      const json = JSON.stringify(state);
+      lastSavedSize = json.length;
+      storage.setItem(STORAGE_KEY, json);
     } catch {
       // Ignore quota errors
     }
   }
 
-  function scheduleSave(delayMs = 320) {
+  function scheduleSave(delayMs = 400) {
     if (!isBrowserLocalStorage) {
       save();
       return;
@@ -607,7 +618,7 @@ export function createStore(storageAdapter = null) {
             pendingIdleId = null;
             flushSave();
           },
-          { timeout: 1000 }
+          { timeout: 1500 }
         );
       } else {
         flushSave();
@@ -817,8 +828,6 @@ export function createStore(storageAdapter = null) {
     if (!project) return null;
     if (!project.fieldBook) {
       project.fieldBook = createDefaultFieldBook(project);
-    } else {
-      project.fieldBook = mergeFieldBook(project.fieldBook, project);
     }
     return project.fieldBook;
   }
@@ -826,7 +835,7 @@ export function createStore(storageAdapter = null) {
   function updateFieldBook(patch, projectId = state.activeProjectId) {
     const project = state.projects.find((p) => p.id === projectId);
     if (!project) return null;
-    const current = mergeFieldBook(project.fieldBook, project);
+    const current = project.fieldBook || mergeFieldBook(null, project);
     const next = {
       template: patch.template !== undefined ? (patch.template === 'standard' ? 'standard' : 'magnet') : current.template,
       header: patch.header ? { ...current.header, ...patch.header } : current.header,
@@ -953,19 +962,37 @@ export function createStore(storageAdapter = null) {
   function getPointLayers(projectId = state.activeProjectId) {
     const project = state.projects.find((p) => p.id === projectId);
     if (!project) return [];
+    if (
+      cachedPointLayers.project === project &&
+      cachedPointLayers.updatedAt === (project.updatedAt || 0) &&
+      cachedPointLayers.pointsRef === project.points &&
+      cachedPointLayers.layersRef === project.pointLayers &&
+      cachedPointLayers.result
+    ) {
+      return cachedPointLayers.result;
+    }
     const normalized = normalizePointLayersList(project.pointLayers, project.points);
     const counts = new Map();
-    for (const p of project.points || []) {
-      const lname = String(p.layer || 'Topo').trim() || 'Topo';
+    const pts = project.points || [];
+    for (let i = 0; i < pts.length; i++) {
+      const lname = String(pts[i].layer || 'Topo').trim() || 'Topo';
       counts.set(lname, (counts.get(lname) || 0) + 1);
     }
-    return normalized.map((l) => ({
+    const result = normalized.map((l) => ({
       name: l.name,
       color: l.color || getPointLayerColor(l.name),
       visible: l.visible !== false,
       count: counts.get(l.name) || 0,
       isCustom: !POINT_LAYERS.includes(l.name)
     }));
+    cachedPointLayers = {
+      project,
+      updatedAt: project.updatedAt || 0,
+      pointsRef: project.points,
+      layersRef: project.pointLayers,
+      result
+    };
+    return result;
   }
 
   function getAvailablePointLayerNames(projectId = state.activeProjectId) {
@@ -1603,7 +1630,9 @@ export function createStore(storageAdapter = null) {
 
   // --- Ditfa AI (Local Workspace & Survey Assistant) ---
   function getDitfaConfig() {
-    state.ditfa = mergeDitfaState(state.ditfa);
+    if (!state.ditfa || typeof state.ditfa !== 'object') {
+      state.ditfa = mergeDitfaState(state.ditfa);
+    }
     return state.ditfa;
   }
 
@@ -1848,7 +1877,11 @@ export function createStore(storageAdapter = null) {
     const list = Array.isArray(state.crewMembers) ? state.crewMembers : [];
     const existing = list.find((m) => m.name.toLowerCase() === cleanName.toLowerCase());
     if (existing) {
-      existing.role = cleanRole || existing.role;
+      const nextRole = cleanRole || existing.role;
+      if (nextRole === existing.role) {
+        return existing;
+      }
+      existing.role = nextRole;
       save();
       notify();
       return existing;
@@ -1975,10 +2008,17 @@ export function createStore(storageAdapter = null) {
 
   // --- Smart Connect Learned Codes (shared across projects & synced across devices) ---
   function getLearnedCodes() {
-    state.learnedCodes = mergeLearnedCodesState(state.learnedCodes);
-    return Object.values(state.learnedCodes)
+    if (!state.learnedCodes || typeof state.learnedCodes !== 'object') {
+      state.learnedCodes = mergeLearnedCodesState(state.learnedCodes);
+    }
+    if (cachedLearnedCodes.ref === state.learnedCodes && cachedLearnedCodes.result) {
+      return cachedLearnedCodes.result;
+    }
+    const list = Object.values(state.learnedCodes)
       .map((entry) => ({ ...entry, examples: [...(entry.examples || [])] }))
       .sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true, sensitivity: 'base' }));
+    cachedLearnedCodes = { ref: state.learnedCodes, result: list };
+    return list;
   }
 
   function learnCode(entry) {
@@ -2060,7 +2100,9 @@ export function createStore(storageAdapter = null) {
 
   // --- Microsoft OneDrive Config (non-secret; OAuth tokens stored separately) ---
   function getOneDriveConfig() {
-    state.onedrive = mergeOneDriveState(state.onedrive);
+    if (!state.onedrive || typeof state.onedrive !== 'object') {
+      state.onedrive = mergeOneDriveState(state.onedrive);
+    }
     return state.onedrive;
   }
 
@@ -2076,7 +2118,9 @@ export function createStore(storageAdapter = null) {
 
   // --- Firebase Config (stored locally; excluded from project exports & sync envelopes) ---
   function getFirebaseConfig() {
-    state.firebase = mergeFirebaseState(state.firebase);
+    if (!state.firebase || typeof state.firebase !== 'object') {
+      state.firebase = mergeFirebaseState(state.firebase);
+    }
     return state.firebase;
   }
 
@@ -2092,7 +2136,9 @@ export function createStore(storageAdapter = null) {
 
   // --- Supabase Storage Config (stored locally; excluded from project exports & sync envelopes) ---
   function getSupabaseConfig() {
-    state.supabase = mergeSupabaseState(state.supabase);
+    if (!state.supabase || typeof state.supabase !== 'object') {
+      state.supabase = mergeSupabaseState(state.supabase);
+    }
     return state.supabase;
   }
 

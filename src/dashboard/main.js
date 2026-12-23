@@ -47,9 +47,10 @@ const toastContainer = document.getElementById('toast-container');
 
 let activeView = window.innerWidth >= 900 ? 'overview' : 'home';
 
+let lastSyncPillSig = '';
 function renderSyncPill(status) {
   if (!wsSyncBtn || !status) return;
-  wsSyncBtn.className = `sync-status-pill is-${status.state || 'idle'}${status.firebaseLive ? ' is-firebase-live' : ''}`;
+  const className = `sync-status-pill is-${status.state || 'idle'}${status.firebaseLive ? ' is-firebase-live' : ''}`;
   const labels = {
     off: '☁ Sync Off',
     idle: '☁ Sync',
@@ -59,8 +60,14 @@ function renderSyncPill(status) {
     offline: '☁ Offline',
     error: '☁ Sync Error'
   };
-  wsSyncBtn.textContent = labels[status.state] || '☁ Sync';
-  wsSyncBtn.title = status.message || 'Firebase & OneDrive Auto Sync — click to configure';
+  const label = labels[status.state] || '☁ Sync';
+  const title = status.message || 'Firebase & OneDrive Auto Sync — click to configure';
+  const sig = `${className}|${label}|${title}`;
+  if (sig === lastSyncPillSig) return;
+  lastSyncPillSig = sig;
+  wsSyncBtn.className = className;
+  wsSyncBtn.textContent = label;
+  wsSyncBtn.title = title;
 }
 
 const firebaseClient = createFirebaseClient();

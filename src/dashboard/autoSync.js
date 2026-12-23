@@ -502,17 +502,21 @@ export function createAutoSyncController({
     return true;
   }
 
-  async function syncWithFirebase(deviceInfo) {
+  async function syncWithFirebase(deviceInfo, { reason = 'manual', force = false } = {}) {
     if (!firebaseClient || !checkFirebase()) return { pushed: 0, pulled: 0 };
     const fbCfg = store.getFirebaseConfig();
     await firebaseClient.connect(fbCfg);
 
-    // 1. Pull remote Firestore workspace
+    // 1. Pull remote Firestore workspace (skip full collection re-pull on local push/interval when real-time is already live)
     let pulled = 0;
-    const remote = await firebaseClient.pullWorkspaceEnvelope();
-    const pullRes = await applyIncomingJson(remote, { fromFirebase: true });
-    pulled += (pullRes.projectsChanged || 0) + (pullRes.addedMessages || 0);
-    firebaseInitialSnapshotDone = true;
+    const isLive = Boolean(firebaseClient.getStatus?.().live);
+    const shouldPull = force || !firebaseInitialSnapshotDone || !isLive || reason === 'manual' || reason === 'startup' || reason === 'online' || reason === 'focus';
+    if (shouldPull) {
+      const remote = await firebaseClient.pullWorkspaceEnvelope();
+      const pullRes = await applyIncomingJson(remote, { fromFirebase: true });
+      pulled += (pullRes.projectsChanged || 0) + (pullRes.addedMessages || 0);
+      firebaseInitialSnapshotDone = true;
+    }
 
     // 2. Push local changes to Firestore
     const envelope = store.exportSyncEnvelope(deviceInfo);
@@ -529,7 +533,7 @@ export function createAutoSyncController({
       firebaseClient.stopRealtimeSync();
     }
 
-    if (typeof store.updateFirebaseConfig === 'function') {
+    if (typeof store.updateFirebaseConfig === 'function' && (pushed > 0 || pulled > 0 || !fbCfg.lastSyncAt)) {
       const statusText =
         pushed > 0 || pulled > 0 ? `Synced (↑${pushed} ↓${pulled})` : 'Up to date';
       applyingRemote = true;
@@ -587,7 +591,7 @@ export function createAutoSyncController({
       try {
         if (targets.firebase && isOnlineFn()) {
           try {
-            const fbRes = await syncWithFirebase(deviceInfo);
+            const fbRes = await syncWithFirebase(deviceInfo, { reason, force });
             totalPushed += fbRes.pushed;
             totalPulled += fbRes.pulled;
           } catch (err) {
