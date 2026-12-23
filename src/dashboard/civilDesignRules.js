@@ -188,40 +188,65 @@ function medianElevation(pts = []) {
 }
 
 function nearestPointOnPolyline(pt, poly = []) {
-  if (!poly.length) return null;
-  if (poly.length === 1) {
+  const plen = poly.length;
+  if (!plen) return null;
+  const px = Number(pt.easting);
+  const py = Number(pt.northing);
+  if (plen === 1) {
+    const p0 = poly[0];
+    const ex = Number(p0.easting);
+    const ny = Number(p0.northing);
     return {
-      e: Number(poly[0].easting),
-      n: Number(poly[0].northing),
-      z: Number(poly[0].elevation || 0),
-      dist: computeDistance2D(pt, poly[0]),
+      e: ex,
+      n: ny,
+      z: Number(p0.elevation || 0),
+      dist: Math.sqrt((px - ex) * (px - ex) + (py - ny) * (py - ny)),
       segIdx: 0,
       t: 0
     };
   }
-  let best = null;
-  const px = Number(pt.easting);
-  const py = Number(pt.northing);
-  for (let i = 0; i < poly.length - 1; i++) {
-    const x1 = Number(poly[i].easting);
-    const y1 = Number(poly[i].northing);
-    const z1 = Number(poly[i].elevation || 0);
-    const x2 = Number(poly[i + 1].easting);
-    const y2 = Number(poly[i + 1].northing);
-    const z2 = Number(poly[i + 1].elevation || 0);
+  let bestDistSq = Infinity;
+  let bestEx = 0;
+  let bestNy = 0;
+  let bestSeg = 0;
+  let bestT = 0;
+  let x1 = Number(poly[0].easting);
+  let y1 = Number(poly[0].northing);
+  for (let i = 0; i < plen - 1; i++) {
+    const next = poly[i + 1];
+    const x2 = Number(next.easting);
+    const y2 = Number(next.northing);
     const dx = x2 - x1;
     const dy = y2 - y1;
     const lenSq = dx * dx + dy * dy;
     let t = lenSq > 1e-9 ? ((px - x1) * dx + (py - y1) * dy) / lenSq : 0;
-    t = Math.max(0, Math.min(1, t));
+    if (t < 0) t = 0;
+    else if (t > 1) t = 1;
     const ex = x1 + t * dx;
     const ny = y1 + t * dy;
-    const dist = Math.hypot(px - ex, py - ny);
-    if (!best || dist < best.dist) {
-      best = { e: ex, n: ny, z: z1 + t * (z2 - z1), dist, segIdx: i, t };
+    const ddx = px - ex;
+    const ddy = py - ny;
+    const distSq = ddx * ddx + ddy * ddy;
+    if (distSq < bestDistSq) {
+      bestDistSq = distSq;
+      bestEx = ex;
+      bestNy = ny;
+      bestSeg = i;
+      bestT = t;
     }
+    x1 = x2;
+    y1 = y2;
   }
-  return best;
+  const z1 = Number(poly[bestSeg].elevation || 0);
+  const z2 = Number(poly[bestSeg + 1].elevation || 0);
+  return {
+    e: bestEx,
+    n: bestNy,
+    z: z1 + bestT * (z2 - z1),
+    dist: Math.sqrt(bestDistSq),
+    segIdx: bestSeg,
+    t: bestT
+  };
 }
 
 function computeAxis(points = []) {
@@ -284,30 +309,48 @@ function angleBetweenAxesDeg(a, b) {
 }
 
 function longitudinalOverlap(ptsA, ptsB, axis) {
-  const projA = ptsA.map((p) => (Number(p.easting) - axis.meanE) * axis.ux + (Number(p.northing) - axis.meanN) * axis.uy);
-  const projB = ptsB.map((p) => (Number(p.easting) - axis.meanE) * axis.ux + (Number(p.northing) - axis.meanN) * axis.uy);
-  const minA = Math.min(...projA);
-  const maxA = Math.max(...projA);
-  const minB = Math.min(...projB);
-  const maxB = Math.max(...projB);
+  let minA = Infinity, maxA = -Infinity;
+  for (let i = 0; i < ptsA.length; i++) {
+    const u = (Number(ptsA[i].easting) - axis.meanE) * axis.ux + (Number(ptsA[i].northing) - axis.meanN) * axis.uy;
+    if (u < minA) minA = u;
+    if (u > maxA) maxA = u;
+  }
+  let minB = Infinity, maxB = -Infinity;
+  for (let i = 0; i < ptsB.length; i++) {
+    const u = (Number(ptsB[i].easting) - axis.meanE) * axis.ux + (Number(ptsB[i].northing) - axis.meanN) * axis.uy;
+    if (u < minB) minB = u;
+    if (u > maxB) maxB = u;
+  }
   const overlap = Math.max(0, Math.min(maxA, maxB) - Math.max(minA, minB));
   const minSpan = Math.max(1e-3, Math.min(maxA - minA, maxB - minB));
   return { overlap, ratio: overlap / minSpan, minA, maxA, minB, maxB };
 }
 
 function pairOffsetStats(ptsA, ptsB) {
-  const useAtoB = ptsA.map((p) => nearestPointOnPolyline(p, ptsB)).filter(Boolean);
-  const useBtoA = ptsB.map((p) => nearestPointOnPolyline(p, ptsA)).filter(Boolean);
-  const dists = [...useAtoB, ...useBtoA].map((x) => x.dist);
+  const dists = [];
+  const dzs = [];
+  const bothZ = hasValidElevations(ptsA) && hasValidElevations(ptsB);
+  let minD = Infinity;
+  let maxD = -Infinity;
+  for (let i = 0; i < ptsA.length; i++) {
+    const np = nearestPointOnPolyline(ptsA[i], ptsB);
+    if (!np) continue;
+    dists.push(np.dist);
+    if (np.dist < minD) minD = np.dist;
+    if (np.dist > maxD) maxD = np.dist;
+    if (bothZ) dzs.push(Number(ptsA[i].elevation || 0) - np.z);
+  }
+  for (let i = 0; i < ptsB.length; i++) {
+    const np = nearestPointOnPolyline(ptsB[i], ptsA);
+    if (!np) continue;
+    dists.push(np.dist);
+    if (np.dist < minD) minD = np.dist;
+    if (np.dist > maxD) maxD = np.dist;
+  }
   if (!dists.length) return null;
   const medDist = median(dists);
-  const spread = Math.max(...dists) - Math.min(...dists);
-  const bothZ = hasValidElevations(ptsA) && hasValidElevations(ptsB);
-  let medDz = null;
-  if (bothZ) {
-    const dzs = useAtoB.map((np, i) => Number(ptsA[i].elevation || 0) - np.z);
-    medDz = median(dzs);
-  }
+  const spread = maxD - minD;
+  const medDz = bothZ && dzs.length ? median(dzs) : null;
   return { medDist, spread, medDz, bothZ };
 }
 

@@ -534,7 +534,7 @@ export function classifyPointCode(rawCode = '', layerHint = '', learnedCodes = n
     return { category: FEATURE_CATEGORIES['point-only'], baseCode: 'UNCODED', stringKey: 'UNCODED', side: null, hasExplicitString: false, confidence: 0.9, isLearned: false, isUnknown: false, isCombo: false, comboCodes: [], isPipe: false, isUtilityPoint: false, codeMeaning: '', learnedEntry: null, reason: 'Uncoded point' };
   }
 
-  const learnedMap = buildLearnedCodeMap(learnedCodes);
+  const learnedMap = learnedCodes instanceof Map ? learnedCodes : buildLearnedCodeMap(learnedCodes);
 
   // If this is a `+` combo code (e.g., "EA+EC"), honor an exact learned combo override first;
   // otherwise classify each component and return a combo summary.
@@ -543,7 +543,7 @@ export function classifyPointCode(rawCode = '', layerHint = '', learnedCodes = n
     if (!exactCombo) {
       const comboTokens = parseCodeCombo(cleaned);
       if (comboTokens.length >= 2) {
-        const parts = comboTokens.map((tok) => classifyPointCode(tok, layerHint, learnedCodes));
+        const parts = comboTokens.map((tok) => classifyPointCode(tok, layerHint, learnedMap));
         const primary = parts.find((p) => p.category.id !== 'point-only' && !p.isUnknown)
           || parts.find((p) => p.category.id !== 'point-only')
           || parts[0];
@@ -1096,25 +1096,36 @@ function median(values = []) {
 }
 
 function turnAngleDeg(pPrev, pCurr, pNext) {
-  const v1x = Number(pCurr.easting) - Number(pPrev.easting);
-  const v1y = Number(pCurr.northing) - Number(pPrev.northing);
-  const v2x = Number(pNext.easting) - Number(pCurr.easting);
-  const v2y = Number(pNext.northing) - Number(pCurr.northing);
-  const l1 = Math.hypot(v1x, v1y);
-  const l2 = Math.hypot(v2x, v2y);
-  if (l1 < 1e-6 || l2 < 1e-6) return 0;
-  const cos = Math.max(-1, Math.min(1, (v1x * v2x + v1y * v2y) / (l1 * l2)));
-  return (Math.acos(cos) * 180) / Math.PI;
+  const cx = Number(pCurr.easting);
+  const cy = Number(pCurr.northing);
+  const v1x = cx - Number(pPrev.easting);
+  const v1y = cy - Number(pPrev.northing);
+  const v2x = Number(pNext.easting) - cx;
+  const v2y = Number(pNext.northing) - cy;
+  const denomSq = (v1x * v1x + v1y * v1y) * (v2x * v2x + v2y * v2y);
+  if (denomSq < 1e-12) return 0;
+  const cos = (v1x * v2x + v1y * v2y) / Math.sqrt(denomSq);
+  return (Math.acos(cos < -1 ? -1 : cos > 1 ? 1 : cos) * 180) / Math.PI;
 }
 
 function pathStats(pts = []) {
   if (pts.length < 2) return { length: 0, medianStep: 0, avgStep: 0, maxStep: 0, sharpTurns: 0, maxTurn: 0 };
-  const steps = [];
+  const steps = new Array(pts.length - 1);
   let total = 0;
+  let maxStep = 0;
+  let x1 = Number(pts[0].easting);
+  let y1 = Number(pts[0].northing);
   for (let i = 0; i < pts.length - 1; i++) {
-    const d = computeDistance2D(pts[i], pts[i + 1]);
-    steps.push(d);
+    const x2 = Number(pts[i + 1].easting);
+    const y2 = Number(pts[i + 1].northing);
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const d = Math.sqrt(dx * dx + dy * dy);
+    steps[i] = d;
     total += d;
+    if (d > maxStep) maxStep = d;
+    x1 = x2;
+    y1 = y2;
   }
   let sharpTurns = 0;
   let maxTurn = 0;
@@ -1127,7 +1138,7 @@ function pathStats(pts = []) {
     length: total,
     medianStep: median(steps),
     avgStep: total / steps.length,
-    maxStep: Math.max(...steps),
+    maxStep,
     sharpTurns,
     maxTurn
   };
@@ -1207,53 +1218,88 @@ function uncrossPolygon2Opt(pts = [], maxPasses = 12) {
  * Mean distance from points in polyline A to polyline B.
  */
 function distancePointToPolyline(pt, poly = []) {
-  if (poly.length === 0) return Infinity;
-  if (poly.length === 1) return computeDistance2D(pt, poly[0]);
-  let best = Infinity;
+  const plen = poly.length;
+  if (plen === 0) return Infinity;
   const px = Number(pt.easting);
   const py = Number(pt.northing);
-  for (let i = 0; i < poly.length - 1; i++) {
-    const x1 = Number(poly[i].easting);
-    const y1 = Number(poly[i].northing);
+  if (plen === 1) {
+    const dx = px - Number(poly[0].easting);
+    const dy = py - Number(poly[0].northing);
+    return Math.sqrt(dx * dx + dy * dy);
+  }
+  let bestSq = Infinity;
+  let x1 = Number(poly[0].easting);
+  let y1 = Number(poly[0].northing);
+  for (let i = 0; i < plen - 1; i++) {
     const x2 = Number(poly[i + 1].easting);
     const y2 = Number(poly[i + 1].northing);
     const dx = x2 - x1;
     const dy = y2 - y1;
     const lenSq = dx * dx + dy * dy;
     let t = lenSq > 1e-9 ? ((px - x1) * dx + (py - y1) * dy) / lenSq : 0;
-    t = Math.max(0, Math.min(1, t));
-    const d = Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
-    if (d < best) best = d;
+    if (t < 0) t = 0;
+    else if (t > 1) t = 1;
+    const ddx = px - (x1 + t * dx);
+    const ddy = py - (y1 + t * dy);
+    const dSq = ddx * ddx + ddy * ddy;
+    if (dSq < bestSq) bestSq = dSq;
+    x1 = x2;
+    y1 = y2;
   }
-  return best;
+  return Math.sqrt(bestSq);
 }
 
 function nearestPointOnPolyline(pt, poly = []) {
-  if (poly.length === 0) return null;
-  if (poly.length === 1) return { e: Number(poly[0].easting), n: Number(poly[0].northing), z: Number(poly[0].elevation || 0), dist: computeDistance2D(pt, poly[0]) };
-  let best = null;
+  const plen = poly.length;
+  if (plen === 0) return null;
   const px = Number(pt.easting);
   const py = Number(pt.northing);
-  for (let i = 0; i < poly.length - 1; i++) {
-    const x1 = Number(poly[i].easting);
-    const y1 = Number(poly[i].northing);
-    const z1 = Number(poly[i].elevation || 0);
-    const x2 = Number(poly[i + 1].easting);
-    const y2 = Number(poly[i + 1].northing);
-    const z2 = Number(poly[i + 1].elevation || 0);
+  if (plen === 1) {
+    const p0 = poly[0];
+    const ex = Number(p0.easting);
+    const ny = Number(p0.northing);
+    return {
+      e: ex,
+      n: ny,
+      z: Number(p0.elevation || 0),
+      dist: Math.sqrt((px - ex) * (px - ex) + (py - ny) * (py - ny))
+    };
+  }
+  let bestSq = Infinity;
+  let bestEx = 0;
+  let bestNy = 0;
+  let bestSeg = 0;
+  let bestT = 0;
+  let x1 = Number(poly[0].easting);
+  let y1 = Number(poly[0].northing);
+  for (let i = 0; i < plen - 1; i++) {
+    const next = poly[i + 1];
+    const x2 = Number(next.easting);
+    const y2 = Number(next.northing);
     const dx = x2 - x1;
     const dy = y2 - y1;
     const lenSq = dx * dx + dy * dy;
     let t = lenSq > 1e-9 ? ((px - x1) * dx + (py - y1) * dy) / lenSq : 0;
-    t = Math.max(0, Math.min(1, t));
+    if (t < 0) t = 0;
+    else if (t > 1) t = 1;
     const ex = x1 + t * dx;
     const ny = y1 + t * dy;
-    const dist = Math.hypot(px - ex, py - ny);
-    if (!best || dist < best.dist) {
-      best = { e: ex, n: ny, z: z1 + t * (z2 - z1), dist };
+    const ddx = px - ex;
+    const ddy = py - ny;
+    const dSq = ddx * ddx + ddy * ddy;
+    if (dSq < bestSq) {
+      bestSq = dSq;
+      bestEx = ex;
+      bestNy = ny;
+      bestSeg = i;
+      bestT = t;
     }
+    x1 = x2;
+    y1 = y2;
   }
-  return best;
+  const z1 = Number(poly[bestSeg].elevation || 0);
+  const z2 = Number(poly[bestSeg + 1].elevation || 0);
+  return { e: bestEx, n: bestNy, z: z1 + bestT * (z2 - z1), dist: Math.sqrt(bestSq) };
 }
 
 // =========================================================
@@ -1424,28 +1470,58 @@ export function orderLinearFeature(points = []) {
 
   // Candidate 3: directional nearest-neighbor starting from an extreme axis endpoint
   const startPt = axisOrder[0];
-  const remaining = fieldOrder.filter((p) => Number(p.number) !== Number(startPt.number));
+  const startNum = Number(startPt.number);
+  const remaining = [];
+  for (let i = 0; i < fieldOrder.length; i++) {
+    if (Number(fieldOrder[i].number) !== startNum) {
+      remaining.push({ p: fieldOrder[i], e: Number(fieldOrder[i].easting), n: Number(fieldOrder[i].northing) });
+    }
+  }
   const nnOrder = [startPt];
+  let curE = Number(startPt.easting);
+  let curN = Number(startPt.northing);
+  let prevE = 0;
+  let prevN = 0;
+  let hasPrev = false;
   while (remaining.length > 0) {
-    const cur = nnOrder[nnOrder.length - 1];
     let bestIdx = 0;
     let bestScore = Infinity;
+    let v1x = 0;
+    let v1y = 0;
+    let l1Sq = 0;
+    if (hasPrev) {
+      v1x = curE - prevE;
+      v1y = curN - prevN;
+      l1Sq = v1x * v1x + v1y * v1y;
+    }
     for (let i = 0; i < remaining.length; i++) {
       const cand = remaining[i];
-      const dist = computeDistance2D(cur, cand);
+      const dx = cand.e - curE;
+      const dy = cand.n - curN;
+      const dSq = dx * dx + dy * dy;
       let penalty = 1;
-      if (nnOrder.length >= 2) {
-        const turn = turnAngleDeg(nnOrder[nnOrder.length - 2], cur, cand);
-        if (turn > 120) penalty = 1.9;
-        else if (turn > 85) penalty = 1.3;
+      if (hasPrev && l1Sq >= 1e-12 && dSq >= 1e-12) {
+        const cos = (v1x * dx + v1y * dy) / Math.sqrt(l1Sq * dSq);
+        // cos(-120°) = -0.5, cos(-85°) ≈ 0.0871557
+        if (cos < -0.5) penalty = 1.9;
+        else if (cos < 0.0871557) penalty = 1.3;
       }
-      const score = dist * penalty;
+      const score = dSq * penalty * penalty;
       if (score < bestScore) {
         bestScore = score;
         bestIdx = i;
       }
     }
-    nnOrder.push(remaining.splice(bestIdx, 1)[0]);
+    const chosen = remaining[bestIdx];
+    const lastIdx = remaining.length - 1;
+    if (bestIdx !== lastIdx) remaining[bestIdx] = remaining[lastIdx];
+    remaining.pop();
+    nnOrder.push(chosen.p);
+    prevE = curE;
+    prevN = curN;
+    curE = chosen.e;
+    curN = chosen.n;
+    hasPrev = true;
   }
   const nnStats = pathStats(nnOrder);
 
@@ -1762,6 +1838,16 @@ export function reasonAutoLinework(points = [], options = {}) {
   // Step 1: Group points by code + string/side key, splitting `+` code combos
   // (e.g. "EA+EC" joins BOTH the EA and EC groups as a shared junction vertex).
   const learnedMap = buildLearnedCodeMap(learnedCodes);
+  const clsCache = new Map();
+  const classifyCached = (tok, layer) => {
+    const ckey = `${tok}\u0000${layer || ''}`;
+    let hit = clsCache.get(ckey);
+    if (!hit) {
+      hit = classifyPointCode(tok, layer, learnedMap);
+      clsCache.set(ckey, hit);
+    }
+    return hit;
+  };
   const grouped = new Map();
   const unfamiliarMap = new Map();
   const comboMetaByGroupPt = new Map(); // `${groupKey}|${ptNumber}` -> { rawCode, comboKeys, comboCodes, linkedKeys, linkedLabels }
@@ -1777,7 +1863,7 @@ export function reasonAutoLinework(points = [], options = {}) {
       ? [rawStr]
       : parseCodeCombo(rawStr);
     const isMultiCombo = componentTokens.length >= 2;
-    const componentClses = componentTokens.map((tok) => classifyPointCode(tok, p.layer, learnedCodes));
+    const componentClses = componentTokens.map((tok) => classifyCached(tok, p.layer));
     const comboKeys = isMultiCombo ? componentClses.map((c) => c.stringKey) : [];
     const comboCodes = isMultiCombo ? componentClses.map((c) => c.baseCode) : [];
     const comboLabels = isMultiCombo
