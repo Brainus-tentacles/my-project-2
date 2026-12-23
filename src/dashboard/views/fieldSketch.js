@@ -703,7 +703,7 @@ export function renderFieldSketch(container, { store, toast, onBackToSheet }) {
         container.querySelectorAll('.sk-wall-row').forEach((r) => {
           r.classList.toggle('is-selected', r.getAttribute('data-wall-row') === wallId);
         });
-        updateSvgOnly();
+        scheduleSvgUpdate(false, true);
       });
       input.addEventListener('input', (e) => {
         const sk = getSketch();
@@ -711,8 +711,7 @@ export function renderFieldSketch(container, { store, toast, onBackToSheet }) {
           w.id === wallId ? { ...w, dimension: e.target.value } : w
         );
         store.updateFieldBookSketch({ walls });
-        updateSvgOnly();
-        updateSummaryOnly();
+        scheduleSvgUpdate(true, true);
       });
     });
 
@@ -774,7 +773,7 @@ export function renderFieldSketch(container, { store, toast, onBackToSheet }) {
           m.id === mid ? { ...m, label: e.target.value } : m
         );
         store.updateFieldBookSketch({ markers });
-        updateSvgOnly();
+        scheduleSvgUpdate(false, true);
       });
     });
 

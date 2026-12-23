@@ -403,9 +403,14 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
 
   function renderPreviewCanvas(canvas, project, groups, specs) {
     if (!canvas) return;
-    const rect = canvas.getBoundingClientRect();
-    const width = Math.max(260, Math.round(rect.width || 380));
-    const height = Math.max(220, Math.round(rect.height || 260));
+    if (!canvas._cachedSize) {
+      const rect = canvas.getBoundingClientRect();
+      canvas._cachedSize = {
+        width: Math.max(260, Math.round(rect.width || 380)),
+        height: Math.max(220, Math.round(rect.height || 260))
+      };
+    }
+    const { width, height } = canvas._cachedSize;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const targetW = Math.round(width * dpr);
     const targetH = Math.round(height * dpr);
@@ -605,9 +610,14 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
 
   function renderSmartPreviewCanvas(canvas, project, reasoning) {
     if (!canvas) return;
-    const rect = canvas.getBoundingClientRect();
-    const width = Math.max(260, Math.round(rect.width || 420));
-    const height = Math.max(280, Math.round(rect.height || 340));
+    if (!canvas._cachedSize) {
+      const rect = canvas.getBoundingClientRect();
+      canvas._cachedSize = {
+        width: Math.max(260, Math.round(rect.width || 420)),
+        height: Math.max(280, Math.round(rect.height || 340))
+      };
+    }
+    const { width, height } = canvas._cachedSize;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const targetW = Math.round(width * dpr);
     const targetH = Math.round(height * dpr);
@@ -1062,7 +1072,7 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
     let smartCountKnown = true;
     if (smartSig === lastSmartCacheSig && lastSmartCacheResult) {
       smartResult = lastSmartCacheResult;
-    } else if (subTab === 'smart' || visiblePts.length <= 200) {
+    } else if (subTab === 'smart') {
       smartResult = reasonAutoLinework(visiblePts, {
         prompt: smartPrompt,
         splitParallel: smartSplitParallel,
@@ -3630,16 +3640,27 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
       });
     }
 
+    let smartHoverRaf = null;
+    const scheduleSmartHoverDraw = () => {
+      if (destroyed || !smartCanvas || smartHoverRaf !== null) return;
+      smartHoverRaf = requestAnimationFrame(() => {
+        smartHoverRaf = null;
+        if (!destroyed && smartCanvas.isConnected) {
+          renderSmartPreviewCanvas(smartCanvas, project, smartResult);
+        }
+      });
+    };
     container.querySelectorAll('[data-sm-card]').forEach((card) => {
       const id = card.getAttribute('data-sm-card');
       card.addEventListener('mouseenter', () => {
+        if (smartHoverProposalId === id) return;
         smartHoverProposalId = id;
-        if (smartCanvas) renderSmartPreviewCanvas(smartCanvas, project, smartResult);
+        scheduleSmartHoverDraw();
       });
       card.addEventListener('mouseleave', () => {
         if (smartHoverProposalId === id) {
           smartHoverProposalId = null;
-          if (smartCanvas) renderSmartPreviewCanvas(smartCanvas, project, smartResult);
+          scheduleSmartHoverDraw();
         }
       });
     });
@@ -3818,10 +3839,19 @@ export function renderLineworkPoints(container, { store, initialSubTab = 'points
     });
   }
 
+  const clearCanvasSizes = () => {
+    const c1 = container.querySelector('#cb-preview-canvas');
+    const c2 = container.querySelector('#sm-preview-canvas');
+    if (c1) c1._cachedSize = null;
+    if (c2) c2._cachedSize = null;
+  };
+  window.addEventListener('resize', clearCanvasSizes);
+
   draw();
 
   return () => {
     destroyed = true;
+    window.removeEventListener('resize', clearCanvasSizes);
     if (searchDebounceTimer) {
       clearTimeout(searchDebounceTimer);
       searchDebounceTimer = null;

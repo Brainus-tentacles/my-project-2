@@ -35,22 +35,6 @@ async function copyToClipboard(text) {
 }
 
 const TERMINUS_ICON_SRC = './assets/terminus-icon.jpg';
-const CHAIN_SWING_MIN_MS = 950;
-
-function getProcessingLabel(query) {
-  const q = String(query || '').trim();
-  if (/\b(inverse|dist(?:ance)?|bearing|azimuth|inv)\b/i.test(q)) return 'Computing inverse…';
-  if (/\b(metes|bounds|legal|deed)\b/i.test(q)) return 'Drafting metes & bounds…';
-  if (/\b(traverse|closure|courses?|qa|check|loop)\b/i.test(q)) return 'Checking traverse closure…';
-  if (/\b(area|acres?|sq\s*ft|perimeter|size|dimensions?)\b/i.test(q)) return 'Measuring area & perimeter…';
-  if (/\b(setbacks?|staking|stake|offsets?|envelope|buildable)\b/i.test(q)) return 'Calculating setbacks…';
-  if (/\b(summary|summarize|handoff|memo|field\s*book|notes|report|status)\b/i.test(q)) return 'Summarizing field book…';
-  if (/\b(elev\w*|grade|slope|relief|high|low|level|bench\w*)\b/i.test(q)) return 'Checking elevations…';
-  if (/\b(convert|to|in|as)\b.*\d|\d.*\b(ft|usft|ift|m|meters?|acres?|ha|sqft|chains?)\b/i.test(q)) return 'Converting units…';
-  if (/\b(pt|point|control|boundary|road|utility|topo|#\d+)\b/i.test(q)) return 'Looking up survey points…';
-  if (/\b(magnet|rw5|mxl|civil\s*3d|landxml|fbk|dwg|dxf)\b/i.test(q)) return 'Loading workflow guide…';
-  return 'Swinging the chain…';
-}
 
 function renderChainSwingAnimationHtml() {
   const link = (cx, cy, rot = 0, w = 13, h = 7.5) => `
@@ -687,30 +671,9 @@ export function mountTerminus(container, { store, toast }) {
 
     const project = store.getActiveProject();
     store.appendHelperMessage({ role: 'user', content: text }, project?.id);
-
-    const prefersReducedMotion =
-      typeof window !== 'undefined' &&
-      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-
-    if (prefersReducedMotion) {
-      const reply = runOfflineSurveyHelper(text, project);
-      store.appendHelperMessage({ role: 'assistant', content: reply }, project?.id);
-      renderMessages();
-      return;
-    }
-
-    pendingStatus = getProcessingLabel(text);
+    const reply = runOfflineSurveyHelper(text, project);
+    store.appendHelperMessage({ role: 'assistant', content: reply }, project?.id);
     renderMessages();
-
-    if (pendingTimer) clearTimeout(pendingTimer);
-    pendingTimer = setTimeout(() => {
-      pendingTimer = null;
-      const latestProject = store.getActiveProject() || project;
-      const reply = runOfflineSurveyHelper(text, latestProject);
-      pendingStatus = '';
-      store.appendHelperMessage({ role: 'assistant', content: reply }, project?.id);
-      renderMessages();
-    }, CHAIN_SWING_MIN_MS);
   }
 
   container.querySelector('#terminus-inv-run-btn')?.addEventListener('click', () => {

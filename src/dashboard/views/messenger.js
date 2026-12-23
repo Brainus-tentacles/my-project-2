@@ -381,7 +381,22 @@ export function renderMessenger(container, { store, openViewer, toast }) {
         const id = btn.getAttribute('data-avatar-id');
         if (!isValidAvatarForRole(draftRole, id)) return;
         draftAvatar = id;
-        draw();
+        // Toggle selection in place so 30+ inline SVGs aren't torn down and re-parsed
+        container.querySelectorAll('[data-avatar-id]').forEach((el) => {
+          const isSel = el.getAttribute('data-avatar-id') === draftAvatar;
+          el.classList.toggle('selected', isSel);
+          el.setAttribute('aria-checked', isSel ? 'true' : 'false');
+        });
+        const actions = container.querySelector('.avatar-gate-actions');
+        if (actions) {
+          const hint = actions.querySelector('.muted-small');
+          const submitBtn = actions.querySelector('button[type="submit"]');
+          if (hint) {
+            const picked = getAvatarById(draftAvatar);
+            hint.innerHTML = `Selected: <strong>${escapeHtml(picked?.label || '')}</strong> (${draftRole === AVATAR_ROLES.CAD ? 'CAD' : 'Field'})`;
+          }
+          if (submitBtn) submitBtn.disabled = false;
+        }
       });
     });
 

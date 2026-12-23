@@ -1005,6 +1005,10 @@ export function renderViewer(
 
     if (layers.cad && cadEnts.length > 0) {
       ctx.setLineDash([]);
+      const lineBatches = new Map();
+      let selectedLine = null;
+      ctx.lineWidth = 2.0;
+
       for (let i = 0; i < cadEnts.length; i++) {
         const ent = cadEnts[i];
         if (ent.type === '3DFACE' || !isLayerVisible(ent.layer)) continue;
@@ -1017,12 +1021,16 @@ export function renderViewer(
           const x2 = toX(ent.x2);
           const y2 = toY(ent.y2);
           if (!isInBounds(Math.min(x1, x2), Math.min(y1, y2), Math.max(x1, x2), Math.max(y1, y2))) continue;
-          ctx.strokeStyle = color;
-          ctx.lineWidth = isSel ? 3.5 : 2.0;
-          ctx.beginPath();
-          ctx.moveTo(x1, y1);
-          ctx.lineTo(x2, y2);
-          ctx.stroke();
+          if (isSel) {
+            selectedLine = { x1, y1, x2, y2, color };
+          } else {
+            let batch = lineBatches.get(color);
+            if (!batch) {
+              batch = [];
+              lineBatches.set(color, batch);
+            }
+            batch.push(x1, y1, x2, y2);
+          }
         } else if (ent.type === 'POLYLINE') {
           const expanded = getCachedPolyline(ent);
           if (expanded.length < 2) continue;
@@ -1104,6 +1112,27 @@ export function renderViewer(
             ctx.fillText(ent.blockName, sx + 8, sy + 3);
           }
         }
+      }
+
+      if (lineBatches.size > 0) {
+        ctx.lineWidth = 2.0;
+        for (const [color, coords] of lineBatches) {
+          ctx.strokeStyle = color;
+          ctx.beginPath();
+          for (let j = 0; j < coords.length; j += 4) {
+            ctx.moveTo(coords[j], coords[j + 1]);
+            ctx.lineTo(coords[j + 2], coords[j + 3]);
+          }
+          ctx.stroke();
+        }
+      }
+      if (selectedLine) {
+        ctx.strokeStyle = selectedLine.color;
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.moveTo(selectedLine.x1, selectedLine.y1);
+        ctx.lineTo(selectedLine.x2, selectedLine.y2);
+        ctx.stroke();
       }
     }
 
